@@ -1,0 +1,16 @@
+{
+  "name": "reflector-ai-agent",
+  "version": "0.0.1",
+  "description": "Agent learns from its own repeated mistakes within a session",
+  "author": {
+    "name": "Kunal Malvi"
+  },
+  "repository": "https://github.com/kunalmalvi/ai-assist",
+  "license": "MIT",
+  "keywords": [
+    "agent",
+    "learning",
+    "self-improvement",
+    "mistake-tracking"
+  ]
+}

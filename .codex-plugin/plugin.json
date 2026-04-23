@@ -1,0 +1,33 @@
+{
+  "name": "reflector-ai-agent",
+  "version": "0.0.1",
+  "description": "Agent learns from its own repeated mistakes within a session",
+  "author": {
+    "name": "Kunal Malvi",
+    "url": "https://github.com/kunalmalvi"
+  },
+  "homepage": "https://github.com/kunalmalvi/ai-assist",
+  "repository": "https://github.com/kunalmalvi/ai-assist",
+  "license": "MIT",
+  "keywords": ["agent", "learning", "self-improvement", "mistake-tracking"],
+  "skills": "./skills/",
+  "apps": "./.app.json",
+  "interface": {
+    "displayName": "Reflector AI Agent",
+    "shortDescription": "Agent learns from repeated mistakes",
+    "longDescription": "A plugin that helps the agent learn from its own repeated mistakes within a session by auto-generating system prompt rules that guide future behavior.",
+    "developerName": "Kunal Malvi",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://github.com/kunalmalvi/ai-assist",
+    "privacyPolicyURL": "",
+    "termsOfServiceURL": "",
+    "brandColor": "#6366F1",
+    "defaultPrompt": [
+      "Track my mistakes and learn from them"
+    ],
+    "composerIcon": "./assets/app-icon.png",
+    "logo": "./assets/app-icon.png",
+    "screenshots": []
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "id": "reflector-ai-agent",
+  "creator_id": "kunalmalvi",
+  "domain": "developer_tools",
+  "api_version": "2024-11-01",
+  "name": "Reflector AI Agent",
+  "tagline": "Agent learns from its own repeated mistakes",
+  "description": "A plugin that tracks mistake patterns and auto-generates guidance rules to improve agent behavior within a session.",
+  "icons": {
+    "app_icon": "./assets/app-icon.png"
+  },
+  "instructions": {
+    "en": {
+      "name": "Reflector AI Agent",
+      "description": "Tracks mistake patterns within a session and auto-generates system prompt rules after 3+ repeated mistakes.",
+      "guidance": "Use the Reflector AI Agent skill when detecting repeated agent mistakes. Follow the workflow: track → generate rule → inject → notify user."
+    }
+  },
+  "capabilities": {
+    "always_on": false,
+    "conversation_starters": [
+      "Track my mistakes",
+      "Learn from my feedback",
+      "Remember what I correct you on"
+    ]
+  },
+  "category": "Developer Tools",
+  "platforms": ["codex"],
+  "pricing": {
+    "free": true
+  },
+  "links": {
+    "homepage": "https://github.com/kunalmalvi/ai-assist",
+    "privacy": "",
+    "terms": ""
+  },
+  "version": {
+    "current": "0.0.1",
+    "min_codex": "1.0",
+    "release_notes": "Initial release with mistake tracking and rule generation"
+  },
+  "permissions": [],
+  "configs": []
+}
