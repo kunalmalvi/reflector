@@ -40,7 +40,7 @@ Each time it fails, the user corrects it—but the agent doesn't learn within th
 mkdir -p ~/.claude/plugins/cache/kunalmalvi/self-reflector
 
 # Clone this repository
-git clone https://github.com/kunalmalvi/ai-assist.git ~/.claude/plugins/cache/kunalmalvi/self-reflector
+git clone https://github.com/kunalmalvi/reflector-ai-agent.git ~/.claude/plugins/cache/kunalmalvi/self-reflector
 
 # Or symlink your local development copy
 ln -s /path/to/ai-assist ~/.claude/plugins/cache/kunalmalvi/self-reflector
