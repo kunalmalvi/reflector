@@ -3,8 +3,10 @@
 // Everything lives in one per-user state directory so hooks (which receive a session id on stdin)
 // and the CLI (which the agent or a slash command runs from a shell) always see the same files:
 //
-//   $REFLECTOR_DATA_DIR  or  $XDG_STATE_HOME/reflector-ai-agent  or  ~/.local/state/reflector-ai-agent
-//   (Windows: %LOCALAPPDATA%\reflector-ai-agent)
+//   $REFLECTOR_DATA_DIR  or  $XDG_STATE_HOME/reflector  or  ~/.local/state/reflector
+//   (Windows: %LOCALAPPDATA%\reflector)
+//
+// Versions before 0.5.0 used a "reflector-ai-agent" directory; it is moved on first use.
 //
 //   config.json              user settings (mode, threshold, tracked types, ...)
 //   latest.json              most recent session per working directory, for CLI calls without --session
@@ -31,13 +33,30 @@ export const DEFAULT_CONFIG = Object.freeze({
   memory_ttl_days: 30, // remembered rules not applied for this long are dropped
 });
 
+const DIR_NAME = 'reflector';
+const LEGACY_DIR_NAME = 'reflector-ai-agent';
+
 export function dataDir() {
   if (process.env.REFLECTOR_DATA_DIR) return path.resolve(process.env.REFLECTOR_DATA_DIR);
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-    return path.join(process.env.LOCALAPPDATA, 'reflector-ai-agent');
+  const base =
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? process.env.LOCALAPPDATA
+      : process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  return migrateLegacyDir(base);
+}
+
+// Move the pre-0.5.0 directory to the new name once. If the move fails (for example another
+// process holds it), keep using the old directory so no rules or settings are lost.
+export function migrateLegacyDir(base) {
+  const current = path.join(base, DIR_NAME);
+  const legacy = path.join(base, LEGACY_DIR_NAME);
+  if (fs.existsSync(current) || !fs.existsSync(legacy)) return current;
+  try {
+    fs.renameSync(legacy, current);
+    return current;
+  } catch {
+    return legacy;
   }
-  const base = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
-  return path.join(base, 'reflector-ai-agent');
 }
 
 function ensureDir(dir) {

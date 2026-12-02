@@ -37,9 +37,9 @@ import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 import { forgetRule, loadMemory, projectRoot, rememberRule } from './memory.mjs';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 
-const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
+const HELP = `Reflector ${VERSION}: learns from repeated mistakes within a session.
 
 Usage: reflector <command> [args] [--session <id>] [--json]
 
@@ -137,7 +137,7 @@ function statusText(state, settings) {
     .slice(0, 5);
   const pending = pendingPatterns(state);
   const out = [
-    `Reflector AI Agent: session ${shortId(state.session_id)} (${state.platform}), mode ${settings.mode}, threshold ${settings.threshold}${Object.keys(settings.thresholds || {}).length ? ` (${Object.entries(settings.thresholds).map(([t, n]) => `${t} ${n}`).join(', ')})` : ''}, turn ${state.clock.turn}`,
+    `Reflector: session ${shortId(state.session_id)} (${state.platform}), mode ${settings.mode}, threshold ${settings.threshold}${Object.keys(settings.thresholds || {}).length ? ` (${Object.entries(settings.thresholds).map(([t, n]) => `${t} ${n}`).join(', ')})` : ''}, turn ${state.clock.turn}`,
     `Mistakes logged: ${state.mistakes.length} (${MISTAKE_TYPES.map((t) => `${t} ${counts[t]}`).join(', ')})`,
     '',
     active.length ? `Active rules (${active.length}):` : 'Active rules: none yet.',

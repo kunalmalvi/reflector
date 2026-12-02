@@ -1,5 +1,5 @@
 {
-  "description": "Reflector AI Agent (Codex): detect repeated mistakes, request a rule at the threshold, save it from the reply, and remind the agent before matching tool calls. Codex has no PostToolUseFailure event, so PostToolUse inspects the tool output for failures.",
+  "description": "Reflector (Codex): detect repeated mistakes, request a rule at the threshold, save it from the reply, and remind the agent before matching tool calls. Codex has no PostToolUseFailure event, so PostToolUse inspects the tool output for failures.",
   "hooks": {
     "SessionStart": [
       {

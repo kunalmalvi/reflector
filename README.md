@@ -1,4 +1,4 @@
-# Reflector AI Agent
+# Reflector
 
 A Claude Code and Codex plugin that makes the agent learn from mistakes it repeats within a session.
 
@@ -54,7 +54,7 @@ By default, rules apply only to the current conversation. With [project memory](
 | **Subagents** | `SubagentStart` gives each subagent the active rules. Its own "prompts" come from the parent agent, so they are never treated as corrections. Rule lines in a subagent's final report are saved. |
 | **Measure** | Recurrences after a rule was added are counted, including mistakes that break a rule you added yourself. At 2, the agent is asked to revise the rule. `/reflector stats` and `/reflector report` show the count before and after each rule, with a verdict. |
 
-Details: [mistake classification](skills/reflector-ai-agent/references/mistake-classification.md) · [rule validation](skills/reflector-ai-agent/references/rule-validation.md) · [troubleshooting](skills/reflector-ai-agent/references/troubleshooting.md)
+Details: [mistake classification](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md) · [troubleshooting](skills/reflector/references/troubleshooting.md)
 
 ## Install
 
@@ -64,10 +64,10 @@ Requires Node.js 18 or newer on the `PATH` the agent uses.
 
 ```
 /plugin marketplace add kunalmalvi/reflector-ai-agent
-/plugin install reflector-ai-agent@reflector-ai-agent
+/plugin install reflector@reflector
 ```
 
-Restart Claude Code, then run `/reflector selftest` to confirm everything works. To work from a local checkout instead, run `claude --plugin-dir /path/to/reflector-ai-agent`.
+Restart Claude Code, then run `/reflector selftest` to confirm everything works. To work from a local checkout instead, run `claude --plugin-dir /path/to/your/checkout`.
 
 Saving a rule needs no tool call, because the rule is read from the reply. The slash command runs `node` and is pre-approved through its `allowed-tools`.
 
@@ -75,14 +75,14 @@ Saving a rule needs no tool call, because the rule is read from the reply. The s
 
 ```bash
 codex plugin marketplace add kunalmalvi/reflector-ai-agent
-codex plugin add reflector-ai-agent@reflector-ai-agent
+codex plugin add reflector@reflector
 ```
 
 Start a new session, open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks without any message. Then type `/reflector doctor` as a prompt to confirm that the hooks are running, and `/reflector selftest codex` to check the full flow.
 
 ## Commands
 
-Claude Code: `/reflector <command>` (also `/reflector-ai-agent:reflector`). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. Anywhere: `node scripts/reflector.mjs <command>`.
+Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plugin has a `reflector` command). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. Anywhere: `node scripts/reflector.mjs <command>`.
 
 | Command | Description |
 |---|---|
@@ -148,7 +148,7 @@ Global defaults live in `config.json` in the state directory. Change them with t
 | Environment variable | Effect |
 |---|---|
 | `REFLECTOR_MODE`, `REFLECTOR_THRESHOLD`, `REFLECTOR_MEMORY` | Override the config for every session (`REFLECTOR_MEMORY=project` or `off`) |
-| `REFLECTOR_DATA_DIR` | State directory. Default: `$XDG_STATE_HOME/reflector-ai-agent` or `~/.local/state/reflector-ai-agent` (`%LOCALAPPDATA%\reflector-ai-agent` on Windows) |
+| `REFLECTOR_DATA_DIR` | State directory. Default: `$XDG_STATE_HOME/reflector` or `~/.local/state/reflector` (`%LOCALAPPDATA%\reflector` on Windows). Data from before 0.5.0 in a `reflector-ai-agent` directory is moved there automatically. |
 | `REFLECTOR_SESSION_ID` | Session the CLI acts on. By default the CLI uses the latest session in the current directory. |
 | `REFLECTOR_DEBUG=1` | Print hook errors to stderr. Hooks never block the agent. |
 
@@ -185,7 +185,7 @@ scripts/lib/selftest.mjs          `reflector selftest`
 scripts/check-syntax.mjs          Syntax, manifest and version checks
 tests/                            node:test suite (npm test)
 .github/workflows/ci.yml          CI: Node 18/20/22 on Linux, Node 22 on Windows and macOS
-skills/reflector-ai-agent/        Skill instructions and references
+skills/reflector/                 Skill instructions and references
 docs/brainstorms/                 Original requirements
 ```
 

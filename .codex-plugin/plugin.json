@@ -1,6 +1,6 @@
 {
-  "name": "reflector-ai-agent",
-  "version": "0.4.0",
+  "name": "reflector",
+  "version": "0.5.0",
   "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no dependencies.",
   "author": {
     "name": "Kunal Malvi",
@@ -13,7 +13,7 @@
   "skills": "./skills/",
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
-    "displayName": "Reflector AI Agent",
+    "displayName": "Reflector",
     "shortDescription": "Turns repeated mistakes into session rules",
     "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. When the same mistake happens 3 times, Codex writes a specific rule (When…, always… because…), Reflector validates it, injects it into the session and reminds Codex before the next matching command. Type /reflector in a prompt to see or manage rules.",
     "developerName": "Kunal Malvi",

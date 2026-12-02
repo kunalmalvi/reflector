@@ -1,5 +1,5 @@
 {
-  "description": "Reflector AI Agent (Claude Code): detect repeated mistakes, request a rule at the threshold, save it from the reply, and remind the agent before matching tool calls.",
+  "description": "Reflector (Claude Code): detect repeated mistakes, request a rule at the threshold, save it from the reply, and remind the agent before matching tool calls.",
   "hooks": {
     "SessionStart": [
       {

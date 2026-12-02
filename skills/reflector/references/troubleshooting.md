@@ -49,7 +49,7 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 
 ## Files
 
-All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/reflector-ai-agent`, or `~/.local/state/reflector-ai-agent`. On Windows it is `%LOCALAPPDATA%\reflector-ai-agent`.
+All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/reflector`, or `~/.local/state/reflector`. On Windows it is `%LOCALAPPDATA%\reflector`. Data from versions before 0.5.0 (in a `reflector-ai-agent` directory) is moved there automatically.
 
 - `sessions/<id>.json`: one file per conversation. It holds mistakes (prompt and error snippets, truncated, with obvious tokens redacted), patterns and rules.
 - `config.json`: global settings.
