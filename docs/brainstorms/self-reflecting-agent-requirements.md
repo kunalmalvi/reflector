@@ -1,6 +1,6 @@
 # Self-Reflecting Agent Plugin - Requirements
 
-> Status: implemented in 0.1.0. A few details differ from this draft. The agent writes the rule in its reply and the `Stop` hook saves it, because hooks cannot call an LLM themselves. `/reflector allow` became `/reflector mode auto|confirm|off`. Rules that keep failing are revised automatically. See the README for the behaviour as built.
+> Status: implemented in 0.1.0. A few details differ from this draft. The agent writes the rule in its reply and the `Stop` hook saves it, because hooks cannot call an LLM themselves. `/reflector allow` became `/reflector mode auto|confirm|off`. Rules that keep failing are revised automatically. Since 0.4.0, opt-in project memory (off by default) keeps rules that proved themselves for later sessions. That is a deliberate, user-enabled exception to the "no cross-session persistence" non-requirement. See the README for the behaviour as built.
 
 ## Overview
 

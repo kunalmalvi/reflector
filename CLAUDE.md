@@ -15,6 +15,7 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 | `lib/engine.mjs` | `recordMistake()` groups mistakes into patterns and returns the event (`threshold`, `recurrence`, `revise`) plus `warn` and `identical` flags. `noteCall()`, `markCallFailed()` and `confirmAttempts()` learn fixes, and `draftRule()` builds a rule from them. Also rule storage, the request, warning, revision and reminder text, and `parseAgentReply()` for the Stop hook. |
 | `lib/rules.mjs` | `parseRule()`, `validateRule()`, `ruleTriggers()` (commands, tools, file types, paths) |
 | `lib/util.mjs` | Tokenising with stemming and synonyms, error fingerprints, redaction, argument splitting |
+| `lib/memory.mjs` | Opt-in project memory: `projectRoot()`, `loadIntoSession()` (SessionStart), `syncSession()` (Stop: promote, record use, revisions, strikes), `rememberRule()`, `forgetRule()` |
 | `lib/selftest.mjs` | `reflector selftest`: a scripted session through the real handlers |
 | `lib/state.mjs` | State directory, `updateState()` (lock, then read-modify-write, then atomic rename), migration of older files, corrupt-file recovery, config, latest-session pointer, pruning |
 | `lib/hooks.mjs` | One handler per event. Each returns the output object or `null`. |
@@ -24,7 +25,7 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
-| `session-start` | SessionStart | SessionStart | Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
+| `session-start` | SessionStart | SessionStart | Loads remembered rules when project memory is on. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
 | `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
 | `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects a rule that matches the call, at most once per turn. |
 | `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |

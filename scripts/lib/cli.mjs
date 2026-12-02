@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 import { forgetRule, loadMemory, projectRoot, rememberRule } from './memory.mjs';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
 

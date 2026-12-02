@@ -39,6 +39,14 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 | A `*.corrupt-<timestamp>` file appeared | A session file could not be parsed, so it was moved aside and a fresh session started | Inspect or delete it. It is pruned after `ttl_hours`. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |
 
+## Project memory
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Rules did not carry over | Memory is off (the default), or the rule never proved itself | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
+| A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule that fails twice without a revision is dropped automatically. |
+| Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
+
 ## Files
 
 All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/reflector-ai-agent`, or `~/.local/state/reflector-ai-agent`. On Windows it is `%LOCALAPPDATA%\reflector-ai-agent`.
@@ -46,5 +54,6 @@ All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/
 - `sessions/<id>.json`: one file per conversation. It holds mistakes (prompt and error snippets, truncated, with obvious tokens redacted), patterns and rules.
 - `config.json`: global settings.
 - `latest.json`: the most recent session per directory.
+- `projects/<hash>.json`: remembered rules per project, only when project memory is on.
 
 Deleting the directory resets everything.

@@ -1,6 +1,6 @@
 {
   "name": "reflector-ai-agent",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Claude Code and Codex plugin: the agent learns from mistakes it repeats within a session.",
   "type": "module",
