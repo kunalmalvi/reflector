@@ -1,0 +1,16 @@
+{
+  "name": "reflector-ai-agent",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Claude Code and Codex plugin: the agent learns from mistakes it repeats within a session.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "selftest": "node scripts/reflector.mjs selftest && node scripts/reflector.mjs selftest codex",
+    "check": "node scripts/check-syntax.mjs"
+  }
+}
