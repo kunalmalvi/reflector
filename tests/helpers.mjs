@@ -18,14 +18,15 @@ export function freshDataDir() {
 }
 
 // A scripted session for one platform.
-export function session(id = 's1', platform = 'claude') {
-  const base = { session_id: id, cwd: '/tmp/project' };
+export function session(id = 's1', platform = 'claude', cwd = '/tmp/project') {
+  const base = { session_id: id, cwd };
   const ctx = (out) => out?.hookSpecificOutput?.additionalContext || '';
   let n = 0;
   return {
     id,
     state: () => loadState(id),
     start: (source = 'startup') => runHook('session-start', { ...base, source }, platform),
+    startText: (source = 'startup') => ctx(runHook('session-start', { ...base, source }, platform)),
     prompt: (prompt) => ctx(runHook('user-prompt', { ...base, prompt }, platform)),
     promptRaw: (prompt) => runHook('user-prompt', { ...base, prompt }, platform),
     pre: (tool_name, tool_input, tool_use_id = `call-${++n}`) => {
