@@ -1,0 +1,60 @@
+{
+  "description": "Reflector AI Agent (Codex): detect repeated mistakes, request a rule at the threshold, save it from the reply, and remind the agent before matching tool calls. Codex has no PostToolUseFailure event, so PostToolUse inspects the tool output for failures.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/reflector.mjs\" hook session-start --platform codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/reflector.mjs\" hook user-prompt --platform codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/reflector.mjs\" hook pre-tool --platform codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/reflector.mjs\" hook post-tool --platform codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/reflector.mjs\" hook stop --platform codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
