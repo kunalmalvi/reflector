@@ -248,3 +248,15 @@ test('CLI commands and selftest', async () => {
   const codex = await run(process.execPath, [ENTRY, 'selftest', 'codex'], { env: { ...process.env } });
   assert.match(codex.stdout, /All checks passed/);
 });
+
+test('data from the old reflector-ai-agent directory moves to the new name', async () => {
+  const { migrateLegacyDir } = await import('../scripts/lib/state.mjs');
+  const base = fs.mkdtempSync(path.join(dataDir, 'base-'));
+  fs.mkdirSync(path.join(base, 'reflector-ai-agent', 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'reflector-ai-agent', 'config.json'), '{"mode":"confirm"}');
+  assert.equal(migrateLegacyDir(base), path.join(base, 'reflector'));
+  assert.ok(fs.existsSync(path.join(base, 'reflector', 'config.json')));
+  assert.ok(!fs.existsSync(path.join(base, 'reflector-ai-agent')));
+  // Nothing to move, or already moved: the new directory is used.
+  assert.equal(migrateLegacyDir(base), path.join(base, 'reflector'));
+});
