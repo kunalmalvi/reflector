@@ -50,14 +50,19 @@ export function callTargets(toolName, toolInput = {}) {
   const patch = typeof input.patch === 'string' ? input.patch : typeof input.input === 'string' ? input.input : /apply_patch/i.test(tool) ? command : '';
   for (const m of String(patch).matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)) files.add(m[1].trim());
   const isPatch = /apply_patch/i.test(tool) || /^\*\*\* Begin Patch/m.test(patch);
+  const writes = FILE_TOOLS.test(tool) || isPatch;
   return {
     tool,
     head: isPatch ? '' : commandHead(command),
     command: isPatch ? '' : command,
     files: [...files],
-    writes: FILE_TOOLS.test(tool) || isPatch,
+    writes,
+    // Anything that may change what the next run sees: file writes, installs, git state changes.
+    changes: writes || (!isPatch && CHANGE_COMMAND.test(command)),
   };
 }
+
+const CHANGE_COMMAND = /(^|[\s;&|(])(sed -i|perl -p?i|tee|mv|cp|rm|mkdir|touch|chmod|ln|patch|git (apply|am|checkout|switch|restore|reset|stash|pull|merge|rebase|cherry-pick)|npm (i|install|ci|uninstall|update)|pnpm (i|install|add|remove|update)|yarn( add| install| remove)?\b|bun (i|install|add)|pip3? install|uv (add|sync|pip)|poetry (add|install|lock)|bundle( install)?\b|go (get|mod)|cargo (add|update)|brew install|apt(-get)? install|make (clean|install))(\s|$)|[^<>&0-9]>{1,2}\s*[^\s&>]/;
 
 // One-line description of a call, used as evidence of what failed and what worked.
 export function summarizeCall(toolName, toolInput = {}) {
@@ -301,5 +306,36 @@ export function detectCorrection(rawPrompt) {
     keywords: tokenize(stripped, 12),
     description: truncate(oneLine(redact(prompt)), 200),
     evidence: truncate(oneLine(redact(prompt)), 300),
+  };
+}
+
+// ---------------------------------------------------------------- the agent admitting a mistake
+
+// Openers an agent uses when the user's last message corrected it. Matched only at the start of
+// the reply, so "you're right that X is faster" deep in an answer does not count.
+const ACK = /^(?:[\s*_>-]*)(?:(?:yes|ah|oh|okay|ok)[,!. ]+)?(?:you(?:'re| are) (?:absolutely |completely |totally |quite )?right|my (?:mistake|bad|apologies)|i apologi[sz]e|apologies|sorry(?: about that| for (?:the|that))?[,!. ]|good catch|oops|i (?:misread|misunderstood|overlooked|missed|forgot|ignored)|that was (?:my|a) mistake)/i;
+const ACK_RECALL = /\b(you (?:said|mentioned|told me|asked|specified)|as you (?:said|mentioned)|i forgot|i ignored|earlier (?:message|instruction))\b/i;
+
+// Returns a correction detection for the user's previous prompt when the agent's reply opens by
+// acknowledging a mistake, so corrections without trigger words ("use tabs") are still caught.
+export function detectAcknowledgement(reply, prompt) {
+  const text = String(reply ?? '').replace(/[’‘]/g, "'");
+  const p = String(prompt ?? '');
+  if (!p.trim() || /^\s*[\/$]/.test(p)) return null;
+  const opening = text.trimStart().slice(0, 240);
+  const m = opening.match(ACK);
+  if (!m) return null;
+  const type = ACK_RECALL.test(opening) ? 'recall' : 'reasoning';
+  return {
+    source: 'prompt',
+    type,
+    subtype: type === 'recall' ? 'forgot_context' : 'acknowledged',
+    score: 2,
+    signals: [`agent: ${m[0].trim().slice(0, 40)}`],
+    repeat: false,
+    ordinal: 0,
+    keywords: tokenize(p, 12),
+    description: truncate(oneLine(redact(p)), 200),
+    evidence: truncate(oneLine(redact(p)), 300),
   };
 }
