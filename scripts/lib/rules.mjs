@@ -92,16 +92,47 @@ export function validateRule(text, { existing = [], pattern = null, ignoreId = n
   return { ok: errors.length === 0, errors, warnings, parsed, conflict };
 }
 
+const LANGUAGE_EXTENSIONS = {
+  typescript: ['ts', 'tsx', 'mts', 'cts'], javascript: ['js', 'jsx', 'mjs', 'cjs'], react: ['jsx', 'tsx'],
+  python: ['py', 'pyi'], ruby: ['rb'], go: ['go'], rust: ['rs'], java: ['java'], kotlin: ['kt', 'kts'],
+  swift: ['swift'], php: ['php'], csharp: ['cs'], 'c#': ['cs'], css: ['css', 'scss', 'sass', 'less'], scss: ['scss'],
+  html: ['html', 'htm'], markdown: ['md', 'mdx'], yaml: ['yml', 'yaml'], json: ['json'], sql: ['sql'],
+  shell: ['sh', 'bash', 'zsh'], bash: ['sh', 'bash'], vue: ['vue'], svelte: ['svelte'], terraform: ['tf'],
+  dockerfile: ['dockerfile'], elixir: ['ex', 'exs'], scala: ['scala'], dart: ['dart'], lua: ['lua'],
+};
+const KNOWN_TOOLS = ['edit', 'multiedit', 'write', 'read', 'grep', 'glob', 'webfetch', 'websearch', 'notebookedit', 'apply_patch'];
+
 // Terms used to decide when a rule is relevant (prompt overlap or an upcoming tool call).
 export function ruleTriggers(parsed, pattern) {
-  const keywords = tokenize(parsed.situation, 12);
+  const situation = parsed.situation;
+  const lower = situation.toLowerCase();
+  const keywords = tokenize(situation, 12);
   const commandHeads = [];
   const tools = [];
+  const extensions = new Set();
+  const paths = new Set();
   if (pattern?.command_head) commandHeads.push(pattern.command_head.split(' ').slice(0, 2).join(' '));
   if (pattern?.tool && !/^bash$/i.test(pattern.tool)) tools.push(pattern.tool.toLowerCase());
-  for (const m of parsed.situation.matchAll(/`([^`]+)`/g)) {
-    const head = m[1].trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
-    if (head) commandHeads.push(head);
+  for (const t of KNOWN_TOOLS) if (new RegExp(`\\b${t}\\b`).test(lower) && !/\b(read|write)\b/.test(t)) tools.push(t);
+  for (const m of situation.matchAll(/`([^`]+)`/g)) {
+    const code = m[1].trim();
+    if (/[\\/]|\.[a-z0-9]{1,6}$/i.test(code) && !/\s/.test(code)) {
+      if (/^\*?\.[a-z0-9]{1,6}$/i.test(code)) extensions.add(code.replace(/^\*?\./, '').toLowerCase());
+      else paths.add(code.replace(/^\.\//, ''));
+      continue;
+    }
+    const head = code.split(/\s+/).slice(0, 2).join(' ').toLowerCase();
+    if (head && !KNOWN_TOOLS.includes(head)) commandHeads.push(head);
   }
-  return { keywords, command_heads: [...new Set(commandHeads)], tools: [...new Set(tools)] };
+  for (const m of lower.matchAll(/(?:^|[\s(])\*?\.([a-z0-9]{1,6})\b/g)) extensions.add(m[1]);
+  for (const [lang, exts] of Object.entries(LANGUAGE_EXTENSIONS)) {
+    if (new RegExp(`(^|[^a-z#])${lang.replace('#', '\\#')}([^a-z]|$)`).test(lower)) exts.forEach((e) => extensions.add(e));
+  }
+  return {
+    keywords,
+    command_heads: [...new Set(commandHeads)],
+    tools: [...new Set(tools)],
+    extensions: [...extensions],
+    paths: [...paths],
+  };
 }

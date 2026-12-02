@@ -3,7 +3,7 @@
 
 import { nextId } from './state.mjs';
 import { parseRule, ruleTriggers, validateRule } from './rules.mjs';
-import { commandHead } from './detect.mjs';
+import { callTargets } from './detect.mjs';
 import { overlap, stripQuotes, tokenize, truncate } from './util.mjs';
 
 const CORRECTION_FAMILY = new Set(['reasoning', 'recall']);
@@ -238,10 +238,19 @@ export function rulesRelevantToPrompt(state, prompt, max = 2) {
     .map(({ r }) => r);
 }
 
-// The rule (if any) that applies to the tool call about to run.
+function extOf(file) {
+  const base = String(file).split(/[\\/]/).pop().toLowerCase();
+  if (base === 'dockerfile') return 'dockerfile';
+  const i = base.lastIndexOf('.');
+  return i > 0 ? base.slice(i + 1) : '';
+}
+
+// The rule (if any) that applies to the tool call about to run: same command, same tool,
+// a file type the rule names (only for writes), or a path the rule names.
 export function ruleForToolCall(state, toolName, toolInput) {
-  const tool = String(toolName || '').toLowerCase();
-  const head = commandHead(toolInput?.command ?? toolInput?.cmd ?? '');
+  const target = callTargets(toolName, toolInput);
+  const tool = target.tool.toLowerCase();
+  const head = target.head;
   const turn = state.clock.turn;
   for (const r of activeRules(state)) {
     const t = r.triggers || {};
@@ -251,7 +260,9 @@ export function ruleForToolCall(state, toolName, toolInput) {
       return a === x && (!b || b === y);
     });
     const toolHit = (t.tools || []).includes(tool);
-    if (!headHit && !toolHit) continue;
+    const extHit = target.writes && target.files.some((f) => (t.extensions || []).includes(extOf(f)));
+    const pathHit = (t.paths || []).some((p) => target.files.some((f) => f.includes(p)) || (target.command && target.command.includes(p)));
+    if (!headHit && !toolHit && !extHit && !pathHit) continue;
     const recently = r.last_reminded_turn === turn && state.clock.tool_calls - (r.last_reminded_call ?? -99) < 15;
     if (recently) continue;
     return r;

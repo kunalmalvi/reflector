@@ -8,7 +8,7 @@ it it's its itself just let like ll me more most much must my myself need no nor
 other our ours out over own please really re same say said says she should so some still such than that that's
 the their them then there these they this those through to too try under until up use used using very want was
 we were what what's when where which while who why will with would yes yet you you're your yours yourself
-thing things stuff one ok okay sure thanks thank told tell telling mention mentioned mentioning earlier before
+thing things stuff one ok okay sure uses using used thanks thank told tell telling mention mentioned mentioning earlier before
 again actually wrong incorrect right correct time times first second third fourth fifth nth umpteenth already
 asked ask asking specifically explicitly clearly literally keep keeps kept forgot forget forgetting ignored ignore
 ignoring remember recall didn't doesn't don't isn't wasn't aren't won't can't cannot instead just make made
@@ -43,6 +43,33 @@ export function redact(text) {
   return s;
 }
 
+const SYNONYMS = {
+  py: 'python', python3: 'python', js: 'javascript', ts: 'typescript', rb: 'ruby', golang: 'go', rs: 'rust',
+  yml: 'yaml', k8s: 'kubernetes', pg: 'postgres', postgresql: 'postgres', psql: 'postgres', db: 'database',
+  repo: 'repository', dir: 'directory', folder: 'directory', func: 'function', fn: 'function', env: 'environment',
+  config: 'configuration', cfg: 'configuration', conf: 'configuration', deps: 'dependency', dep: 'dependency',
+  pkg: 'package', msg: 'message', impl: 'implementation', param: 'parameter', params: 'parameter', arg: 'argument',
+  args: 'argument', dependencies: 'dependency', tests: 'test', testing: 'test', specs: 'spec',
+};
+
+// Light suffix stripping so "editing", "edited" and "edits" all compare as "edit".
+export function stem(word) {
+  let w = SYNONYMS[word] || word;
+  if (/[._\/-]/.test(w) || SYNONYMS[word]) return w;
+  if (w.endsWith('ies') && w.length > 5) return `${w.slice(0, -3)}y`;
+  if (/(ss|us|is)$/.test(w) || w.length <= 3) return w;
+  if (w.length <= 4) return w.endsWith('e') && !/(ee|ie|ue)$/.test(w) ? w.slice(0, -1) : w;
+  if (w.endsWith('ing') && w.length > 5) w = w.slice(0, -3);
+  else if (w.endsWith('ed') && w.length > 4) w = w.slice(0, -2);
+  else if (/(ss|sh|ch|x|z)es$/.test(w)) w = w.slice(0, -2);
+  else if (w.endsWith('s')) w = w.slice(0, -1);
+  if (/([b-df-hj-np-tv-z])\1$/.test(w) && !/(ll|ss|zz)$/.test(w)) w = w.slice(0, -1);
+  if (SYNONYMS[w]) return SYNONYMS[w];
+  // Drop a final "e" so "change", "changed" and "changing" meet at "chang".
+  if (w.length >= 4 && w.endsWith('e') && !/(ee|ie|ue)$/.test(w)) w = w.slice(0, -1);
+  return w;
+}
+
 // Content words used to decide whether two corrections are about the same situation.
 export function tokenize(text, limit = 16) {
   const out = [];
@@ -52,6 +79,8 @@ export function tokenize(text, limit = 16) {
     tok = tok.replace(/^[./-]+|[./-]+$/g, '');
     if (tok.length < 3 && !/^(go|js|ts|py|rb|c#|ui|db|ci|ai|vm|os)$/.test(tok)) continue;
     if (STOPWORDS.has(tok) || /^\d+$/.test(tok)) continue;
+    tok = stem(tok);
+    if (STOPWORDS.has(tok)) continue;
     if (seen.has(tok)) continue;
     seen.add(tok);
     out.push(tok);

@@ -38,6 +38,36 @@ export function commandHead(command) {
   return [exe, ...sub].join(' ').toLowerCase().slice(0, 60);
 }
 
+const FILE_TOOLS = /^(edit|multiedit|write|notebookedit|str_replace|create_file|apply_patch)$/i;
+
+// What a tool call touches: the command head and any file paths (including paths inside a Codex patch).
+export function callTargets(toolName, toolInput = {}) {
+  const tool = String(toolName || '');
+  const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
+  const command = typeof input.command === 'string' ? input.command : typeof input.cmd === 'string' ? input.cmd : Array.isArray(input.command) ? input.command.join(' ') : '';
+  const files = new Set();
+  for (const k of ['file_path', 'path', 'notebook_path', 'filename']) if (typeof input[k] === 'string') files.add(input[k]);
+  const patch = typeof input.patch === 'string' ? input.patch : typeof input.input === 'string' ? input.input : /apply_patch/i.test(tool) ? command : '';
+  for (const m of String(patch).matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)) files.add(m[1].trim());
+  const isPatch = /apply_patch/i.test(tool) || /^\*\*\* Begin Patch/m.test(patch);
+  return {
+    tool,
+    head: isPatch ? '' : commandHead(command),
+    command: isPatch ? '' : command,
+    files: [...files],
+    writes: FILE_TOOLS.test(tool) || isPatch,
+  };
+}
+
+// One-line description of a call, used as evidence of what failed and what worked.
+export function summarizeCall(toolName, toolInput = {}) {
+  const t = callTargets(toolName, toolInput);
+  if (t.command) return truncate(`${t.tool}: ${oneLine(redact(t.command))}`, 160);
+  if (t.files.length) return truncate(`${t.tool} ${t.files.map((f) => f.split(/[\\/]/).slice(-2).join('/')).join(', ')}`, 160);
+  const url = toolInput?.url || toolInput?.query;
+  return truncate(url ? `${t.tool} ${oneLine(redact(url))}` : t.tool, 160);
+}
+
 function isRunCommand(head) {
   const [exe, sub] = head.split(' ');
   if (RUN_COMMANDS.has(exe)) return true;
