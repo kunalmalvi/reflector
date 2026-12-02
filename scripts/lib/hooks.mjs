@@ -8,6 +8,7 @@ import {
   effectiveSettings,
   loadConfig,
   loadState,
+  nextId,
   pruneSessions,
   sessionExists,
   touchLatest,
@@ -37,8 +38,10 @@ import {
   rulesBlock,
   rulesHash,
   rulesRelevantToPrompt,
+  ruleVerdict,
 } from './engine.mjs';
 import { runCli } from './cli.mjs';
+import { loadIntoSession, syncSession } from './memory.mjs';
 import { oneLine, redact, splitArgs, truncate } from './util.mjs';
 
 const FULL_REFRESH_TURNS = 20;
@@ -79,17 +82,30 @@ function sessionStart(input, platform) {
   }
   if (source === 'clear' && sessionExists(input.session_id)) deleteState(input.session_id);
   touchLatest(input.session_id, input.cwd, platform);
-  if (!sessionExists(input.session_id)) return null;
+  const useMemory = cfg.memory === 'project';
+  if (!sessionExists(input.session_id) && !useMemory) return null;
 
   // Resumed or compacted: the earlier injections may be gone from context, so restore them.
+  // With project memory on, rules that worked in earlier sessions are loaded first.
   return updateState(input.session_id, meta(input, platform), (state) => {
     const settings = effectiveSettings(state, cfg);
     const parts = [];
-    const block = rulesBlock(state, source === 'compact' ? 'Active rules (restored after compaction)' : 'Active rules for this session');
+    const extra = {};
+    let loaded = [];
+    if (useMemory) {
+      try {
+        loaded = loadIntoSession(state, input.cwd, cfg, () => nextId(state, 'r')).added;
+      } catch {
+        /* memory is best effort */
+      }
+    }
+    const heading = source === 'compact' ? 'Active rules (restored after compaction)' : loaded.length && loaded.length === activeRules(state).length ? 'Rules remembered for this project from earlier sessions' : 'Active rules for this session';
+    const block = rulesBlock(state, heading);
     if (block) parts.push(block);
     for (const p of pendingPatterns(state)) parts.push(buildRuleRequest(state, p, settings));
     markInjected(state);
-    return context('SessionStart', parts.join('\n\n'));
+    if (loaded.length) extra.systemMessage = `Reflector: loaded ${loaded.length} rule${loaded.length === 1 ? '' : 's'} remembered for this project (/reflector memory)`;
+    return context('SessionStart', parts.join('\n\n'), extra);
   });
 }
 
@@ -327,6 +343,14 @@ function stop(input, platform) {
       if (ack) {
         state.last_prompt.detected = true;
         recordMistake(state, ack, settings);
+      }
+    }
+
+    if (settings.memory === 'project') {
+      try {
+        saved.push(...syncSession(state, input.cwd, settings, (r) => ruleVerdict(state, r)));
+      } catch {
+        /* memory is best effort */
       }
     }
 

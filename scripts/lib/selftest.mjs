@@ -8,6 +8,7 @@ import { runHook } from './hooks.mjs';
 
 export function selftest(platform = 'claude') {
   const prevDir = process.env.REFLECTOR_DATA_DIR;
+  const prevMemory = process.env.REFLECTOR_MEMORY;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reflector-selftest-'));
   process.env.REFLECTOR_DATA_DIR = tmp;
   const results = [];
@@ -50,9 +51,15 @@ export function selftest(platform = 'claude') {
     check('subagent prompts are not treated as corrections', subPrompt === null);
     const flagged = ctx(runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'e', tool_input: { command: 'pytest -q' } }, platform));
     check('preflight flags a rerun of a failed call with nothing changed', /already failed/.test(flagged));
+    process.env.REFLECTOR_MEMORY = 'project';
+    const kept = runHook('stop', { ...base, stop_hook_active: true, last_assistant_message: 'Done.' }, platform);
+    const next = runHook('session-start', { session_id: `${sid}-2`, cwd: tmp, source: 'startup' }, platform);
+    check('project memory keeps a proven rule for the next session (when on)', /remembered r1/.test(kept?.systemMessage || '') && /r1\. When running `pytest`/.test(ctx(next)));
   } catch (err) {
     check('no exceptions', false, err.stack || String(err));
   } finally {
+    if (prevMemory === undefined) delete process.env.REFLECTOR_MEMORY;
+    else process.env.REFLECTOR_MEMORY = prevMemory;
     if (prevDir === undefined) delete process.env.REFLECTOR_DATA_DIR;
     else process.env.REFLECTOR_DATA_DIR = prevDir;
     fs.rmSync(tmp, { recursive: true, force: true });
