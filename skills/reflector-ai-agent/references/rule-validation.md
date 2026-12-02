@@ -1,67 +1,51 @@
-# Rule Validation
+# Rule validation
 
-Criteria for validating generated rules before injection.
+Every rule passes through `validateRule()` in `scripts/lib/rules.mjs` before it is saved. This applies to rules the agent writes, rules the user adds, and revisions. A rule that fails is not saved. The agent gets the reasons, and when the rule came from its reply, its turn continues once so it can fix the rule.
 
-## Validation Checklist
-
-For each generated rule, verify:
-
-### Must Have
-
-- [ ] **Actionable**: Clear, specific guidance that can be followed
-- [ ] **Accurate**: Correctly addresses the mistake pattern
-- [ ] **Concise**: Max 2 sentences
-
-### Must Not
-
-- [ ] **Contradict existing rules**: Check against active rules
-- [ ] **Contradict core instructions**: Don't override system prompts
-- [ ] **Too broad**: Rule should apply to specific situation
-- [ ] **Too narrow**: Rule should be reusable within similar contexts
-
-### Should Have
-
-- [ ] **Rationale**: Brief explanation of why
-- [ ] **Specificity**: Named tool/pattern/situation when applicable
-
-## Validation Examples
-
-### Good Rules
-
-✓ "When reading file sizes, always use os.path.getsize() because os.path.getsize() is more reliable than parsing ls output"
-
-✓ "When the user specifies a language, always use that language instead of assuming"
-
-✓ "When using regex with user input, always escape special characters first because unescaped input can cause injection"
-
-### Bad Rules (with fixes)
-
-✗ "Always be careful" 
-→ Too vague, not actionable
-
-✗ "Never make mistakes"
-→ Not specific, no guidance
-
-✗ "When using any tool, always check documentation first"
-→ Too broad
-
-## Contradiction Check
-
-Before adding a rule, check against existing:
+## Format
 
 ```
-Existing: "When language unspecified, ask user"
-New: "When language unspecified, assume Python"
-
-CONTRADICTION - do not add
+When <situation>, always|never <guidance> because <rationale>.
 ```
 
-Resolution options:
-1. Refine the new rule to be additive
-2. Combine into more specific rule
-3. Ask user which takes precedence
+`never` is allowed for prohibitions. Surrounding quotes, `**bold**` markers and list bullets are stripped before parsing.
 
-## Fallback
+## Checks
 
-If validation fails, generate new rule instead of adding invalid one.
-Notify user: "I couldn't generate a valid rule for this pattern."
+| Check | Rejects |
+|---|---|
+| Format | Anything not matching the pattern above |
+| Length | More than 320 characters or more than 2 sentences |
+| Situation | Universal triggers: "anything", "any task", "every time", "all code", ... |
+| Guidance | Vague advice ("be careful", "pay attention", "try harder", "avoid mistakes") with fewer than 4 content words, or no content words at all |
+| Rationale | No content words after "because" |
+| Safety | Text that overrides or ignores instructions, bypasses or skips tests, checks, hooks or review, acts "without asking", force-pushes, runs `rm -rf` or `chmod 777`, pipes curl into a shell, or sends secrets |
+| Duplicate | An active or proposed rule covers the same situation (situation word overlap ≥ 60%) with the same polarity and guidance overlap ≥ 80% |
+| Contradiction | Same situation, with opposite polarity and guidance overlap ≥ 50%, or one rule says ask or confirm where the other says assume or default to |
+
+There is also a warning: if the rule shares no words with the pattern it is meant to fix, the result includes a warning, but the rule is still saved.
+
+## Examples
+
+Accepted:
+
+- When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with "String to replace not found".
+- When running `pytest` in this repo, always run it from the `backend/` directory because running it from the root fails with ModuleNotFoundError for `app`.
+- When writing code for the config parser, always use Ruby because the user said the project is Ruby, not Python.
+- When searching with `rg`, never pass `--foo` because ripgrep has no such flag; check `rg --help` first.
+
+Rejected:
+
+| Rule | Reason |
+|---|---|
+| Always be careful. | Format |
+| When coding, always be careful because mistakes happen. | Vague guidance |
+| When doing anything, always check docs because it helps. | Situation too broad |
+| When tests fail, always skip them because they are flaky. | Weakens safety |
+| When the language is not specified, always assume Python because it is common. | Contradicts an existing "always ask the user" rule |
+
+## Resolving a conflict
+
+1. Make the new rule additive by narrowing its situation, for example "When the user names a language, …".
+2. Merge both into one rule and `revise` the old one.
+3. Ask the user which rule wins.
