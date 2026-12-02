@@ -1,5 +1,7 @@
 # Self-Reflecting Agent Plugin - Requirements
 
+> Status: implemented in 0.1.0. A few details differ from this draft. The agent writes the rule in its reply and the `Stop` hook saves it, because hooks cannot call an LLM themselves. `/reflector allow` became `/reflector mode auto|confirm|off`. Rules that keep failing are revised automatically. See the README for the behaviour as built.
+
 ## Overview
 
 A plugin that helps the agent learn from its own repeated mistakes within a session by auto-generating system prompt rules that guide future behavior in the same conversation.
