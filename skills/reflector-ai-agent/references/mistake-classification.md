@@ -1,92 +1,93 @@
-# Mistake Classification
+# Mistake classification
 
-Detailed classification of mistake types and their detection patterns.
+How Reflector detects, types and groups mistakes. The logic lives in `scripts/lib/detect.mjs` (detection) and `scripts/lib/engine.mjs` (grouping).
 
-## Mistake Types
+## Sources
+
+| Source | Hook | Platform |
+|---|---|---|
+| Failed tool call | `PostToolUseFailure` (`error` field) | Claude Code |
+| Failed tool call | `PostToolUse`: exit code or error fields in `tool_response`, or error signatures in shell output | Codex |
+| User correction | `UserPromptSubmit` | Both |
+| Self-report | `reflector.mjs record <type> "<description>"` | Both |
+
+These are not counted as mistakes: user interrupts, permission denials ("the user doesn't want to proceed"), slash commands, and output from read-only shell commands (`grep`, `rg`, `cat`, `git diff`, ...) unless it shows "command not found", "no such file" or `fatal:`.
+
+## Types and subtypes
 
 ### tool_usage
 
-Wrong tool selection, wrong parameters, or failed command execution.
-
-| Subtype | Description | Detection |
-|---------|------------|----------|
-| wrong_tool | Used wrong tool for task | Tool produces wrong output |
-| wrong_params | Correct tool, wrong parameters | Tool error message |
-| wrong_order | Correct tool, parameters in wrong order | Tool error / unexpected output |
-| missing_param | Required parameter omitted | Tool error about missing required param |
-
-**Detection signals:**
-- Tool returns error code
-- Tool returns unexpected message
-- User says "use X tool instead"
-- User says "the command syntax is wrong"
-
-### reasoning
-
-Wrong assumptions, missed edge cases, flawed logic.
-
-| Subtype | Description | Detection |
-|---------|------------|----------|
-| wrong_assumption | Assumed something incorrect | User correction with correct info |
-| missed_edge | Didn't consider edge case | Code fails on edge case |
-| flawed_logic | Logic chain has error | User identifies flaw |
-| premature | Assumed success without verification | Action fails silently |
-
-**Detection signals:**
-- User says "no, actually..."
-- User says "that doesn't work because..."
-- User provides correction
-- User explains what was missed
+| Subtype | Typical signal |
+|---|---|
+| `edit_mismatch` | Edit / apply_patch: "String to replace not found", "failed to find expected lines" |
+| `ambiguous_edit` | Edit: old string matches more than once |
+| `read_before_edit` | Edit / Write: "File has not been read yet" |
+| `stale_file` | File modified since it was read |
+| `wrong_path` | Read / shell: no such file, does not exist, ENOENT |
+| `missing_command` | Shell: command not found, not recognized |
+| `wrong_params` | Unknown or invalid flag, usage text, missing argument, MCP call errors |
+| `timeout`, `permission` | Timed out; permission denied or EACCES |
+| `failed_command` | Any other failing shell command that is not a build, run or test |
+| `failed_request` | WebFetch / WebSearch errors |
 
 ### code
 
-Syntax, runtime, or logical errors in generated code.
+Failures of commands that build, run, lint or test code. These include `python`, `node`, `go`, `cargo`, `tsc`, `pytest`, `jest`, `vitest`, `make`, `mvn`, `gradle`, `eslint`, `ruff`, `mypy`, and `npm|pnpm|yarn|bun run|test|build`.
 
-| Subtype | Description | Detection |
-|---------|------------|----------|
-| syntax | Language syntax error | Compiler/parser error |
-| runtime | Code crashes | Execution error |
-| api_wrong | Wrong API usage | API error response |
-| logic_bug | Logic produces wrong output | Test/user identifies bug |
+| Subtype | Typical signal |
+|---|---|
+| `syntax` | SyntaxError, parse error, unexpected token, IndentationError |
+| `type_error` | `error TS…`, TypeError, mismatched types, AttributeError |
+| `test_failure` | FAILED, assertion errors, "N failed" |
+| `import_error` | ModuleNotFoundError, cannot find module, unresolved import |
+| `runtime` | Traceback, uncaught exception, panic, segfault |
+| `build` | Any other failure of these commands |
 
-**Detection signals:**
-- Compiler output shows syntax error
-- Runtime error in execution
-- Test suite fails
-- User says "there's a bug"
+A user message that says the code is broken ("there's a bug", "it still crashes", "same error", or a pasted stack trace) is also typed `code`, with subtype `logic_bug`, `test_failure` or `syntax`.
+
+### reasoning
+
+Explicit correction language from the user:
+
+- Starts with "no," or "nope,". Friendly openers such as "no worries" and "no thanks" do not count.
+- "that's wrong / incorrect / not what I asked"
+- "you misunderstood / missed / overlooked …"
+- "don't assume / stop guessing"
+- "wrong file / function / language / branch …"
+- "stop using / adding …"
+
+Subtypes: `wrong_assumption`, `missed_edge`, `flawed_logic`.
 
 ### recall
 
-Forgot or ignored previous context.
+The user points back at something they already said:
 
-| Subtype | Description | Detection |
-|---------|------------|----------|
-| forgot_preference | Forgot stated preference | User references earlier |
-| forgot_context | Forgot earlier discussion | User says "as I said before" |
-| ignored_example | Ignored user's example | User shows earlier example |
-| contradicted | Contradicted earlier statement | User points out contradiction |
+- "as I said / mentioned / told you"
+- "I already told you", "I specifically asked"
+- "you forgot / ignored …", "we already agreed"
+- "for the third time"
 
-**Detection signals:**
-- User says "I already told you..."
-- User says "as I mentioned earlier..."
-- User quotes earlier message
-- User says "I specifically said..."
+Subtypes: `forgot_preference`, `forgot_context`, `contradicted`.
 
-## Detection Priority
+## Scoring user corrections
 
-When multiple signals appear, prioritize:
+Each signal adds weight: 2 for strong phrases, 1.5 for medium, 1 for weak ones such as a leading "actually" or "why did you". A repeat marker ("again", "still", "every time") adds 1 when another signal is present. A message counts as a correction at a total of 2 or more. A weak phrase on its own, such as "Actually, can you also add a test?", does not count.
 
-1. **code** (clearest signal - execution failure)
-2. **tool_usage** (clear signal - tool error)
-3. **recall** (user explicitly references prior)
-4. **reasoning** (user provides correction)
+"For the Nth time" adds recall weight and lifts the pattern's count to at least N, because the user is telling you how many times it has happened.
 
-## Similarity Matching
+## Grouping into patterns
 
-Two mistakes are "same type" if:
-- Same type category, AND
-- Similar situation/context (determined by keyword matching)
+Two mistakes belong to the same pattern when:
 
-Example similarity groups:
-- "wrong_tool:regex" + "wrong_tool:json" = same (both wrong_tool)
-- "reasoning:language" + "reasoning:format" = different (different contexts)
+- **Tool failures**: the tool, the command head (for example `npm run test` or `pytest`), the subtype and the error fingerprint all match. The fingerprint is the first error line with paths, numbers, quoted values and hex ids replaced. If the fingerprints differ but share at least 60% of their words (Jaccard), they still match.
+- **Corrections and self-reports**: the types are compatible (reasoning and recall group together, and a group becomes `recall` once the user says "I already told you") and the messages share topic words. That means 2 or more shared words, or 1 shared word that covers at least a third of the smaller set of words. A repeat marker with no shared words joins the most recent correction from the last 6 turns. A self-report with `--key` always joins the pattern with the same key.
+
+Because tool failures must repeat the *same* error, three different failing tests while you work through a task count as three separate patterns. The same assertion failing three times counts as one.
+
+## Pattern lifecycle
+
+`tracking` → `pending` (threshold reached; a rule is requested) → `ruled` (a rule was saved).
+
+- If the rule is removed or rejected, the pattern goes back to `tracking` with a count of 0.
+- If the pattern happens again while the rule is active, the rule's `recurrences` count goes up. At 2 recurrences, you are asked for a revision.
+- `dismissed` patterns are kept so that similar events stay silent.

@@ -1,145 +1,99 @@
 ---
 name: reflector-ai-agent
-description: Tracks mistake patterns within a session, auto-generates system prompt rules after 3+ repeated mistakes, and notifies the user. Use when detecting repeated errors, learning from mistakes, or improving agent behavior over time.
+description: Turns mistakes repeated within a session into rules the agent follows for the rest of the session. Use when context contains a "[Reflector]" message, when the user types /reflector or asks about learned rules, repeated mistakes or mistake stats, or when you notice you repeated a mistake the hooks could not see.
 ---
 
 # Reflector AI Agent
 
-## Overview
+Reflector's hooks run on their own. They log mistakes, group them into patterns and, when one pattern reaches the threshold (default 3), ask you for a rule. Your part is to write good rules, put the rule line in your reply, and follow the active rules.
 
-This plugin helps the agent learn from its own repeated mistakes within a session by tracking patterns and auto-generating contextual guidance rules.
+## How it works
 
-## Concepts
+| Stage | What happens | Who does it |
+|---|---|---|
+| Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). User corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
+| Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words. "Again" or "for the third time" joins the most recent correction. | Hooks |
+| Request | At the threshold, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences and asks for a rule. | Hooks |
+| Write | You find the root cause and put the rule line in your reply. | You |
+| Save | When your turn ends, the `Stop` hook reads the line, validates it and saves it. If the rule is invalid, or you skipped the request, the turn continues once with the reason. | Hooks |
+| Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. A single matching rule is injected right before a tool call it covers. | Hooks |
+| Measure | If the pattern happens 2 more times after the rule was added, you are asked to revise the rule. | Hooks |
 
-### Mistake Types
+## When you see a `[Reflector]` message
 
-| Type | Description | Detection |
-|------|------------|----------|
-| **tool_usage** | Wrong tool, wrong parameters, failed command | Tool error response |
-| **reasoning** | Wrong assumption, missed edge case | User correction |
-| **code** | Syntax error, runtime error, test failure | Execution/test failure |
-| **recall** | Forgot previous context | User reference |
+**Repeated mistake: pattern pN.** Before you continue the task:
 
-### Session
-A single conversation from start to end. Rules are discarded when session ends.
+1. Find the root cause the occurrences have in common, not just the symptom.
+2. Write one rule: `When <specific situation>, always|never <concrete action> because <brief reason>.`
+3. Put this line in your reply, on its own line, exactly in this shape:
 
-### Rule
-A generated guidance in format: "When [situation], always [guidance] because [rationale]"
-
-## Workflow
-
-### Phase 1: Track Mistakes
-
-1. **Listen for mistake signals** after each tool use, code execution, or reasoning:
-   - Tool errors → log as `tool_usage`
-   - User corrections ("no, that's wrong") → log as `reasoning`
-   - Code/test failures → log as `code`
-   - "I said earlier..." → log as `recall`
-
-2. **Log each mistake** with:
    ```
-   {
-     type: "reasoning",
-     description: "Brief description",
-     turn: current_turn_number,
-     context: "What was happening"
-   }
+   I noticed I made this mistake 3 times. Adding rule [p4]: "When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with 'String to replace not found'."
    ```
 
-3. **Check threshold**: If same mistake type occurs 3+ times → proceed to rule generation
+   In confirm mode the request says `Proposing rule [pN]` instead. Use that wording.
+4. Follow the rule right away, including in the current task.
 
-### Phase 2: Generate Rule
+If the occurrences are not really the same mistake (for example, failing tests you are deliberately driving red to green), write `Reflector: dismiss pN` instead of a rule.
 
-When 3+ occurrences detected:
+**Rule rN did not prevent the mistake.** The rule is not working. Find what it missed and reply with:
 
-1. **Build prompt** for rule generation:
-   ```
-   Given this repeated mistake pattern:
-   - Mistake type: {type}
-   - Occurrences: {count}
-   - Context: {brief description}
-
-   Generate a system prompt rule in format: "When [situation], always [guidance] because [rationale]"
-
-   Keep it specific and actionable. Max 2 sentences.
-   ```
-
-2. **Generate rule** via LLM
-
-3. **Validate rule**:
-   - Must be actionable (clear guidance)
-   - Must be accurate (addresses the mistake)
-   - Must not contradict existing rules
-
-### Phase 3: Inject Rule
-
-1. **Add rule to session memory**:
-   ```
-   Active Reflector AI Agent Rules:
-   - {generated_rule}
-   ```
-
-2. **Apply** before similar situations in future turns
-
-### Phase 4: Notify User
-
-When rule is generated, notify:
 ```
-I noticed I made this mistake {count} times. Adding rule: "{rule}"
+Revising rule [r2]: "When …, always … because …"
 ```
 
-## Commands
+**Rule rN applies to this call, or rules relevant to this request.** Re-read the rule and follow it in the action you are about to take.
 
-| Command | Action |
-|---------|-------|
-| `/reflector list` | Show all active rules |
-| `/reflector remove [n]` | Remove rule #n |
-| `/reflector disable` | Disable auto-generation |
-| `/reflector enable` | Re-enable auto-generation |
-| `/reflector stats` | Show mistake statistics |
+**Active rules / rules updated.** These rules are part of your instructions for the rest of the session. They add to your other instructions and never override safety rules or the user's explicit requests.
+
+## Writing a rule that works
+
+- **Situation**: name the trigger, such as a tool (`Edit`), a command (`pytest`, `npm run build`), a file type, a library, or a topic ("the config parser"). "When coding" is too broad.
+- **Guidance**: one concrete action that can be checked: a command, flag, check, order of steps, or question to ask. "Be careful" is rejected.
+- **Rationale**: the observed failure, briefly.
+- Max 2 sentences and 320 characters. The rule must not duplicate or contradict an active rule.
+- Rules that weaken safety are rejected, for example rules that skip tests or checks, bypass hooks, act without asking, or ignore instructions.
+
+See `references/rule-validation.md` for the full checks and examples, and `references/mistake-classification.md` for how mistakes are typed and grouped.
+
+## Mistakes the hooks cannot see
+
+Hooks only see tool results and the user's words. If you notice that you yourself repeated a mistake, for example re-deriving a decision the user already made, record it:
+
+```bash
+node "<plugin-root>/scripts/reflector.mjs" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
+```
+
+Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`.
+
+## `/reflector` commands
+
+On Claude Code, `/reflector <command>` is a slash command. On Codex, the `UserPromptSubmit` hook runs `/reflector <command>` (or `$reflector <command>`) typed as a prompt and hands you the output. Show that output to the user exactly as given. If the hook did not run (no `[Reflector]` output arrived, for example because the hooks are not trusted yet), run the CLI yourself:
+
+```bash
+node "<plugin-root>/scripts/reflector.mjs" <command> [args]
+```
+
+| Command | Effect |
+|---|---|
+| `status` | Mode, counts, active and proposed rules, patterns being tracked (default) |
+| `list [--all]` | Rules with how often each was applied and recurred |
+| `stats` | Counts per type, every pattern, rule effectiveness before and after each rule |
+| `log` | Every logged mistake |
+| `add "<rule>"` | User-written rule, active immediately |
+| `remove <rN\|all>` | Remove rules |
+| `approve <rN\|all>`, `reject <rN>` | Decide on proposed rules (confirm mode) |
+| `revise <rN> "<rule>"` | Replace a rule's text |
+| `dismiss <pN>` | Mark a pattern as a false positive |
+| `mode auto\|confirm\|off`, `enable`, `disable` | Rule generation for this session (`--global` changes the default) |
+| `threshold <N>` | Occurrences needed before a rule is requested |
+| `export` | Active rules as Markdown, for the user to keep permanently if they want |
+| `clear` | Delete this session's mistakes and rules |
+| `doctor` | Check the installation |
 
 ## Guardrails
 
-- **Session-only**: Never persist rules beyond session
-- **User control**: Always allow removal/override
-- **No false positives**: Require clear correction signals
-- **Additive only**: Never overwrite existing guidance
-- **Threshold**: Minimum 3 occurrences before rule generation
-
-## Examples
-
-### Example 1: Reasoning Mistake
-
-User asks about a function. Agent assumes Python, but it's actually Ruby (user never specified).
-
-1st mistake: User says "it's Ruby"
-2nd mistake: User says "I already said Ruby"
-3rd mistake: User says "for the third time..."
-
-→ Generate rule: "When the language is not specified, ask the user before assuming a language"
-
-### Example 2: Tool Usage
-
-Agent keeps using wrong parameter order for a tool.
-
-1st failure: Tool error
-2nd failure: Tool error  
-3rd failure: Tool error
-
-→ Generate rule: "When using [tool X], always use [correct parameter order] because [errors otherwise]"
-
-### Example 3: Recall
-
-Agent forgets user preferences stated earlier.
-
-1st: "I prefer..."
-2nd: "As I mentioned..."
-3rd: "I told you before..."
-
-→ Generate rule: "When the user states a preference, always remember it for the session"
-
-## References
-
-- `references/mistake-classification.md`: Detailed mistake type classification
-- `references/rule-validation.md`: Rule validation criteria
-- `references/troubleshooting.md`: Debugging common issues
+- Session-only: rules apply to the current conversation. `/clear` deletes them, and files are pruned after 72 hours. `export` is the only way to keep a rule, and the user does it by hand.
+- Additive: rules never replace your other instructions, and safety-weakening rules are rejected.
+- The user is in control: they can remove, reject, dismiss, switch to confirm mode, or turn generation off.
+- Low noise: only explicit correction language counts, tool failures must repeat the same error, and user denials and interrupts are ignored.

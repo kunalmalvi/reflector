@@ -1,50 +1,75 @@
-# CLAUDE.md - Developer Guide
+# CLAUDE.md: developer guide
 
-This plugin works for both Codex and Claude Code.
+One repository serves as both a Claude Code plugin and a Codex plugin. Both share the engine (`scripts/`), the skill (`skills/`) and the icons (`assets/`). Each platform has its own manifest and its own hooks file.
 
-## Plugin Structure
+## Architecture
 
+`scripts/reflector.mjs` is the only executable. It runs in one of two modes:
+
+- `node scripts/reflector.mjs hook <event> --platform claude|codex` reads the hook payload as JSON on stdin and prints the hook's JSON response. It always exits 0, so a Reflector bug can never block the agent. Set `REFLECTOR_DEBUG=1` to see errors.
+- `node scripts/reflector.mjs <command>` runs the CLI that the slash command, the agent and the user call.
+
+| Module | Responsibility |
+|---|---|
+| `lib/detect.mjs` | `detectToolFailure()` (payload → typed failure with error fingerprint) and `detectCorrection()` (prompt → scored correction) |
+| `lib/engine.mjs` | `recordMistake()` groups mistakes into patterns and returns the event: `threshold`, `recurrence` or `revise`. Also rule storage, the request, revision and reminder text, and `parseAgentReply()` for the Stop hook. |
+| `lib/rules.mjs` | `parseRule()`, `validateRule()`, `ruleTriggers()` |
+| `lib/state.mjs` | State directory, `updateState()` (lock, then read-modify-write, then atomic rename), config, latest-session pointer, pruning |
+| `lib/hooks.mjs` | One handler per event. Each returns the output object or `null`. |
+| `lib/cli.mjs` | `runCli(argv)` returns `{ code, out }` and never prints. Codex's prompt hook reuses it. |
+
+### Hook events
+
+| Handler | Claude Code event | Codex event | Does |
+|---|---|---|---|
+| `session-start` | SessionStart | SessionStart | Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
+| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
+| `pre-tool` | PreToolUse | PreToolUse | Counts the tool call. Injects a rule that matches the tool or command, at most once per turn. |
+| `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and injects a request, recurrence or revision text |
+| `stop` | Stop | Stop | Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
+| `session-end` | SessionEnd | n/a | Deletes state on `clear` or `logout` |
+
+Platform differences to keep in mind:
+
+- Codex has no `PostToolUseFailure`. Its Bash `tool_response` is the raw output text with no exit code, so `extractFailure()` falls back to error signatures.
+- Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
+- Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
+- Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
+
+## Testing hooks by hand
+
+Use a scratch state directory and pipe payloads in:
+
+```bash
+export REFLECTOR_DATA_DIR=$(mktemp -d)
+R=scripts/reflector.mjs
+echo '{"session_id":"s1","cwd":"/tmp/p","prompt":"start"}' | node $R hook user-prompt --platform claude
+for i in 1 2 3; do
+  echo '{"session_id":"s1","cwd":"/tmp/p","hook_event_name":"PostToolUseFailure","tool_name":"Edit","tool_use_id":"t'$i'","tool_input":{"file_path":"a.ts"},"error":"String to replace not found in file."}' \
+    | node $R hook post-tool --platform claude
+done   # the third call prints the rule request
+echo '{"session_id":"s1","cwd":"/tmp/p","stop_hook_active":false,"last_assistant_message":"Adding rule [p1]: \"When editing with Edit, always Read the file first because old_string was stale.\""}' \
+  | node $R hook stop --platform claude
+node $R --session s1 stats
 ```
-ai-assist/
-├── .codex-plugin/           # Codex plugin config
-│   ├── plugin.json         # Codex manifest
-│   ├── .app.json           # App config
-│   └── assets/
-│       └── app-icon.png
-├── .claude-plugin/          # Claude Code plugin config
-│   └── plugin.json         # Claude Code manifest
-├── skills/reflector-ai-agent/   # Shared skill (works for both)
-│   ├── SKILL.md
-│   └── references/
-│       ├── mistake-classification.md
-│       ├── rule-validation.md
-│       └── troubleshooting.md
-└── docs/brainstorms/
-    └── self-reflecting-agent-requirements.md
-```
 
-## Key Differences
+Syntax-check every module with `for f in scripts/reflector.mjs scripts/lib/*.mjs; do node --check "$f"; done`. `node --check` checks only the first file it is given.
 
-| Aspect | Codex | Claude Code |
-|--------|-------|-------------|
-| Config dir | `.codex-plugin/` | `.claude-plugin/` |
-| Config file | `plugin.json` | `plugin.json` |
-| Skill dir | `skills/` | `skills/` |
+To try the plugin itself:
 
-The skill (`skills/reflector-ai-agent/SKILL.md`) works for both platforms.
+- Claude Code: `claude --plugin-dir .`
+- Codex: `codex plugin marketplace add "$PWD"`, then `codex plugin add reflector-ai-agent@reflector-ai-agent`, then trust the hooks in `/hooks`.
 
-## Development
+## Conventions
 
-1. Edit `.codex-plugin/plugin.json` for Codex-specific config
-2. Edit `.claude-plugin/plugin.json` for Claude Code config
-3. Edit `skills/reflector-ai-agent/SKILL.md` for the main skill (shared)
+- Zero dependencies and Node 18+ only. Hooks must stay fast (about 60 ms) and synchronous.
+- Every state mutation goes through `updateState()`. Parallel tool calls run their hooks concurrently.
+- Redact before writing anything that came from a prompt or tool output (`redact()` in `util.mjs`).
+- New detection phrases go in `SIGNALS` / `TEXT_FAILURE_SIGNALS` in `detect.mjs`. Document them in `skills/reflector-ai-agent/references/mistake-classification.md`.
+- New validation checks go in `rules.mjs` and `references/rule-validation.md`.
 
-## Testing
+## Releasing
 
-Copy the plugin dirs to your test environment and restart the agent.
-
-## Publishing
-
-1. Update version in both `plugin.json` files
-2. Update README with install instructions
-3. Package for distribution
+1. Bump `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `VERSION` in `scripts/lib/cli.mjs`.
+2. Update the README if commands or configuration changed.
+3. Tag the release. Both marketplaces install from the repository root.

@@ -1,0 +1,314 @@
+// Hook handlers for Claude Code and Codex. Each handler takes the parsed stdin payload and returns
+// the JSON object to print (or null for no output). Handlers never throw to the caller: a broken
+// Reflector must never block the agent.
+
+import fs from 'node:fs';
+import {
+  deleteState,
+  effectiveSettings,
+  loadConfig,
+  pruneSessions,
+  sessionExists,
+  touchLatest,
+  updateState,
+} from './state.mjs';
+import { detectCorrection, detectToolFailure } from './detect.mjs';
+import {
+  activeRules,
+  addRule,
+  buildRevisionRequest,
+  buildRuleRequest,
+  dismissPattern,
+  findPattern,
+  findRule,
+  markInjected,
+  noteApplied,
+  parseAgentReply,
+  pendingPatterns,
+  recordMistake,
+  reviseRule,
+  ruleForToolCall,
+  rulesBlock,
+  rulesHash,
+  rulesRelevantToPrompt,
+} from './engine.mjs';
+import { runCli } from './cli.mjs';
+import { splitArgs, truncate } from './util.mjs';
+
+const FULL_REFRESH_TURNS = 20;
+
+function meta(input, platform) {
+  return { cwd: input.cwd, platform };
+}
+
+function context(eventName, text, extra = {}) {
+  if (!text) return Object.keys(extra).length ? extra : null;
+  return { ...extra, hookSpecificOutput: { hookEventName: eventName, additionalContext: text } };
+}
+
+// ---------------------------------------------------------------- SessionStart
+
+function sessionStart(input, platform) {
+  const cfg = loadConfig();
+  const source = input.source || 'startup';
+  if (source === 'startup') {
+    try {
+      pruneSessions(cfg.ttl_hours);
+    } catch {
+      /* best effort */
+    }
+  }
+  if (source === 'clear' && sessionExists(input.session_id)) deleteState(input.session_id);
+  touchLatest(input.session_id, input.cwd, platform);
+  if (!sessionExists(input.session_id)) return null;
+
+  // Resumed or compacted: the earlier injections may be gone from context, so restore them.
+  return updateState(input.session_id, meta(input, platform), (state) => {
+    const settings = effectiveSettings(state, cfg);
+    const parts = [];
+    const block = rulesBlock(state, source === 'compact' ? 'Active rules (restored after compaction)' : 'Active rules for this session');
+    if (block) parts.push(block);
+    for (const p of pendingPatterns(state)) parts.push(buildRuleRequest(state, p, settings));
+    markInjected(state);
+    return context('SessionStart', parts.join('\n\n'));
+  });
+}
+
+// ---------------------------------------------------------------- UserPromptSubmit
+
+const CODEX_COMMAND = /^\s*[\/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$/i;
+
+function userPrompt(input, platform) {
+  const prompt = String(input.prompt ?? '');
+
+  // Codex has no plugin slash commands, so "/reflector ..." or "$reflector ..." is handled here.
+  if (platform === 'codex') {
+    const m = prompt.match(CODEX_COMMAND);
+    if (m) {
+      const res = runCli([...splitArgs(m[1] || 'status'), '--session', String(input.session_id)], { cwd: input.cwd, platform });
+      touchLatest(input.session_id, input.cwd, platform);
+      return context(
+        'UserPromptSubmit',
+        `[Reflector] The user ran a Reflector command and it has already been executed. Show this output to the user exactly, in a code block, with no other commentary:\n\n${res.out}`,
+      );
+    }
+  }
+
+  const result = updateState(input.session_id, meta(input, platform), (state) => {
+    const settings = effectiveSettings(state);
+    state.clock.turn += 1;
+    const turn = state.clock.turn;
+    const parts = [];
+
+    const det = detectCorrection(prompt);
+    if (det) {
+      const { pattern, event } = recordMistake(state, det, settings);
+      if (event === 'threshold') parts.push(buildRuleRequest(state, pattern, settings));
+      else if (event === 'revise') parts.push(buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern));
+      else if (event === 'recurrence') {
+        const rule = findRule(state, pattern.rule_id);
+        parts.push(`[Reflector] The user's correction repeats pattern ${pattern.id}, which rule ${rule.id} should prevent. Re-read it and apply it now:\n  "${rule.text}"`);
+        noteApplied(state, rule);
+      }
+    }
+
+    // Re-ask for rules that were requested earlier but never written (at most twice).
+    for (const p of pendingPatterns(state)) {
+      if (p.requested_turn < turn && p.requests < 2 && settings.mode !== 'off') {
+        p.requests += 1;
+        p.requested_turn = turn;
+        p.stop_nudged = false;
+        parts.push(buildRuleRequest(state, p, settings));
+      }
+    }
+    for (const r of activeRules(state)) {
+      if (r.needs_revision && r.revision_requested_turn < turn && (r.revision_requests || 0) < 2) {
+        r.revision_requests = (r.revision_requests || 0) + 1;
+        r.revision_requested_turn = turn;
+        parts.push(buildRevisionRequest(state, r, findPattern(state, r.pattern_id)));
+      }
+    }
+
+    const changed = rulesHash(state) !== state.injected.rules_hash;
+    const stale = activeRules(state).length && turn - state.injected.turn >= FULL_REFRESH_TURNS;
+    if (changed || stale) {
+      const block = rulesBlock(state, changed ? 'Rules updated' : 'Reminder of active rules');
+      if (block) parts.push(block);
+      markInjected(state);
+    } else {
+      const relevant = rulesRelevantToPrompt(state, prompt);
+      if (relevant.length) {
+        parts.push(`[Reflector] Rules relevant to this request:\n${relevant.map((r) => `  ${r.id}. ${r.text}`).join('\n')}`);
+        for (const r of relevant) noteApplied(state, r);
+      }
+    }
+    return parts.join('\n\n');
+  });
+  touchLatest(input.session_id, input.cwd, platform);
+  return context('UserPromptSubmit', result);
+}
+
+// ---------------------------------------------------------------- PreToolUse
+
+function preTool(input, platform) {
+  if (!sessionExists(input.session_id)) return null;
+  const text = updateState(input.session_id, meta(input, platform), (state) => {
+    state.clock.tool_calls += 1;
+    const settings = effectiveSettings(state);
+    if (!settings.reminders) return '';
+    const rule = ruleForToolCall(state, input.tool_name, input.tool_input);
+    if (!rule) return '';
+    noteApplied(state, rule, true);
+    return `[Reflector] Rule ${rule.id} applies to this ${input.tool_name} call: "${rule.text}"`;
+  });
+  return context('PreToolUse', text);
+}
+
+// ---------------------------------------------------------------- PostToolUse / PostToolUseFailure
+
+function postTool(input, platform) {
+  const det = detectToolFailure(input);
+  if (!det) return null;
+  const eventName = input.hook_event_name || 'PostToolUse';
+  const text = updateState(input.session_id, meta(input, platform), (state) => {
+    const id = input.tool_use_id;
+    if (id) {
+      if (state.seen_tool_use_ids.includes(id)) return '';
+      state.seen_tool_use_ids.push(id);
+    }
+    const settings = effectiveSettings(state);
+    const { pattern, event } = recordMistake(state, det, settings);
+    if (event === 'threshold') return buildRuleRequest(state, pattern, settings);
+    if (event === 'revise') return buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern);
+    if (event === 'recurrence') {
+      const rule = findRule(state, pattern.rule_id);
+      noteApplied(state, rule, true);
+      return `[Reflector] This failure repeats pattern ${pattern.id}, which rule ${rule.id} is meant to prevent:\n  "${rule.text}"\nApply the rule before retrying.`;
+    }
+    return '';
+  });
+  return context(eventName, text);
+}
+
+// ---------------------------------------------------------------- Stop
+
+function lastAssistantFromTranscript(file) {
+  try {
+    const st = fs.statSync(file);
+    const size = Math.min(st.size, 512 * 1024);
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(size);
+    fs.readSync(fd, buf, 0, size, st.size - size);
+    fs.closeSync(fd);
+    const lines = buf.toString('utf8').split('\n').filter(Boolean).reverse();
+    const texts = [];
+    for (const line of lines) {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const msg = entry.message || entry;
+      const role = msg.role || entry.type;
+      const content = Array.isArray(msg.content) ? msg.content : [{ type: 'text', text: msg.content }];
+      if (role === 'assistant') {
+        texts.unshift(content.filter((c) => c?.type === 'text' && c.text).map((c) => c.text).join('\n'));
+      } else if (role === 'user' && !content.some((c) => c?.type === 'tool_result')) {
+        break;
+      }
+    }
+    return texts.join('\n');
+  } catch {
+    return '';
+  }
+}
+
+function stop(input, platform) {
+  if (!sessionExists(input.session_id)) return null;
+  const message = input.last_assistant_message ?? (input.transcript_path ? lastAssistantFromTranscript(input.transcript_path) : '');
+  return updateState(input.session_id, meta(input, platform), (state) => {
+    const settings = effectiveSettings(state);
+    const turn = state.clock.turn;
+    const { adds, revisions, dismissals } = parseAgentReply(message);
+    const saved = [];
+    const problems = [];
+
+    for (const id of dismissals) {
+      const p = dismissPattern(state, id);
+      if (p) saved.push(`pattern ${p.id} dismissed`);
+    }
+    for (const a of adds) {
+      const pid = a.pattern || pendingPatterns(state).sort((x, y) => y.requested_turn - x.requested_turn)[0]?.id || null;
+      const p = pid ? findPattern(state, pid) : null;
+      if (p && p.status === 'ruled' && p.rule_id) continue; // already saved (e.g. the line was repeated)
+      const res = addRule(state, a.text, { patternId: pid, source: 'auto', settings });
+      if (res.ok) saved.push(`${res.rule.id} ${res.rule.status === 'proposed' ? 'proposed (approve with /reflector approve ' + res.rule.id + ')' : 'active'}: ${truncate(res.rule.text, 140)}`);
+      else problems.push(`[${pid || 'rule'}] "${truncate(a.text, 160)}": ${res.errors.join(' ')}`);
+    }
+    for (const r of revisions) {
+      const res = reviseRule(state, r.id, r.text);
+      if (res.ok) saved.push(`${res.rule.id} revised: ${truncate(res.rule.text, 140)}`);
+      else problems.push(`[${r.id}] "${truncate(r.text, 160)}": ${res.errors.join(' ')}`);
+    }
+
+    const out = {};
+    const notes = [...saved];
+    if (problems.length && (input.stop_hook_active || settings.mode === 'off')) notes.push(`could not save ${problems.length} rule(s); see /reflector status`);
+    if (notes.length) out.systemMessage = `Reflector: ${notes.join(' | ')}`;
+    if (input.stop_hook_active || settings.mode === 'off') return Object.keys(out).length ? out : null;
+
+    // Nudge once per request if the agent ended the turn without writing the rule it was asked for.
+    const ignored = pendingPatterns(state).filter((p) => p.requested_turn === turn && !p.stop_nudged);
+    const unrevised = activeRules(state).filter((r) => r.needs_revision && r.revision_requested_turn === turn && !r.revision_nudged);
+    const reasons = [];
+    if (problems.length) {
+      reasons.push(`Reflector could not save these rules:\n${problems.map((p) => `  - ${p}`).join('\n')}\nFix them and repeat the line in the same format: "Adding rule [pN]: \\"When <situation>, always <guidance> because <rationale>.\\""`);
+    }
+    if (ignored.length) {
+      for (const p of ignored) p.stop_nudged = true;
+      reasons.push(...ignored.map((p) => buildRuleRequest(state, p, settings)));
+    }
+    if (unrevised.length) {
+      for (const r of unrevised) r.revision_nudged = true;
+      reasons.push(...unrevised.map((r) => buildRevisionRequest(state, r, findPattern(state, r.pattern_id))));
+    }
+    if (reasons.length) {
+      out.decision = 'block';
+      out.reason = `${reasons.join('\n\n')}\n\nKeep this short: one or two sentences plus the rule line, then stop.`;
+    }
+    return Object.keys(out).length ? out : null;
+  });
+}
+
+// ---------------------------------------------------------------- SessionEnd
+
+function sessionEnd(input) {
+  // /clear and logout end the conversation; other exits keep state so --resume restores the rules.
+  if (['clear', 'logout'].includes(input.reason)) deleteState(input.session_id);
+  return null;
+}
+
+const HANDLERS = {
+  'session-start': sessionStart,
+  'user-prompt': userPrompt,
+  'pre-tool': preTool,
+  'post-tool': postTool,
+  stop,
+  'session-end': sessionEnd,
+};
+
+export function runHook(name, input, platform) {
+  const handler = HANDLERS[name];
+  if (!handler) throw new Error(`unknown hook "${name}"`);
+  if (!input || !input.session_id) return null;
+  return handler(input, platform);
+}
+
+export function detectPlatform(flag) {
+  if (flag) return flag;
+  if (process.env.PLUGIN_ROOT && !process.env.CLAUDECODE) return 'codex';
+  if (process.env.CLAUDE_PLUGIN_ROOT || process.env.CLAUDECODE) return 'claude';
+  return 'unknown';
+}
+
