@@ -35,7 +35,7 @@ import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
 

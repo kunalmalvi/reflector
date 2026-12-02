@@ -12,6 +12,14 @@ Reflector validates the rule and injects it into the session. It surfaces the ru
 
 It also learns from what worked. When a failed call is retried and the retry succeeds, Reflector records the change. Repeated mistakes then come with that evidence and a draft rule built from it. Reflector also warns one occurrence before the threshold and flags blind retries of the exact call that just failed.
 
+It also covers cases the basic loop would miss:
+
+- **Before the call:** a call that already failed identically gets a warning before it runs. A test rerun is only flagged when nothing changed since the failure.
+- **Subagents:** they receive the session's rules when they start.
+- **Admissions:** a reply that opens with "You're right" counts as a correction, even when the user's message had no trigger words.
+- **Your own rules:** a mistake that breaks a rule you added counts against that rule.
+- **Report:** `/reflector report` shows which rules worked and which are worth keeping.
+
 ```
 I noticed I made this mistake 3 times. Adding rule [p1]: "When editing a file with the Edit tool,
 always Read the file first and copy old_string from that output because edits from memory failed
@@ -38,10 +46,13 @@ Rules apply only to the current conversation. Reflector needs no network access,
 | **Group** | Tool failures group when the tool, command and normalised error fingerprint match, so the *same* error must repeat. Corrections group when they share topic words, after stemming and synonyms (`editing`/`edited`, `py`/`python`). "Again" or "for the third time" joins the latest correction, and "for the Nth time" lifts the count to N. |
 | **Learn fixes** | Every tool call is noted in `PreToolUse`. A retry of a failed call that does not fail is recorded as the fix, together with the calls in between (for example a `Read` before the `Edit` that then worked). |
 | **Warn early** | On the occurrence before the threshold, the agent sees the mistake and the last known fix. Re-running the identical failing call is flagged immediately. |
+| **Preflight** | `PreToolUse` checks whether the exact same call already failed. For tool misuse it always warns. For a test or build command it warns only if no file was written, nothing was installed and git state didn't change since. With `preflight block`, an immediate identical retry after two failures is denied. |
+| **Acknowledgements** | When the agent's reply opens with "You're right", "My mistake", "Good catch" or similar, the user's previous message is recorded as a correction. This catches corrections without trigger words, such as "use tabs". |
 | **Request** | At the threshold, the hook adds the occurrences (identical ones folded, differing inputs listed), what worked, the reply the user was correcting, and a draft rule when the evidence supports one. |
 | **Save** | The agent writes the rule line in its reply. The `Stop` hook parses it, validates it (format, specificity, length, safety, duplicates, contradictions) and saves it. If the rule is invalid or missing, the turn continues once with the reason. |
 | **Apply** | The full rule list is injected when it changes, after compaction or resume, and every 20 turns. A single rule is injected before a tool call it covers and when a prompt touches its topic. A call is covered when it uses the same command (`pytest`), the same tool (`Edit`), a file type the rule names ("TypeScript files" matches an edit of `App.tsx`), or a path the rule names (`` `backend/api/` ``). |
-| **Measure** | Recurrences after a rule was added are counted. At 2, the agent is asked to revise the rule. `/reflector stats` shows the count before and after each rule. |
+| **Subagents** | `SubagentStart` gives each subagent the active rules. Its own "prompts" come from the parent agent, so they are never treated as corrections. Rule lines in a subagent's final report are saved. |
+| **Measure** | Recurrences after a rule was added are counted, including mistakes that break a rule you added yourself. At 2, the agent is asked to revise the rule. `/reflector stats` and `/reflector report` show the count before and after each rule, with a verdict. |
 
 Details: [mistake classification](skills/reflector-ai-agent/references/mistake-classification.md) · [rule validation](skills/reflector-ai-agent/references/rule-validation.md) · [troubleshooting](skills/reflector-ai-agent/references/troubleshooting.md)
 
@@ -89,7 +100,10 @@ Claude Code: `/reflector <command>` (also `/reflector-ai-agent:reflector`). Code
 | `enable` / `disable` | Same as `mode auto` / `mode off` |
 | `threshold <N>` | Occurrences before a rule is requested (2–20) |
 | `track <type> on\|off` | Stop or resume tracking one type |
-| `export` | Active rules as Markdown, to paste into `CLAUDE.md` or `AGENTS.md` if you want to keep them |
+| `type-threshold <type> <N\|default>` | Per-type threshold, e.g. `recall 2` |
+| `preflight warn\|block\|off` | What to do before re-running a call that already failed identically |
+| `report` | Session report: mistakes, failed-call rate, each rule's before/after and verdict, fixes learned, rules worth keeping |
+| `export [--proven]` | Active rules as Markdown, to paste into `CLAUDE.md` or `AGENTS.md`. `--proven` keeps only rules that stopped their mistake. |
 | `clear` | Delete this session's mistakes and rules |
 | `config` / `doctor` | Show the settings / check the installation |
 | `selftest [claude\|codex]` | Run a scripted session through the hooks in a temporary directory |
@@ -105,7 +119,9 @@ Global defaults live in `config.json` in the state directory. Change them with t
   "mode": "auto",
   "threshold": 3,
   "track": { "tool_usage": true, "reasoning": true, "code": true, "recall": true },
+  "thresholds": { "recall": 2 },
   "reminders": true,
+  "preflight": "warn",
   "max_rules": 12,
   "ttl_hours": 72
 }
@@ -124,6 +140,7 @@ Global defaults live in `config.json` in the state directory. Change them with t
 - Mistake logs keep truncated prompt and error snippets. Obvious credentials are redacted before they are written: API keys, GitHub and Slack tokens, JWTs, PEM private keys, passwords in URLs, and values of variables such as `AWS_SECRET_ACCESS_KEY=` or `password:`. Files are created with mode `0600`.
 - Unreadable session files are moved aside as `*.corrupt-<timestamp>` rather than overwritten. Files from older versions are migrated on load.
 - Detection is deterministic pattern matching, so it misses corrections phrased without correction language. Use `reflector record` for those, and `dismiss` for false positives.
+- An acknowledgement is only read from the opening of the reply (the first 240 characters), so "you're right that X is faster" later in an answer does not count. It still needs the threshold's worth of occurrences before a rule is requested.
 - A retry counts as a fix only if no failure arrives for it. On Claude Code that is confirmed at the end of the turn or 4 calls later. On Codex, the success event confirms it right away.
 - On Codex, shell output arrives without an exit code, so failures are recognised by error signatures. Output from read-only commands such as `grep` and `cat` is ignored unless it shows "command not found" or "no such file".
 - Each hook spawns `node` once, which takes about 60 ms.

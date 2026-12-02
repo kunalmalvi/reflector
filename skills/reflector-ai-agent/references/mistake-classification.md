@@ -9,9 +9,10 @@ How Reflector detects, types and groups mistakes. The logic lives in `scripts/li
 | Failed tool call | `PostToolUseFailure` (`error` field) | Claude Code |
 | Failed tool call | `PostToolUse`: exit code or error fields in `tool_response`, or error signatures in shell output | Codex |
 | User correction | `UserPromptSubmit` | Both |
+| Agent acknowledgement | `Stop`: the reply opens with "You're right", "My mistake", "Good catch", "I misread" ... and the previous prompt was not already detected | Both |
 | Self-report | `reflector.mjs record <type> "<description>"` | Both |
 
-These are not counted as mistakes: user interrupts, permission denials ("the user doesn't want to proceed"), slash commands, and output from read-only shell commands (`grep`, `rg`, `cat`, `git diff`, ...) unless it shows "command not found", "no such file" or `fatal:`.
+These are not counted as mistakes: prompts inside subagents (`agent_id` set, because they come from the parent agent), user interrupts, permission denials ("the user doesn't want to proceed"), slash commands, and output from read-only shell commands (`grep`, `rg`, `cat`, `git diff`, ...) unless it shows "command not found", "no such file" or `fatal:`.
 
 ## Types and subtypes
 
@@ -103,6 +104,23 @@ Fixes are used in three places:
 - **Draft rule**: an edit failure fixed after a read becomes "always read the current file contents right before the edit". A command fixed by a different command becomes "always use `X` instead of `Y`". Drafts are offered only if they pass validation.
 
 A failure whose input is byte-for-byte the same as the previous failure in its pattern is a *blind retry* and is flagged at once.
+
+## Preflight
+
+`PreToolUse` hashes the tool name and input, and looks the hash up in the session's failed calls.
+
+- `tool_usage` failures, such as a wrong flag, a missing command or a wrong path, warn on every identical rerun.
+- `code` failures, such as tests and builds, warn only if nothing changed since the failure. "Changed" means a file tool or `apply_patch`, or a shell command that writes, installs or changes git state (`sed -i`, `>`, `npm install`, `git checkout` ...).
+- With `preflight block`, a call is denied when it fails twice identically, nothing has changed since, and it is retried immediately.
+
+## Linking to user rules
+
+A mistake whose pattern has no rule is checked against active rules you added (rules with no pattern).
+
+- **Tool mistakes** match when the command, tool, path or file type matches the rule's triggers and the rule's words overlap the mistake.
+- **Corrections** match on keyword overlap.
+
+A match links the pattern to that rule and counts as a recurrence, so your own rules get the same before/after tracking and revision requests.
 
 ## Pattern lifecycle
 
