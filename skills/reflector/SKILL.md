@@ -1,9 +1,9 @@
 ---
-name: reflector-ai-agent
+name: reflector
 description: Turns mistakes repeated within a session into rules the agent follows for the rest of the session. Use when context contains a "[Reflector]" message, when the user types /reflector or asks about learned rules, repeated mistakes or mistake stats, or when you notice you repeated a mistake the hooks could not see.
 ---
 
-# Reflector AI Agent
+# Reflector
 
 Reflector's hooks run on their own. They log mistakes, group them into patterns and, when one pattern reaches the threshold (default 3), ask you for a rule. Your part is to write good rules, put the rule line in your reply, and follow the active rules.
 

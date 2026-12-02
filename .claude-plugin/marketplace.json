@@ -1,13 +1,13 @@
 {
-  "name": "reflector-ai-agent",
-  "description": "Reflector AI Agent: the agent learns from its own repeated mistakes within a session.",
+  "name": "reflector",
+  "description": "Reflector: the agent learns from its own repeated mistakes within a session.",
   "owner": {
     "name": "Kunal Malvi",
     "url": "https://github.com/kunalmalvi"
   },
   "plugins": [
     {
-      "name": "reflector-ai-agent",
+      "name": "reflector",
       "source": "./",
       "description": "Detects repeated tool failures, failing code and user corrections, turns them into validated session rules, and reminds the agent before it repeats them."
     }

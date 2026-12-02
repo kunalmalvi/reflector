@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reflector AI Agent entry point.
+// Reflector entry point.
 //
 //   node reflector.mjs hook <session-start|user-prompt|pre-tool|post-tool|stop|session-end> [--platform claude|codex]
 //       Reads the hook payload as JSON on stdin and prints the hook's JSON response (if any).
