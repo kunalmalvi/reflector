@@ -164,14 +164,25 @@ function classifyTool(tool, head, text) {
   return ['tool_usage', 'wrong_params'];
 }
 
+export function hashInput(tool, toolInput) {
+  let h = 0x811c9dc5;
+  const str = `${tool}\u0000${JSON.stringify(toolInput ?? null)}`;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
 export function detectToolFailure(input) {
   const failure = extractFailure(input);
   if (!failure) return null;
   const text = redact(failure.text);
   if (USER_DENIAL.test(text)) return null; // the user said no; that is a decision, not an agent mistake
   const tool = String(input.tool_name || 'unknown');
-  const command = input.tool_input?.command ?? input.tool_input?.cmd ?? '';
-  const head = typeof command === 'string' ? commandHead(command) : Array.isArray(command) ? commandHead(command.join(' ')) : '';
+  const targets = callTargets(tool, input.tool_input);
+  const command = targets.command;
+  const head = targets.head;
   const [type, subtype] = classifyTool(tool, head, text);
   const fingerprint = fingerprintError(text);
   const errLine = truncate(oneLine(firstErrorLine(text)), 180);
@@ -183,12 +194,18 @@ export function detectToolFailure(input) {
     type,
     subtype,
     tool,
+    tool_use_id: input.tool_use_id || '',
+    files: targets.files,
+    command: command ? truncate(oneLine(redact(command)), 200) : '',
+    call_summary: summarizeCall(tool, input.tool_input),
+    input_hash: hashInput(tool, input.tool_input),
+    error: errLine,
     command_head: head,
     fingerprint,
     key: `${tool.toLowerCase()}|${head}|${subtype}|${fingerprint}`,
     keywords: tokenize(`${head} ${subtype.replace(/_/g, ' ')} ${fingerprint.replace(/<\w+>/g, ' ')}`, 10),
     description: truncate(`${tool} ${subtype.replace(/_/g, ' ')}${where}: ${errLine}${file}`, 220),
-    evidence: truncate(oneLine([typeof command === 'string' ? command : '', target, errLine].filter(Boolean).join(' | ')), 300),
+    evidence: truncate(oneLine(redact([command, target, errLine].filter(Boolean).join(' | '))), 300),
   };
 }
 

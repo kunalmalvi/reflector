@@ -112,8 +112,19 @@ export function recordMistake(state, det, settings) {
     description: det.description,
     evidence: det.evidence,
     signals: det.signals,
+    error: det.error || '',
+    call_summary: det.call_summary || '',
+    command: det.command || '',
+    input_hash: det.input_hash || '',
+    tool_use_id: det.tool_use_id || '',
+    context: det.context || '',
   };
+  const previous = pattern.mistake_ids.length ? state.mistakes.find((m) => m.id === pattern.mistake_ids.at(-1)) : null;
+  const identical = Boolean(det.input_hash && previous && previous.input_hash === det.input_hash);
   state.mistakes.push(mistake);
+  if (det.source === 'tool') {
+    pattern.open = { call: state.clock.tool_calls, turn, id: det.tool_use_id || '', tool: det.tool, head: det.command_head || '', files: det.files || [], summary: det.call_summary || '', command: det.command || '' };
+  }
 
   pattern.count += 1;
   if (det.ordinal && det.ordinal > pattern.count) pattern.count = det.ordinal;
@@ -153,19 +164,137 @@ export function recordMistake(state, det, settings) {
     pattern.requests += 1;
     pattern.stop_nudged = false;
   }
-  return { mistake, pattern, event };
+  // One occurrence before the threshold: warn early so the next attempt can avoid it.
+  let warn = false;
+  if (event === 'counted' && pattern.status === 'tracking' && settings.mode !== 'off' && pattern.count === settings.threshold - 1 && !pattern.warned) {
+    pattern.warned = true;
+    warn = true;
+  }
+  return { mistake, pattern, event, warn, identical };
+}
+
+export function buildWarning(state, pattern, { identical = false } = {}) {
+  const last = state.mistakes.find((m) => m.id === pattern.mistake_ids.at(-1));
+  const lines = [];
+  if (identical) {
+    lines.push(`[Reflector] You re-ran the exact call that just failed (${truncate(last?.call_summary || last?.description || '', 120)}). Change the input or fix the cause before trying again.`);
+  }
+  if (pattern.status === 'tracking' && pattern.warned && pattern.count >= 2) {
+    lines.push(`[Reflector] Same mistake ${pattern.count} times (pattern ${pattern.id}, ${pattern.type}/${pattern.subtype}): ${truncate(last?.description || '', 160)}`);
+    const fix = pattern.fixes?.at(-1);
+    if (fix) lines.push(`  Last time this worked: ${truncate(fix.worked, 140)}${fix.between.length ? ` (after: ${fix.between.join('; ')})` : ''}`);
+    lines.push('  Stop and find the cause before the next attempt. One more and Reflector will ask for a rule.');
+  }
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------- learning what fixed a failure
+
+function sameTarget(open, call) {
+  if (!open || open.tool.toLowerCase() !== call.tool.toLowerCase()) return false;
+  if (open.head) return call.head.split(' ')[0] === open.head.split(' ')[0];
+  if (open.files?.length) return call.files.some((f) => open.files.includes(f));
+  return true;
+}
+
+// PreToolUse: remember the call and, if it retries an open failure, track it as a candidate fix.
+export function noteCall(state, call) {
+  state.recent_calls.push({ id: call.id || '', call: state.clock.tool_calls, turn: state.clock.turn, tool: call.tool, head: call.head, files: call.files, summary: call.summary, command: call.command || '' });
+  for (const p of state.patterns) {
+    if (!p.open || p.status === 'dismissed' || !sameTarget(p.open, call)) continue;
+    state.attempts = state.attempts.filter((a) => a.pattern_id !== p.id);
+    state.attempts.push({ pattern_id: p.id, id: call.id || '', call: state.clock.tool_calls, summary: call.summary, command: call.command || '' });
+  }
+  confirmAttempts(state, { olderThan: 4 });
+}
+
+// A failure arrived for this call, so it was not a fix.
+export function markCallFailed(state, toolUseId, toolName) {
+  const before = state.attempts.length;
+  if (toolUseId) state.attempts = state.attempts.filter((a) => a.id !== toolUseId);
+  else if (toolName) {
+    const last = [...state.attempts].reverse().find((a) => a.summary.toLowerCase().startsWith(String(toolName).toLowerCase()));
+    if (last) state.attempts = state.attempts.filter((a) => a !== last);
+  }
+  return before !== state.attempts.length;
+}
+
+// Confirm attempts that did not fail: all of them at a turn boundary, or those olderThan N calls,
+// or the one with a given id (Codex reports successes too).
+export function confirmAttempts(state, { olderThan = null, id = null } = {}) {
+  const keep = [];
+  const confirmed = [];
+  for (const a of state.attempts) {
+    const ok = id ? a.id === id : olderThan == null ? true : state.clock.tool_calls - a.call >= olderThan;
+    if (!ok) {
+      keep.push(a);
+      continue;
+    }
+    const p = state.patterns.find((x) => x.id === a.pattern_id);
+    if (!p || !p.open) continue;
+    const between = state.recent_calls
+      .filter((c) => c.call > p.open.call && c.call < a.call)
+      .slice(-3)
+      .map((c) => c.summary);
+    p.fixes = [...(p.fixes || []), { failed: p.open.summary, worked: a.summary, failed_command: p.open.command, worked_command: a.command, between, turn: state.clock.turn }].slice(-3);
+    p.open = null;
+    confirmed.push(p.id);
+  }
+  state.attempts = keep;
+  return confirmed;
+}
+
+function quoteCode(s, max = 70) {
+  return `\`${truncate(String(s).replace(/`/g, "'"), max)}\``;
+}
+
+// A rule the evidence supports, offered to the agent as a starting point.
+export function draftRule(state, pattern) {
+  const fix = pattern.fixes?.at(-1);
+  if (!fix || pattern.source !== 'tool') return null;
+  const last = state.mistakes.find((m) => m.id === pattern.mistake_ids.at(-1));
+  const err = truncate((last?.error || '').replace(/["`]/g, "'"), 90);
+  const because = err ? `because it failed with "${err}"` : 'because it failed repeatedly otherwise';
+  let draft = null;
+  const readBetween = fix.between.find((b) => /^(read|view|cat)\b/i.test(b) || /^bash: (cat|sed -n|head|tail)\b/i.test(b));
+  if (readBetween && /edit|patch|write|str_replace/i.test(pattern.tool)) {
+    draft = `When changing a file with the ${pattern.tool} tool, always read the current file contents right before the edit and copy the text to replace from that output ${because}.`;
+  } else if (fix.worked_command && fix.failed_command && fix.worked_command !== fix.failed_command) {
+    const head = pattern.command_head || fix.failed_command.split(/\s+/)[0];
+    draft = `When running ${quoteCode(head, 30)}, always use ${quoteCode(fix.worked_command)} instead of ${quoteCode(fix.failed_command)} ${because}.`;
+  }
+  if (!draft) return null;
+  return validateRule(draft, { existing: state.rules, pattern }).ok ? draft : null;
 }
 
 function describeType(p) {
   return `${p.type}/${p.subtype}`;
 }
 
-function occurrences(state, pattern, max = 4) {
+// Occurrences with identical descriptions are folded together; the inputs that differ are shown.
+function occurrences(state, pattern, max = 5) {
   const ms = pattern.mistake_ids
-    .slice(-max)
+    .slice(-12)
     .map((id) => state.mistakes.find((m) => m.id === id))
     .filter(Boolean);
-  return ms.map((m, i) => `  ${i + 1}. turn ${m.turn}: ${truncate(m.description, 200)}`).join('\n');
+  const groups = [];
+  for (const m of ms) {
+    const g = groups.find((x) => x.description === m.description);
+    if (g) {
+      g.turns.push(m.turn);
+      if (m.call_summary && !g.calls.includes(m.call_summary)) g.calls.push(m.call_summary);
+    } else {
+      groups.push({ description: m.description, turns: [m.turn], calls: m.call_summary ? [m.call_summary] : [], context: m.context });
+    }
+  }
+  const lines = [];
+  for (const g of groups.slice(-max)) {
+    const times = g.turns.length > 1 ? ` (x${g.turns.length})` : '';
+    lines.push(`  - turn ${[...new Set(g.turns)].join(', ')}${times}: ${truncate(g.description, 200)}`);
+    if (g.calls.length) lines.push(`      call${g.calls.length > 1 ? 's' : ''}: ${g.calls.slice(-3).map((c) => truncate(c, 110)).join(' | ')}`);
+    if (g.context) lines.push(`      after your reply: "${truncate(g.context, 140)}"`);
+  }
+  return lines.join('\n');
 }
 
 export function buildRuleRequest(state, pattern, settings) {
@@ -174,10 +303,17 @@ export function buildRuleRequest(state, pattern, settings) {
   const lines = [
     `[Reflector] Repeated mistake: pattern ${pattern.id} (${describeType(pattern)}) happened ${pattern.count} times this session.`,
     occurrences(state, pattern),
+  ];
+  for (const f of (pattern.fixes || []).slice(-2)) {
+    lines.push(`What worked after an earlier failure: ${truncate(f.worked, 140)}${f.between.length ? `, after: ${f.between.map((b) => truncate(b, 60)).join('; ')}` : ''}`);
+  }
+  lines.push(
     'Work out the root cause, then write ONE rule that would have prevented every occurrence:',
     '  When <specific situation>, always|never <concrete action> because <brief reason>.',
     'Name the tool, command, file type or topic. Max 2 sentences. Add to existing guidance; never weaken safety rules.',
-  ];
+  );
+  const draft = draftRule(state, pattern);
+  if (draft) lines.push(`A draft from the evidence (improve it if the root cause is different): ${draft}`);
   if (existing.length) {
     lines.push('Existing rules (do not contradict or duplicate):');
     for (const r of existing) lines.push(`  ${r.id}. ${r.text}`);
