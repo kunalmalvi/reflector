@@ -12,9 +12,11 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 | Module | Responsibility |
 |---|---|
 | `lib/detect.mjs` | `detectToolFailure()` (payload → typed failure with error fingerprint) and `detectCorrection()` (prompt → scored correction) |
-| `lib/engine.mjs` | `recordMistake()` groups mistakes into patterns and returns the event: `threshold`, `recurrence` or `revise`. Also rule storage, the request, revision and reminder text, and `parseAgentReply()` for the Stop hook. |
-| `lib/rules.mjs` | `parseRule()`, `validateRule()`, `ruleTriggers()` |
-| `lib/state.mjs` | State directory, `updateState()` (lock, then read-modify-write, then atomic rename), config, latest-session pointer, pruning |
+| `lib/engine.mjs` | `recordMistake()` groups mistakes into patterns and returns the event (`threshold`, `recurrence`, `revise`) plus `warn` and `identical` flags. `noteCall()`, `markCallFailed()` and `confirmAttempts()` learn fixes, and `draftRule()` builds a rule from them. Also rule storage, the request, warning, revision and reminder text, and `parseAgentReply()` for the Stop hook. |
+| `lib/rules.mjs` | `parseRule()`, `validateRule()`, `ruleTriggers()` (commands, tools, file types, paths) |
+| `lib/util.mjs` | Tokenising with stemming and synonyms, error fingerprints, redaction, argument splitting |
+| `lib/selftest.mjs` | `reflector selftest`: a scripted session through the real handlers |
+| `lib/state.mjs` | State directory, `updateState()` (lock, then read-modify-write, then atomic rename), migration of older files, corrupt-file recovery, config, latest-session pointer, pruning |
 | `lib/hooks.mjs` | One handler per event. Each returns the output object or `null`. |
 | `lib/cli.mjs` | `runCli(argv)` returns `{ code, out }` and never prints. Codex's prompt hook reuses it. |
 
@@ -24,8 +26,8 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
 | `user-prompt` | UserPromptSubmit | UserPromptSubmit | Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
-| `pre-tool` | PreToolUse | PreToolUse | Counts the tool call. Injects a rule that matches the tool or command, at most once per turn. |
-| `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and injects a request, recurrence or revision text |
+| `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Injects a rule that matches the call, at most once per turn. |
+| `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |
 | `stop` | Stop | Stop | Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
 | `session-end` | SessionEnd | n/a | Deletes state on `clear` or `logout` |
 
@@ -35,6 +37,16 @@ Platform differences to keep in mind:
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
 - Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
+
+## Tests
+
+```bash
+npm run check     # syntax of every module, manifest JSON, version consistency
+npm test          # node:test suite in tests/ (no dependencies)
+npm run selftest  # scripted session for claude and codex payloads
+```
+
+`tests/helpers.mjs` has `session(id, platform)`, which drives the real hook handlers in-process against a fresh state directory. Add a flow test there for any behaviour change. CI runs all three commands on Node 18, 20 and 22.
 
 ## Testing hooks by hand
 
@@ -70,6 +82,6 @@ To try the plugin itself:
 
 ## Releasing
 
-1. Bump `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and `VERSION` in `scripts/lib/cli.mjs`.
+1. Bump `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `package.json` and `VERSION` in `scripts/lib/cli.mjs`. `npm run check` fails if they differ.
 2. Update the README if commands or configuration changed.
 3. Tag the release. Both marketplaces install from the repository root.

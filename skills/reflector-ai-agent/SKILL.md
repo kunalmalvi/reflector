@@ -12,18 +12,25 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 | Stage | What happens | Who does it |
 |---|---|---|
 | Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). User corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
-| Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words. "Again" or "for the third time" joins the most recent correction. | Hooks |
-| Request | At the threshold, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences and asks for a rule. | Hooks |
+| Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words, after stemming and synonyms. "Again" or "for the third time" joins the most recent correction. | Hooks |
+| Learn | A retry of a failed call that does not fail is recorded as the fix, with the calls in between. | Hooks |
+| Warn | One occurrence before the threshold, you see the mistake and the last known fix. Re-running the identical failing call is flagged at once. | Hooks |
+| Request | At the threshold, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences, what worked before, the reply the user corrected, and sometimes a draft rule. | Hooks |
 | Write | You find the root cause and put the rule line in your reply. | You |
 | Save | When your turn ends, the `Stop` hook reads the line, validates it and saves it. If the rule is invalid, or you skipped the request, the turn continues once with the reason. | Hooks |
-| Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. A single matching rule is injected right before a tool call it covers. | Hooks |
+| Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. A single matching rule is injected right before a tool call it covers: same command, same tool, a file type it names, or a path it names. | Hooks |
 | Measure | If the pattern happens 2 more times after the rule was added, you are asked to revise the rule. | Hooks |
 
 ## When you see a `[Reflector]` message
 
+**Same mistake N times.** One more occurrence will trigger a rule request. Stop retrying. Read the error, use the "Last time this worked" hint if there is one, and fix the cause before the next attempt.
+
+**You re-ran the exact call that just failed.** The same input will fail the same way. Change the input or fix what it depends on first.
+
 **Repeated mistake: pattern pN.** Before you continue the task:
 
-1. Find the root cause the occurrences have in common, not just the symptom.
+1. Find the root cause the occurrences have in common, not just the symptom. "What worked" lines are evidence of the fix. "after your reply" shows what the user was correcting.
+   If a draft is offered, use it when it captures the root cause. Otherwise write a better rule.
 2. Write one rule: `When <specific situation>, always|never <concrete action> because <brief reason>.`
 3. Put this line in your reply, on its own line, exactly in this shape:
 

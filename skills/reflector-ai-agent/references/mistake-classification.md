@@ -84,6 +84,26 @@ Two mistakes belong to the same pattern when:
 
 Because tool failures must repeat the *same* error, three different failing tests while you work through a task count as three separate patterns. The same assertion failing three times counts as one.
 
+## Learning what fixed a failure
+
+Every tool call is noted in `PreToolUse`. After a tool failure, the pattern keeps an *open failure*. The next call that targets the same thing is a candidate fix: the same tool, plus the same command or the same file. If no failure arrives for that call, it is recorded as the fix, with up to 3 calls made in between.
+
+A candidate is confirmed in one of three ways:
+
+- At the end of the turn (`Stop`) or the next prompt.
+- After 4 more tool calls.
+- On Codex, by its `PostToolUse` success event, right away.
+
+If a failure arrives for the candidate's `tool_use_id`, the candidate is discarded.
+
+Fixes are used in three places:
+
+- **Early warning** (count = threshold − 1): "Last time this worked: …".
+- **Rule request**: "What worked after an earlier failure: …".
+- **Draft rule**: an edit failure fixed after a read becomes "always read the current file contents right before the edit". A command fixed by a different command becomes "always use `X` instead of `Y`". Drafts are offered only if they pass validation.
+
+A failure whose input is byte-for-byte the same as the previous failure in its pattern is a *blind retry* and is flagged at once.
+
 ## Pattern lifecycle
 
 `tracking` → `pending` (threshold reached; a rule is requested) → `ruled` (a rule was saved).

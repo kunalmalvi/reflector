@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `/reflector doctor`. It checks the Node version, the state directory and the session lookup. On Codex, or from a terminal, run `node <plugin-root>/scripts/reflector.mjs doctor`.
+Start with `/reflector doctor`. It checks the Node version, the state directory and the session lookup. Then run `/reflector selftest`, or `/reflector selftest codex`. It sends a scripted session through the installed hooks in a temporary directory and reports each step: warning, request, saving, injection, reminder, validation and compaction. On Codex, or from a terminal, run `node <plugin-root>/scripts/reflector.mjs doctor` or `node <plugin-root>/scripts/reflector.mjs selftest`.
 
 ## Nothing happens
 
@@ -36,6 +36,7 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 |---|---|---|
 | Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
+| A `*.corrupt-<timestamp>` file appeared | A session file could not be parsed, so it was moved aside and a fresh session started | Inspect or delete it. It is pruned after `ttl_hours`. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |
 
 ## Files
