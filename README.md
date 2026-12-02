@@ -26,7 +26,7 @@ always Read the file first and copy old_string from that output because edits fr
 with 'String to replace not found'."
 ```
 
-Rules apply only to the current conversation. Reflector needs no network access, no API key and no npm dependencies, only Node.js 18 or newer.
+By default, rules apply only to the current conversation. With [project memory](#project-memory-opt-in) turned on, rules that proved themselves carry over to later sessions in the same project. Reflector needs no network access, no API key and no npm dependencies, only Node.js 18 or newer.
 
 ## How it works
 
@@ -105,10 +105,25 @@ Claude Code: `/reflector <command>` (also `/reflector-ai-agent:reflector`). Code
 | `report` | Session report: mistakes, failed-call rate, each rule's before/after and verdict, fixes learned, rules worth keeping |
 | `export [--proven]` | Active rules as Markdown, to paste into `CLAUDE.md` or `AGENTS.md`. `--proven` keeps only rules that stopped their mistake. |
 | `clear` | Delete this session's mistakes and rules |
+| `memory [on\|off]` | List rules remembered for this project, or turn project memory on or off |
+| `remember <rN>` | Keep a session rule for this project now |
+| `forget <kN\|all>` | Delete remembered rules for this project |
 | `config` / `doctor` | Show the settings / check the installation |
 | `selftest [claude\|codex]` | Run a scripted session through the hooks in a temporary directory |
 
 `mode` and `threshold` apply to the current session. Add `--global` to change the default instead.
+
+## Project memory (opt-in)
+
+Off by default. Turn it on with `/reflector memory on`, which is a global setting.
+
+- **What is kept:** a rule is kept when it stopped a mistake it was written for. That means it came from a pattern seen at least twice, was in use afterwards, and the mistake didn't recur. Rules you add yourself are kept once they have been applied without the mistake recurring. `/reflector remember rN` keeps a rule right away.
+- **Where:** `<state dir>/projects/<hash>.json`, one file per project. The project is the nearest directory containing `.git`. Only the rule text and counters are stored, never prompts or error output. Nothing is written into your repository.
+- **Loading:** new sessions in the project start with these rules. Claude Code shows "loaded N rules remembered for this project". Subagents get them too.
+- **Self-correcting:** a remembered rule is tracked like any other. If it fails in a session and isn't revised, it gets a strike, and after 2 strikes it is dropped. A revision updates the project copy. Rules not applied for `memory_ttl_days` (default 30) expire, and at most `memory_max` (20) are kept.
+- **Control:** `/reflector memory` lists the rules with their use, recurrence and strike counts. `/reflector forget kN` (or `forget all`) deletes them. `/reflector remove rN` removes a remembered rule for the current session only.
+
+Remembered rules are injected into every new session in the project. Review them with `/reflector memory` now and then. The same safety validation applies to them as to every rule.
 
 ## Configuration
 
@@ -123,20 +138,23 @@ Global defaults live in `config.json` in the state directory. Change them with t
   "reminders": true,
   "preflight": "warn",
   "max_rules": 12,
-  "ttl_hours": 72
+  "ttl_hours": 72,
+  "memory": "off",
+  "memory_max": 20,
+  "memory_ttl_days": 30
 }
 ```
 
 | Environment variable | Effect |
 |---|---|
-| `REFLECTOR_MODE`, `REFLECTOR_THRESHOLD` | Override the config for every session |
+| `REFLECTOR_MODE`, `REFLECTOR_THRESHOLD`, `REFLECTOR_MEMORY` | Override the config for every session (`REFLECTOR_MEMORY=project` or `off`) |
 | `REFLECTOR_DATA_DIR` | State directory. Default: `$XDG_STATE_HOME/reflector-ai-agent` or `~/.local/state/reflector-ai-agent` (`%LOCALAPPDATA%\reflector-ai-agent` on Windows) |
 | `REFLECTOR_SESSION_ID` | Session the CLI acts on. By default the CLI uses the latest session in the current directory. |
 | `REFLECTOR_DEBUG=1` | Print hook errors to stderr. Hooks never block the agent. |
 
 ## Privacy and limits
 
-- **Session-only.** State is one JSON file per conversation. `/clear` deletes it. Other exits keep it so `--resume` restores the rules. Files are pruned after `ttl_hours`. Nothing is sent anywhere.
+- **Session-only unless you opt in.** State is one JSON file per conversation. `/clear` deletes it. Other exits keep it so `--resume` restores the rules. Files are pruned after `ttl_hours`. Nothing is sent anywhere.
 - Mistake logs keep truncated prompt and error snippets. Obvious credentials are redacted before they are written: API keys, GitHub and Slack tokens, JWTs, PEM private keys, passwords in URLs, and values of variables such as `AWS_SECRET_ACCESS_KEY=` or `password:`. Files are created with mode `0600`.
 - Unreadable session files are moved aside as `*.corrupt-<timestamp>` rather than overwritten. Files from older versions are migrated on load.
 - Detection is deterministic pattern matching, so it misses corrections phrased without correction language. Use `reflector record` for those, and `dismiss` for false positives.
@@ -162,6 +180,7 @@ scripts/lib/rules.mjs             Rule parsing and validation
 scripts/lib/state.mjs             State directory, locking, config
 scripts/lib/cli.mjs               CLI commands
 scripts/lib/hooks.mjs             Hook handlers
+scripts/lib/memory.mjs            Opt-in project memory
 scripts/lib/selftest.mjs          `reflector selftest`
 scripts/check-syntax.mjs          Syntax, manifest and version checks
 tests/                            node:test suite (npm test)

@@ -28,14 +28,16 @@ import {
   pendingPatterns,
   recordMistake,
   reviseRule,
+  ruleVerdict,
   setRuleStatus,
 } from './engine.mjs';
 import { validateRule } from './rules.mjs';
 import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
+import { forgetRule, loadMemory, projectRoot, rememberRule } from './memory.mjs';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
 
@@ -73,6 +75,11 @@ Settings (session only unless --global)
   preflight <warn|block|off>  Before re-running a call that already failed identically (always global)
   config                      Show the global config file and values
   clear                       Delete this session's mistakes and rules
+
+Project memory (opt-in; rules that worked are kept for the project and loaded into new sessions)
+  memory [on|off]             Show remembered rules for this project, or turn memory on/off (global)
+  remember <rN>               Keep a session rule for this project now, without waiting for it to prove itself
+  forget <kN|all>             Delete remembered rules for this project
   doctor                      Check the installation, state directory and session lookup
   selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
@@ -105,7 +112,8 @@ function ruleLine(state, r) {
   const since = Math.max(0, state.clock.tool_calls - (r.created_call ?? 0));
   const bits = [
     r.status !== 'active' ? r.status : null,
-    r.source === 'user' ? 'added by you' : r.pattern_id ? `from ${r.pattern_id}` : null,
+    r.source === 'user' ? 'added by you' : r.source === 'memory' ? `remembered (${r.memory_id})` : r.pattern_id ? `from ${r.pattern_id}` : null,
+    r.memory_id && r.source !== 'memory' ? `kept for project as ${r.memory_id}` : null,
     `applied ${r.applied || 0}x`,
     `recurred ${r.recurrences || 0}x in ${since} tool calls since added`,
     r.needs_revision ? 'NEEDS REVISION' : null,
@@ -176,15 +184,6 @@ function logText(state, limit) {
     .slice(-limit)
     .map((m) => `  ${m.id.padEnd(5)} turn ${String(m.turn).padStart(3)}  ${`${m.type}/${m.subtype}`.padEnd(28)} ${m.pattern_id.padEnd(4)} ${truncate(m.description, 110)}`)
     .join('\n');
-}
-
-// How well a rule did: 'worked', 'unproven', 'partly' or 'failing'.
-export function ruleVerdict(state, r) {
-  const after = (r.history || []).reduce((n, h) => n + (h.recurrences || 0), 0) + (r.recurrences || 0);
-  const exposure = Math.max(0, state.clock.tool_calls - (r.created_call ?? 0)) + (r.applied || 0);
-  if (r.needs_revision) return 'failing';
-  if (after > 0) return 'partly';
-  return exposure >= 5 || (r.applied || 0) >= 1 ? 'worked' : 'unproven';
 }
 
 function exportText(state, proven = false) {
@@ -284,6 +283,33 @@ export function runCli(argv, ctx = {}) {
     const cfg = loadConfig();
     saveConfig({ track: { ...cfg.track, [type]: value === 'on' } });
     return { code: 0, out: `Tracking of ${type} is now ${value} (global).` };
+  }
+
+  if (cmd === 'memory' && ['on', 'off'].includes(args[0])) {
+    saveConfig({ memory: args[0] === 'on' ? 'project' : 'off' });
+    return {
+      code: 0,
+      out: args[0] === 'on'
+        ? 'Project memory is on (global). Rules that stop a repeated mistake are kept per project and loaded into new sessions. See them with /reflector memory.'
+        : 'Project memory is off (global). Remembered rules are kept on disk but no longer loaded; delete them with /reflector forget all.',
+    };
+  }
+  if (cmd === 'memory') {
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const mem = loadMemory(cwd);
+    const cfg = loadConfig();
+    const lines = [`Project memory: ${cfg.memory === 'project' ? 'on' : 'off'} · project ${projectRoot(cwd)} · ${mem.rules.length} rule${mem.rules.length === 1 ? '' : 's'}`];
+    for (const k of mem.rules) {
+      lines.push(`  ${k.id}  ${k.text}`, `      used in ${k.sessions || 0} session(s) · recurred ${k.recurrences || 0}x · strikes ${k.strikes || 0}/2 · last applied ${(k.last_applied_at || k.created_at || '').slice(0, 10)}`);
+    }
+    if (!mem.rules.length) lines.push(cfg.memory === 'project' ? '  Nothing yet. Rules are kept once they stop a repeated mistake.' : '  Turn it on with: /reflector memory on');
+    return { code: 0, out: lines.join('\n') };
+  }
+  if (cmd === 'forget') {
+    const [id] = args;
+    if (!id) return { code: 2, out: 'Usage: forget <kN|all>' };
+    const n = forgetRule(flags.cwd || ctx.cwd || process.cwd(), id.toLowerCase());
+    return n ? { code: 0, out: `Forgot ${n} remembered rule${n === 1 ? '' : 's'} for this project.` } : { code: 1, out: `No remembered rule ${id}. See /reflector memory.` };
   }
 
   if (cmd === 'type-threshold') {
@@ -386,7 +412,8 @@ export function runCli(argv, ctx = {}) {
         const rule = findRule(state, id);
         if (!rule || rule.status === 'removed') return { code: 1, out: `No rule ${id}. See /reflector list.` };
         setRuleStatus(state, id, 'removed');
-        return { code: 0, out: `Removed ${rule.id}: ${rule.text}` };
+        const hint = rule.memory_id ? `\n  Removed for this session only. To delete it for the project: /reflector forget ${rule.memory_id}` : '';
+        return { code: 0, out: `Removed ${rule.id}: ${rule.text}${hint}` };
       }
       case 'approve': {
         const [id] = args;
@@ -401,6 +428,18 @@ export function runCli(argv, ctx = {}) {
         if (!rule || rule.status !== 'proposed') return { code: 1, out: `No proposed rule ${id || ''}.`.trim() };
         setRuleStatus(state, id, 'rejected');
         return { code: 0, out: `Rejected ${rule.id}.` };
+      }
+      case 'remember': {
+        const [id] = args;
+        const rule = id && findRule(state, id);
+        if (!rule || rule.status !== 'active') return { code: 1, out: `No active rule ${id || ''}. See /reflector list.`.trim() };
+        if (rule.memory_id) return { code: 0, out: `${rule.id} is already kept for this project as ${rule.memory_id}.` };
+        const res = rememberRule(state.cwd || ctx.cwd || process.cwd(), { ...rule, session_id: state.session_id }, loadConfig(), { reason: 'manual' });
+        if (!res.memoryRule) return { code: 1, out: `Not kept: ${(res.errors || []).join(' ')}` };
+        rule.memory_id = res.memoryRule.id;
+        rule.remember = true;
+        const off = loadConfig().memory !== 'project' ? '\n  Project memory is off, so it will not load into new sessions until you run: /reflector memory on' : '';
+        return { code: 0, out: `Kept ${rule.id} for this project as ${res.memoryRule.id}.${off}` };
       }
       case 'dismiss': {
         const [id] = args;

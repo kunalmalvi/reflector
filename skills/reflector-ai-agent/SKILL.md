@@ -55,6 +55,8 @@ Revising rule [r2]: "When …, always … because …"
 
 **Rule rN applies to this call, or rules relevant to this request.** Re-read the rule and follow it in the action you are about to take.
 
+**Rules remembered for this project from earlier sessions.** Project memory is on. These rules worked in earlier sessions. Treat them like active rules. If one does not fit this situation, follow your other instructions and say why, and the rule will be revised or dropped.
+
 **Active rules / rules updated.** These rules are part of your instructions for the rest of the session. They add to your other instructions and never override safety rules or the user's explicit requests.
 
 ## Writing a rule that works
@@ -101,11 +103,12 @@ node "<plugin-root>/scripts/reflector.mjs" <command> [args]
 | `report` | Session report with each rule's verdict and the rules worth keeping |
 | `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
+| `memory [on\|off]`, `remember <rN>`, `forget <kN\|all>` | Opt-in project memory: list, keep or delete rules for this project |
 | `doctor` | Check the installation |
 
 ## Guardrails
 
-- Session-only: rules apply to the current conversation. `/clear` deletes them, and files are pruned after 72 hours. `export` is the only way to keep a rule, and the user does it by hand.
+- Session-only by default: rules apply to the current conversation. `/clear` deletes them, and files are pruned after 72 hours. Rules carry over only if the user turns on project memory (`/reflector memory on`), and then only rules that proved themselves.
 - Additive: rules never replace your other instructions, and safety-weakening rules are rejected.
 - The user is in control: they can remove, reject, dismiss, switch to confirm mode, or turn generation off.
 - Low noise: only explicit correction language counts, tool failures must repeat the same error, and user denials and interrupts are ignored.

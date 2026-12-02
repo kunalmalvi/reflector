@@ -157,6 +157,7 @@ export function recordMistake(state, det, settings) {
     if (rule.status === 'active' && rule.recurrences >= 2 && !rule.needs_revision) {
       rule.needs_revision = true;
       rule.revision_requested_turn = turn;
+      rule.revision_first_turn = turn;
       event = 'revise';
     }
   } else if (pattern.status === 'ruled') {
@@ -522,6 +523,11 @@ export function reviseRule(state, id, text) {
   const result = validateRule(text, { existing: state.rules, pattern, ignoreId: rule.id });
   if (!result.ok) return result;
   rule.history.push({ text: rule.text, recurrences: rule.recurrences, at: new Date().toISOString() });
+  if (rule.memory_id) {
+    rule.revised_text_pending = true;
+    rule.memory_recurrences_synced = 0;
+    rule.memory_struck = false;
+  }
   rule.text = result.parsed.text;
   rule.triggers = ruleTriggers(result.parsed, pattern);
   rule.recurrences = 0;
@@ -529,6 +535,15 @@ export function reviseRule(state, id, text) {
   rule.created_turn = state.clock.turn;
   rule.created_call = state.clock.tool_calls;
   return { ...result, rule };
+}
+
+// How well a rule did: 'worked', 'unproven', 'partly' or 'failing'.
+export function ruleVerdict(state, r) {
+  const after = (r.history || []).reduce((n, h) => n + (h.recurrences || 0), 0) + (r.recurrences || 0);
+  const exposure = Math.max(0, state.clock.tool_calls - (r.created_call ?? 0)) + (r.applied || 0);
+  if (r.needs_revision) return 'failing';
+  if (after > 0) return 'partly';
+  return exposure >= 5 || (r.applied || 0) >= 1 ? 'worked' : 'unproven';
 }
 
 export function setRuleStatus(state, id, status) {
