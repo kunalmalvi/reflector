@@ -1,7 +1,7 @@
 // Core logic: cluster mistakes into patterns, trigger rule requests at the threshold, store and
 // validate rules, measure whether rules work, and build the text injected into the agent's context.
 
-import { nextId } from './state.mjs';
+import { nextId, thresholdFor } from './state.mjs';
 import { parseRule, ruleTriggers, validateRule } from './rules.mjs';
 import { callTargets } from './detect.mjs';
 import { overlap, stripQuotes, tokenize, truncate } from './util.mjs';
@@ -137,6 +137,17 @@ export function recordMistake(state, det, settings) {
     pattern.subtype = det.subtype;
   }
 
+  // A mistake that an unlinked rule (one the user added) already covers is a violation of that rule.
+  if (pattern.status !== 'ruled' && !pattern.rule_id) {
+    const covering = activeRules(state).find((r) => !r.pattern_id && ruleCoversMistake(r, det));
+    if (covering) {
+      covering.pattern_id = pattern.id;
+      pattern.rule_id = covering.id;
+      pattern.status = 'ruled';
+    }
+  }
+
+  const threshold = thresholdFor(settings, pattern.type);
   let event = 'counted';
   const rule = pattern.rule_id ? findRule(state, pattern.rule_id) : null;
   if (pattern.status === 'ruled' && rule && ['active', 'proposed'].includes(rule.status)) {
@@ -154,7 +165,7 @@ export function recordMistake(state, det, settings) {
     pattern.rule_id = null;
     pattern.count = 1;
   }
-  if (pattern.status === 'tracking' && pattern.count >= settings.threshold && settings.mode !== 'off') {
+  if (pattern.status === 'tracking' && pattern.count >= threshold && settings.mode !== 'off') {
     pattern.status = 'pending';
     event = 'threshold';
   }
@@ -166,11 +177,60 @@ export function recordMistake(state, det, settings) {
   }
   // One occurrence before the threshold: warn early so the next attempt can avoid it.
   let warn = false;
-  if (event === 'counted' && pattern.status === 'tracking' && settings.mode !== 'off' && pattern.count === settings.threshold - 1 && !pattern.warned) {
+  if (event === 'counted' && pattern.status === 'tracking' && settings.mode !== 'off' && pattern.count === threshold - 1 && !pattern.warned) {
     pattern.warned = true;
     warn = true;
   }
+  if (det.source === 'tool' && det.input_hash) {
+    const prev = state.failed_calls[det.input_hash];
+    state.failed_calls[det.input_hash] = {
+      count: (prev?.count || 0) + 1,
+      call: state.clock.tool_calls,
+      turn,
+      type: det.type,
+      pattern_id: pattern.id,
+      error: det.error || '',
+      summary: det.call_summary || '',
+    };
+  }
   return { mistake, pattern, event, warn, identical };
+}
+
+function ruleCoversMistake(rule, det) {
+  const t = rule.triggers || {};
+  if (det.source === 'tool') {
+    const head = det.command_head || '';
+    const headHit = head && (t.command_heads || []).some((h) => h.split(' ')[0] === head.split(' ')[0]);
+    const toolHit = (t.tools || []).includes(String(det.tool || '').toLowerCase());
+    const fileHit = (det.files || []).some((f) => (t.paths || []).some((p) => f.includes(p)) || (t.extensions || []).includes(extOf(f)));
+    if (!headHit && !toolHit && !fileHit) return false;
+    // Same target is not enough on its own: the mistake must also be about what the rule says.
+    return overlap(tokenize(rule.text, 40), det.keywords || []).shared >= 1 || headHit;
+  }
+  const o = overlap(t.keywords || [], det.keywords || []);
+  return o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.5);
+}
+
+// PreToolUse check: has this exact call already failed, with nothing changed since?
+export function preflightCheck(state, inputHash, settings) {
+  if (settings.preflight === 'off' || !inputHash) return null;
+  const f = state.failed_calls?.[inputHash];
+  if (!f) return null;
+  const pattern = state.patterns.find((p) => p.id === f.pattern_id);
+  if (pattern?.status === 'dismissed') return null;
+  const nothingChanged = (state.last_write_call || 0) <= f.call;
+  // Rerunning tests or builds after editing code is normal; only flag it when no file was written.
+  if (f.type === 'code' && !nothingChanged) return null;
+  const fix = pattern?.fixes?.at(-1);
+  const lines = [
+    `[Reflector] This exact call already failed ${f.count === 1 ? 'once' : `${f.count} times`} (last at turn ${f.turn}): ${truncate(f.error || f.summary, 160)}`,
+  ];
+  if (nothingChanged) lines.push(`  No files were changed since then, so it will most likely fail the same way.`);
+  if (fix) lines.push(`  What worked before: ${truncate(fix.worked, 140)}`);
+  lines.push('  Change the call or fix the cause first.');
+  const immediate = state.recent_calls.length >= 2 && state.recent_calls.at(-2).call === f.call;
+  const block = settings.preflight === 'block' && f.count >= 2 && nothingChanged && immediate;
+  return { text: lines.join('\n'), block };
 }
 
 export function buildWarning(state, pattern, { identical = false } = {}) {
