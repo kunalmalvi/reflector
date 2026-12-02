@@ -142,10 +142,12 @@ export function effectiveSettings(state, cfg = loadConfig()) {
 
 // ---------------------------------------------------------------- session state
 
+export const STATE_VERSION = 2;
+
 export function newState(sessionId, meta = {}) {
   const now = new Date().toISOString();
   return {
-    version: 1,
+    version: STATE_VERSION,
     session_id: String(sessionId),
     platform: meta.platform || 'unknown',
     cwd: meta.cwd || process.cwd(),
@@ -159,6 +161,9 @@ export function newState(sessionId, meta = {}) {
     rules: [],
     injected: { rules_hash: '', turn: -1 },
     next_id: { m: 1, p: 1, r: 1 },
+    recent_calls: [], // last tool calls: { id, call, turn, tool, summary, key }
+    attempts: [], // retries of a failed call, confirmed as fixes when they do not fail
+    last_reply: { turn: -1, excerpt: '' },
   };
 }
 
@@ -166,16 +171,65 @@ export function sessionExists(sessionId) {
   return fs.existsSync(sessionPath(sessionId));
 }
 
-export function loadState(sessionId, meta = {}) {
-  const state = readJson(sessionPath(sessionId), null);
-  if (!state || state.version !== 1) return newState(sessionId, meta);
+// Fill in fields added by later versions so older session files keep working.
+export function migrateState(state, sessionId, meta = {}) {
+  const base = newState(sessionId, meta);
+  for (const [k, v] of Object.entries(base)) {
+    if (state[k] === undefined || state[k] === null) state[k] = v;
+  }
+  state.settings = { ...base.settings, ...state.settings };
+  state.clock = { ...base.clock, ...state.clock };
+  state.injected = { ...base.injected, ...state.injected };
+  state.next_id = { ...base.next_id, ...state.next_id };
+  for (const p of state.patterns) {
+    p.fixes ??= [];
+    p.warned ??= false;
+    p.keywords ??= [];
+    p.mistake_ids ??= [];
+  }
+  for (const r of state.rules) {
+    r.history ??= [];
+    r.applied ??= 0;
+    r.recurrences ??= 0;
+    r.triggers = { keywords: [], command_heads: [], tools: [], extensions: [], paths: [], ...(r.triggers || {}) };
+  }
+  state.version = STATE_VERSION;
   return state;
+}
+
+export function loadState(sessionId, meta = {}) {
+  const file = sessionPath(sessionId);
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    return newState(sessionId, meta);
+  }
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch {
+    state = null;
+  }
+  if (!state || typeof state !== 'object' || !Array.isArray(state.mistakes)) {
+    // Keep the unreadable file for inspection instead of silently overwriting it.
+    try {
+      fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+    } catch {
+      /* ignore */
+    }
+    return newState(sessionId, meta);
+  }
+  if (state.version > STATE_VERSION) return state; // written by a newer Reflector; leave its shape alone
+  return migrateState(state, sessionId, meta);
 }
 
 export function saveState(state) {
   state.updated_at = new Date().toISOString();
   if (state.seen_tool_use_ids.length > 300) state.seen_tool_use_ids = state.seen_tool_use_ids.slice(-300);
   if (state.mistakes.length > 500) state.mistakes = state.mistakes.slice(-500);
+  if (state.recent_calls.length > 20) state.recent_calls = state.recent_calls.slice(-20);
+  if (state.attempts.length > 20) state.attempts = state.attempts.slice(-20);
   writeJsonAtomic(sessionPath(state.session_id), state);
 }
 
