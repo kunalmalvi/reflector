@@ -16,6 +16,7 @@ import {
   saveConfig,
   sessionExists,
   sessionPath,
+  thresholdFor,
   updateState,
 } from './state.mjs';
 import {
@@ -34,7 +35,7 @@ import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
 
@@ -45,7 +46,8 @@ Viewing
   list [--all]                Active and proposed rules (--all adds removed and retired ones)
   stats                       Mistake counts per type, every pattern, and rule effectiveness
   log [--limit N]             Full mistake log for this session
-  export                      Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md if you want them permanently
+  report                      Session report: what went wrong, which rules worked, fixes learned, rules worth keeping
+  export [--proven]           Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md (--proven: only rules that worked)
 
 Managing rules
   add "<rule>"                Add your own rule (active immediately)
@@ -66,6 +68,9 @@ Settings (session only unless --global)
   enable | disable            Shortcuts for mode auto | mode off
   threshold [N]               Occurrences before a rule is generated (default 3, minimum 2)
   track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
+  type-threshold <type> <N|default>
+                              Per-type threshold, e.g. recall 2 (always global)
+  preflight <warn|block|off>  Before re-running a call that already failed identically (always global)
   config                      Show the global config file and values
   clear                       Delete this session's mistakes and rules
   doctor                      Check the installation, state directory and session lookup
@@ -81,6 +86,7 @@ function parseArgs(argv) {
     if (a === '--json') flags.json = true;
     else if (a === '--all') flags.all = true;
     else if (a === '--global') flags.global = true;
+    else if (a === '--proven') flags.proven = true;
     else if (a === '--session' || a === '-s') flags.session = argv[++i] ?? null;
     else if (a.startsWith('--session=')) flags.session = a.slice(10);
     else if (a === '--limit') flags.limit = Number.parseInt(argv[++i], 10) || 30;
@@ -123,7 +129,7 @@ function statusText(state, settings) {
     .slice(0, 5);
   const pending = pendingPatterns(state);
   const out = [
-    `Reflector AI Agent: session ${shortId(state.session_id)} (${state.platform}), mode ${settings.mode}, threshold ${settings.threshold}, turn ${state.clock.turn}`,
+    `Reflector AI Agent: session ${shortId(state.session_id)} (${state.platform}), mode ${settings.mode}, threshold ${settings.threshold}${Object.keys(settings.thresholds || {}).length ? ` (${Object.entries(settings.thresholds).map(([t, n]) => `${t} ${n}`).join(', ')})` : ''}, turn ${state.clock.turn}`,
     `Mistakes logged: ${state.mistakes.length} (${MISTAKE_TYPES.map((t) => `${t} ${counts[t]}`).join(', ')})`,
     '',
     active.length ? `Active rules (${active.length}):` : 'Active rules: none yet.',
@@ -133,7 +139,7 @@ function statusText(state, settings) {
   if (pending.length) out.push('', `Rule requested from the agent for: ${pending.map((p) => `${p.id} (${p.type}/${p.subtype}, ${p.count}x)`).join(', ')}`);
   if (near.length) {
     out.push('', 'Patterns being tracked:');
-    for (const p of near) out.push(`  ${p.id}  ${p.type}/${p.subtype}  ${p.count}/${settings.threshold}  ${truncate(lastDescription(state, p), 90)}`);
+    for (const p of near) out.push(`  ${p.id}  ${p.type}/${p.subtype}  ${p.count}/${thresholdFor(settings, p.type)}  ${truncate(lastDescription(state, p), 90)}`);
   }
   if (settings.mode === 'off') out.push('', 'Rule generation is off. Turn it on with: /reflector enable');
   return out.join('\n');
@@ -172,10 +178,63 @@ function logText(state, limit) {
     .join('\n');
 }
 
-function exportText(state) {
-  const rules = activeRules(state);
-  if (!rules.length) return 'No active rules to export.';
+// How well a rule did: 'worked', 'unproven', 'partly' or 'failing'.
+export function ruleVerdict(state, r) {
+  const after = (r.history || []).reduce((n, h) => n + (h.recurrences || 0), 0) + (r.recurrences || 0);
+  const exposure = Math.max(0, state.clock.tool_calls - (r.created_call ?? 0)) + (r.applied || 0);
+  if (r.needs_revision) return 'failing';
+  if (after > 0) return 'partly';
+  return exposure >= 5 || (r.applied || 0) >= 1 ? 'worked' : 'unproven';
+}
+
+function exportText(state, proven = false) {
+  const rules = activeRules(state).filter((r) => !proven || ruleVerdict(state, r) === 'worked');
+  if (!rules.length) return proven ? 'No rules have proven themselves yet.' : 'No active rules to export.';
   return ['## Rules learned by Reflector', '', ...rules.map((r) => `- ${r.text}`)].join('\n');
+}
+
+function reportText(state, settings) {
+  const counts = countByType(state);
+  const failedCalls = state.mistakes.filter((m) => m.source === 'tool').length;
+  const out = [
+    '# Reflector session report',
+    '',
+    `Session ${shortId(state.session_id)} (${state.platform}): ${state.clock.turn} turns, ${state.clock.tool_calls} tool calls, ${state.mistakes.length} mistakes (${MISTAKE_TYPES.filter((t) => counts[t]).map((t) => `${t} ${counts[t]}`).join(', ') || 'none'}).`,
+  ];
+  if (failedCalls) out.push(`${failedCalls} tool calls failed (${Math.round((100 * failedCalls) / Math.max(1, state.clock.tool_calls))}% of all calls).`);
+
+  const rules = state.rules.filter((r) => ['active', 'proposed', 'retired'].includes(r.status));
+  if (rules.length) {
+    out.push('', '## Rules', '', '| Rule | Before | After | Reminders | Verdict |', '|---|---|---|---|---|');
+    for (const r of rules) {
+      const after = (r.history || []).reduce((n, h) => n + (h.recurrences || 0), 0) + (r.recurrences || 0);
+      const verdict = { worked: 'worked', unproven: 'not tested yet', partly: 'recurred', failing: 'not working' }[ruleVerdict(state, r)];
+      out.push(`| ${r.id}: ${r.text.replace(/\|/g, '\\|')} | ${r.pattern_id ? r.baseline ?? 0 : '-'} | ${after} | ${r.applied || 0} | ${r.status === 'active' ? verdict : r.status} |`);
+    }
+  }
+
+  const open = state.patterns.filter((p) => ['tracking', 'pending'].includes(p.status) && p.count >= 2).sort((a, b) => b.count - a.count);
+  if (open.length) {
+    out.push('', '## Repeated mistakes without a rule', '');
+    for (const p of open) out.push(`- ${p.id} ${p.type}/${p.subtype}, ${p.count}x: ${truncate(lastDescription(state, p), 120)}`);
+  }
+
+  const fixes = state.patterns.flatMap((p) => (p.fixes || []).map((f) => ({ p, f })));
+  if (fixes.length) {
+    out.push('', '## Fixes learned', '');
+    for (const { p, f } of fixes.slice(-8)) out.push(`- ${p.id}: \`${truncate(f.failed, 70)}\` failed, \`${truncate(f.worked, 70)}\` worked${f.between.length ? ` (after ${f.between.map((b) => `\`${truncate(b, 50)}\``).join(', ')})` : ''}`);
+  }
+
+  const keep = activeRules(state).filter((r) => ruleVerdict(state, r) === 'worked');
+  out.push('', '## Worth keeping permanently', '');
+  if (keep.length) {
+    out.push('These rules stopped a repeated mistake. To keep them beyond this session, add them to CLAUDE.md or AGENTS.md (`/reflector export --proven`).', '');
+    for (const r of keep) out.push(`- ${r.text}`);
+  } else {
+    out.push('None yet.');
+  }
+  if (settings.mode === 'off') out.push('', 'Rule generation is off for this session.');
+  return out.join('\n');
 }
 
 function resultText(res, verb) {
@@ -227,13 +286,35 @@ export function runCli(argv, ctx = {}) {
     return { code: 0, out: `Tracking of ${type} is now ${value} (global).` };
   }
 
+  if (cmd === 'type-threshold') {
+    const [type, value] = args;
+    if (!MISTAKE_TYPES.includes(type) || !value) return { code: 2, out: `Usage: type-threshold <${MISTAKE_TYPES.join('|')}> <N|default>` };
+    const cfg = loadConfig();
+    const thresholds = { ...cfg.thresholds };
+    if (value === 'default') delete thresholds[type];
+    else {
+      const n = Number.parseInt(value, 10);
+      if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
+      thresholds[type] = n;
+    }
+    saveConfig({ thresholds });
+    return { code: 0, out: `Threshold for ${type}: ${thresholds[type] ?? `${cfg.threshold} (default)`} (global).` };
+  }
+  if (cmd === 'preflight') {
+    const [value] = args;
+    if (!value) return { code: 0, out: `Preflight: ${loadConfig().preflight}` };
+    if (!['warn', 'block', 'off'].includes(value)) return { code: 2, out: 'Usage: preflight <warn|block|off>' };
+    saveConfig({ preflight: value });
+    return { code: 0, out: `Preflight set to ${value} (global).` };
+  }
+
   const sessionId = resolveSessionId(flags.session || ctx.sessionId, flags.cwd || ctx.cwd);
   if (!sessionId) {
     return { code: 1, out: 'No Reflector session found. Hooks record a session on the first prompt; check that the plugin is enabled, or pass --session <id>. Run "reflector doctor" for details.' };
   }
   const meta = { cwd: ctx.cwd, platform: ctx.platform };
 
-  const readOnly = ['status', 'list', 'stats', 'log', 'export', 'validate'];
+  const readOnly = ['status', 'list', 'stats', 'log', 'export', 'report', 'validate'];
   if (readOnly.includes(cmd)) {
     const state = loadState(sessionId, meta);
     const settings = effectiveSettings(state);
@@ -252,7 +333,9 @@ export function runCli(argv, ctx = {}) {
       case 'log':
         return { code: 0, out: logText(state, flags.limit) };
       case 'export':
-        return { code: 0, out: exportText(state) };
+        return { code: 0, out: exportText(state, flags.proven) };
+      case 'report':
+        return { code: 0, out: reportText(state, settings) };
       case 'validate': {
         const res = validateRule(args.join(' '), { existing: state.rules });
         return {
@@ -333,7 +416,7 @@ export function runCli(argv, ctx = {}) {
         const { pattern, event } = recordMistake(state, det, settings);
         if (event === 'dismissed') return { code: 0, out: `Ignored: pattern ${pattern.id} was dismissed.` };
         if (!pattern) return { code: 0, out: `Not recorded: tracking of ${type} is off.` };
-        const lines = [`Recorded under ${pattern.id} (${pattern.count}/${settings.threshold}).`];
+        const lines = [`Recorded under ${pattern.id} (${pattern.count}/${thresholdFor(settings, pattern.type)}).`];
         if (event === 'threshold') lines.push('', buildRuleRequest(state, pattern, settings));
         return { code: 0, out: lines.join('\n') };
       }

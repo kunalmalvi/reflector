@@ -18,6 +18,8 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 | Request | At the threshold, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences, what worked before, the reply the user corrected, and sometimes a draft rule. | Hooks |
 | Write | You find the root cause and put the rule line in your reply. | You |
 | Save | When your turn ends, the `Stop` hook reads the line, validates it and saves it. If the rule is invalid, or you skipped the request, the turn continues once with the reason. | Hooks |
+| Preflight | Before a call runs, a warning is shown if the identical call already failed. Test and build reruns are flagged only when nothing changed. | Hooks |
+| Subagents | Subagents receive the active rules at start. Rule lines in their final report are saved. | Hooks |
 | Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. A single matching rule is injected right before a tool call it covers: same command, same tool, a file type it names, or a path it names. | Hooks |
 | Measure | If the pattern happens 2 more times after the rule was added, you are asked to revise the rule. | Hooks |
 
@@ -25,7 +27,9 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 
 **Same mistake N times.** One more occurrence will trigger a rule request. Stop retrying. Read the error, use the "Last time this worked" hint if there is one, and fix the cause before the next attempt.
 
-**You re-ran the exact call that just failed.** The same input will fail the same way. Change the input or fix what it depends on first.
+**You re-ran the exact call that just failed** or **this exact call already failed.** The same input will fail the same way. Change the input or fix what it depends on first. With `preflight block`, an immediate identical retry is denied.
+
+**Rules learned earlier in this session** (you are a subagent). Follow them like your own instructions. If Reflector asks you for a rule, put the rule line in your final report.
 
 **Repeated mistake: pattern pN.** Before you continue the task:
 
@@ -65,7 +69,7 @@ See `references/rule-validation.md` for the full checks and examples, and `refer
 
 ## Mistakes the hooks cannot see
 
-Hooks only see tool results and the user's words. If you notice that you yourself repeated a mistake, for example re-deriving a decision the user already made, record it:
+Hooks only see tool results, the user's words and the opening of your reply. Starting a reply with "You're right" or "My mistake" already records the user's previous message as a correction. If you notice that you yourself repeated a mistake, for example re-deriving a decision the user already made, record it:
 
 ```bash
 node "<plugin-root>/scripts/reflector.mjs" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
@@ -94,7 +98,8 @@ node "<plugin-root>/scripts/reflector.mjs" <command> [args]
 | `dismiss <pN>` | Mark a pattern as a false positive |
 | `mode auto\|confirm\|off`, `enable`, `disable` | Rule generation for this session (`--global` changes the default) |
 | `threshold <N>` | Occurrences needed before a rule is requested |
-| `export` | Active rules as Markdown, for the user to keep permanently if they want |
+| `report` | Session report with each rule's verdict and the rules worth keeping |
+| `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
 | `doctor` | Check the installation |
 

@@ -1,6 +1,6 @@
 {
   "name": "reflector-ai-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no dependencies.",
   "author": {
     "name": "Kunal Malvi",

@@ -25,17 +25,20 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
-| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
-| `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Injects a rule that matches the call, at most once per turn. |
+| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
+| `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects a rule that matches the call, at most once per turn. |
 | `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |
-| `stop` | Stop | Stop | Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
-| `session-end` | SessionEnd | n/a | Deletes state on `clear` or `logout` |
+| `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
+| `subagent-start` | SubagentStart | SubagentStart | Injects the active rules into the subagent |
+| `subagent-stop` | SubagentStop | SubagentStop | Saves rule lines from the subagent's final report. Never blocks. |
+| `session-end` | SessionEnd | SessionEnd | Deletes state on `clear` or `logout` |
 
 Platform differences to keep in mind:
 
 - Codex has no `PostToolUseFailure`. Its Bash `tool_response` is the raw output text with no exit code, so `extractFailure()` falls back to error signatures.
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
+- Claude Code caps injected `additionalContext` at 10,000 characters. `capText()` keeps every injection under 9,000.
 - Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
 
 ## Tests

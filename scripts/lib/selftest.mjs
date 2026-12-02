@@ -44,6 +44,12 @@ export function selftest(platform = 'claude') {
     check('invalid rules are not saved', !/r2/.test(JSON.stringify(bad || {})));
     const restored = ctx(runHook('session-start', { ...base, source: 'compact' }, platform));
     check('rules restored after compaction', /restored after compaction/.test(restored));
+    const sub = ctx(runHook('subagent-start', { ...base, agent_id: 'sub', agent_type: 'general-purpose' }, platform));
+    check('subagents receive the rules', /r1\. When running `pytest`/.test(sub));
+    const subPrompt = runHook('user-prompt', { ...base, agent_id: 'sub', prompt: 'No, that is wrong.' }, platform);
+    check('subagent prompts are not treated as corrections', subPrompt === null);
+    const flagged = ctx(runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'e', tool_input: { command: 'pytest -q' } }, platform));
+    check('preflight flags a rerun of a failed call with nothing changed', /already failed/.test(flagged));
   } catch (err) {
     check('no exceptions', false, err.stack || String(err));
   } finally {
