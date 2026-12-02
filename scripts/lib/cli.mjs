@@ -32,8 +32,9 @@ import {
 import { validateRule } from './rules.mjs';
 import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
+import { selftest } from './selftest.mjs';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
 
@@ -68,6 +69,7 @@ Settings (session only unless --global)
   config                      Show the global config file and values
   clear                       Delete this session's mistakes and rules
   doctor                      Check the installation, state directory and session lookup
+  selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
 Rule format: When <situation>, always|never <guidance> because <rationale>.`;
 
@@ -212,6 +214,7 @@ export function runCli(argv, ctx = {}) {
   if (['help', '-h', '--help'].includes(cmd)) return { code: 0, out: HELP };
   if (cmd === 'version' || cmd === '--version') return { code: 0, out: VERSION };
   if (cmd === 'doctor') return doctor(flags);
+  if (cmd === 'selftest') return selftest(args[0] === 'codex' ? 'codex' : 'claude');
   if (cmd === 'config') {
     const cfg = loadConfig();
     return { code: 0, out: flags.json ? JSON.stringify(cfg, null, 2) : `${configPath()}\n${JSON.stringify(cfg, null, 2)}` };

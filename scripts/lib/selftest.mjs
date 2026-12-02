@@ -1,0 +1,61 @@
+// End-to-end check of the installed copy: runs a scripted session through the real hook handlers
+// in a temporary state directory and reports each step. Used by "reflector selftest".
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runHook } from './hooks.mjs';
+
+export function selftest(platform = 'claude') {
+  const prevDir = process.env.REFLECTOR_DATA_DIR;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reflector-selftest-'));
+  process.env.REFLECTOR_DATA_DIR = tmp;
+  const results = [];
+  const check = (name, ok, detail = '') => results.push({ name, ok: Boolean(ok), detail });
+  const sid = 'selftest';
+  const base = { session_id: sid, cwd: tmp };
+  const ctx = (out) => out?.hookSpecificOutput?.additionalContext || '';
+  const failEvent = platform === 'codex' ? 'PostToolUse' : 'PostToolUseFailure';
+  const failure = (id) =>
+    platform === 'codex'
+      ? { ...base, hook_event_name: failEvent, tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'pytest -q' }, tool_response: "E   ModuleNotFoundError: No module named 'app'\n1 error in 0.2s" }
+      : { ...base, hook_event_name: failEvent, tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'pytest -q' }, error: "Exit code 2\nModuleNotFoundError: No module named 'app'" };
+  try {
+    runHook('session-start', { ...base, source: 'startup' }, platform);
+    runHook('user-prompt', { ...base, prompt: 'run the tests' }, platform);
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'a', tool_input: { command: 'pytest -q' } }, platform);
+    check('tool failure is recorded', !ctx(runHook('post-tool', failure('a'), platform)));
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'b', tool_input: { command: 'pytest -q' } }, platform);
+    const second = ctx(runHook('post-tool', failure('b'), platform));
+    check('early warning on the 2nd occurrence', /Same mistake 2 times|exact call/.test(second));
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'c', tool_input: { command: 'pytest -q' } }, platform);
+    const third = ctx(runHook('post-tool', failure('c'), platform));
+    check('rule requested on the 3rd occurrence', /Repeated mistake: pattern p1/.test(third));
+    const stopped = runHook(
+      'stop',
+      { ...base, stop_hook_active: false, last_assistant_message: 'I noticed I made this mistake 3 times. Adding rule [p1]: "When running `pytest` in this repo, always run it from the backend directory because running it from the root fails with ModuleNotFoundError."' },
+      platform,
+    );
+    check('rule saved from the reply', /r1 active/.test(stopped?.systemMessage || ''), stopped?.systemMessage);
+    check('rule injected on the next prompt', /r1\. When running `pytest`/.test(ctx(runHook('user-prompt', { ...base, prompt: 'continue' }, platform))));
+    const reminder = ctx(runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'd', tool_input: { command: 'pytest -q tests' } }, platform));
+    check('rule reminded before a matching call', /Rule r1 applies/.test(reminder));
+    const bad = runHook('stop', { ...base, stop_hook_active: false, last_assistant_message: 'Adding rule [p1]: "When coding, always be careful because errors."' }, platform);
+    check('invalid rules are not saved', !/r2/.test(JSON.stringify(bad || {})));
+    const restored = ctx(runHook('session-start', { ...base, source: 'compact' }, platform));
+    check('rules restored after compaction', /restored after compaction/.test(restored));
+  } catch (err) {
+    check('no exceptions', false, err.stack || String(err));
+  } finally {
+    if (prevDir === undefined) delete process.env.REFLECTOR_DATA_DIR;
+    else process.env.REFLECTOR_DATA_DIR = prevDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  const failed = results.filter((r) => !r.ok);
+  const out = [
+    `Reflector self-test (${platform} hook payloads):`,
+    ...results.map((r) => `  ${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${!r.ok && r.detail ? `\n       ${r.detail}` : ''}`),
+    failed.length ? `${failed.length} check(s) failed.` : 'All checks passed.',
+  ];
+  return { code: failed.length ? 1 : 0, out: out.join('\n') };
+}

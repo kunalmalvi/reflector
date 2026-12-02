@@ -38,6 +38,36 @@ export function commandHead(command) {
   return [exe, ...sub].join(' ').toLowerCase().slice(0, 60);
 }
 
+const FILE_TOOLS = /^(edit|multiedit|write|notebookedit|str_replace|create_file|apply_patch)$/i;
+
+// What a tool call touches: the command head and any file paths (including paths inside a Codex patch).
+export function callTargets(toolName, toolInput = {}) {
+  const tool = String(toolName || '');
+  const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
+  const command = typeof input.command === 'string' ? input.command : typeof input.cmd === 'string' ? input.cmd : Array.isArray(input.command) ? input.command.join(' ') : '';
+  const files = new Set();
+  for (const k of ['file_path', 'path', 'notebook_path', 'filename']) if (typeof input[k] === 'string') files.add(input[k]);
+  const patch = typeof input.patch === 'string' ? input.patch : typeof input.input === 'string' ? input.input : /apply_patch/i.test(tool) ? command : '';
+  for (const m of String(patch).matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)) files.add(m[1].trim());
+  const isPatch = /apply_patch/i.test(tool) || /^\*\*\* Begin Patch/m.test(patch);
+  return {
+    tool,
+    head: isPatch ? '' : commandHead(command),
+    command: isPatch ? '' : command,
+    files: [...files],
+    writes: FILE_TOOLS.test(tool) || isPatch,
+  };
+}
+
+// One-line description of a call, used as evidence of what failed and what worked.
+export function summarizeCall(toolName, toolInput = {}) {
+  const t = callTargets(toolName, toolInput);
+  if (t.command) return truncate(`${t.tool}: ${oneLine(redact(t.command))}`, 160);
+  if (t.files.length) return truncate(`${t.tool} ${t.files.map((f) => f.split(/[\\/]/).slice(-2).join('/')).join(', ')}`, 160);
+  const url = toolInput?.url || toolInput?.query;
+  return truncate(url ? `${t.tool} ${oneLine(redact(url))}` : t.tool, 160);
+}
+
 function isRunCommand(head) {
   const [exe, sub] = head.split(' ');
   if (RUN_COMMANDS.has(exe)) return true;
@@ -50,13 +80,14 @@ const TEXT_FAILURE_SIGNALS = [
   /command not found|is not recognized as (an internal or external command|the name of a cmdlet)/i,
   /no such file or directory|cannot find the path|ENOENT/i,
   /Traceback \(most recent call last\)/,
-  /^\s*[A-Z][A-Za-z]*(Error|Exception)\b[:\s]/m,
+  /^\s*(E\s{2,})?[A-Z][A-Za-z]*(Error|Exception)\b[:\s]/m,
+  /^(ERROR|FAIL)\b|\b[1-9]\d* errors?\b( in |,|$)/m,
   /npm ERR!|^npm error /m,
   /^\s*error(\[E\d+\])?:\s/im,
   /:\d+:\d+:\s*error:|error TS\d+:/,
   /^fatal: /m,
   /permission denied/i,
-  /^\s*FAILED\b|\b\d+ (failed|failing)\b|Tests?:\s+\d+ failed/m,
+  /^\s*FAILED\b|\b[1-9]\d* (failed|failing)\b|Tests?:\s+[1-9]\d* failed/m,
   /panicked at|Segmentation fault|core dumped/,
   /^(Process )?exit(ed)?( with)? (code|status):?\s*[1-9]/im,
   /apply_patch verification failed|failed to find expected lines|patch (rejected|failed)/i,
@@ -134,14 +165,25 @@ function classifyTool(tool, head, text) {
   return ['tool_usage', 'wrong_params'];
 }
 
+export function hashInput(tool, toolInput) {
+  let h = 0x811c9dc5;
+  const str = `${tool}\u0000${JSON.stringify(toolInput ?? null)}`;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
 export function detectToolFailure(input) {
   const failure = extractFailure(input);
   if (!failure) return null;
   const text = redact(failure.text);
   if (USER_DENIAL.test(text)) return null; // the user said no; that is a decision, not an agent mistake
   const tool = String(input.tool_name || 'unknown');
-  const command = input.tool_input?.command ?? input.tool_input?.cmd ?? '';
-  const head = typeof command === 'string' ? commandHead(command) : Array.isArray(command) ? commandHead(command.join(' ')) : '';
+  const targets = callTargets(tool, input.tool_input);
+  const command = targets.command;
+  const head = targets.head;
   const [type, subtype] = classifyTool(tool, head, text);
   const fingerprint = fingerprintError(text);
   const errLine = truncate(oneLine(firstErrorLine(text)), 180);
@@ -153,12 +195,18 @@ export function detectToolFailure(input) {
     type,
     subtype,
     tool,
+    tool_use_id: input.tool_use_id || '',
+    files: targets.files,
+    command: command ? truncate(oneLine(redact(command)), 200) : '',
+    call_summary: summarizeCall(tool, input.tool_input),
+    input_hash: hashInput(tool, input.tool_input),
+    error: errLine,
     command_head: head,
     fingerprint,
     key: `${tool.toLowerCase()}|${head}|${subtype}|${fingerprint}`,
     keywords: tokenize(`${head} ${subtype.replace(/_/g, ' ')} ${fingerprint.replace(/<\w+>/g, ' ')}`, 10),
     description: truncate(`${tool} ${subtype.replace(/_/g, ' ')}${where}: ${errLine}${file}`, 220),
-    evidence: truncate(oneLine([typeof command === 'string' ? command : '', target, errLine].filter(Boolean).join(' | ')), 300),
+    evidence: truncate(oneLine(redact([command, target, errLine].filter(Boolean).join(' | '))), 300),
   };
 }
 

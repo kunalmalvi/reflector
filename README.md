@@ -10,6 +10,8 @@ When <situation>, always|never <guidance> because <rationale>.
 
 Reflector validates the rule and injects it into the session. It surfaces the rule again right before the next matching tool call, and asks for a revision if the mistake keeps happening anyway.
 
+It also learns from what worked. When a failed call is retried and the retry succeeds, Reflector records the change. Repeated mistakes then come with that evidence and a draft rule built from it. Reflector also warns one occurrence before the threshold and flags blind retries of the exact call that just failed.
+
 ```
 I noticed I made this mistake 3 times. Adding rule [p1]: "When editing a file with the Edit tool,
 always Read the file first and copy old_string from that output because edits from memory failed
@@ -33,10 +35,12 @@ Rules apply only to the current conversation. Reflector needs no network access,
 | Stage | Mechanism |
 |---|---|
 | **Detect** | Tool failures come from `PostToolUseFailure` on Claude Code and from `PostToolUse` output on Codex. A failure is typed `tool_usage` or, when a build, run or test command fails, `code`. User corrections are scored from explicit phrasing and typed `reasoning`, `recall` or `code`. Interrupts, permission denials and neutral messages ("no worries") are ignored. |
-| **Group** | Tool failures group when the tool, command and normalised error fingerprint match, so the *same* error must repeat. Corrections group when they share topic words. "Again" or "for the third time" joins the latest correction, and "for the Nth time" lifts the count to N. |
-| **Request** | At the threshold, the hook adds the occurrences and the rule format to the agent's context. |
+| **Group** | Tool failures group when the tool, command and normalised error fingerprint match, so the *same* error must repeat. Corrections group when they share topic words, after stemming and synonyms (`editing`/`edited`, `py`/`python`). "Again" or "for the third time" joins the latest correction, and "for the Nth time" lifts the count to N. |
+| **Learn fixes** | Every tool call is noted in `PreToolUse`. A retry of a failed call that does not fail is recorded as the fix, together with the calls in between (for example a `Read` before the `Edit` that then worked). |
+| **Warn early** | On the occurrence before the threshold, the agent sees the mistake and the last known fix. Re-running the identical failing call is flagged immediately. |
+| **Request** | At the threshold, the hook adds the occurrences (identical ones folded, differing inputs listed), what worked, the reply the user was correcting, and a draft rule when the evidence supports one. |
 | **Save** | The agent writes the rule line in its reply. The `Stop` hook parses it, validates it (format, specificity, length, safety, duplicates, contradictions) and saves it. If the rule is invalid or missing, the turn continues once with the reason. |
-| **Apply** | The full rule list is injected when it changes, after compaction or resume, and every 20 turns. A single rule is injected before a tool call it covers (for example, every `pytest` call after a `pytest` rule) and when a prompt touches its topic. |
+| **Apply** | The full rule list is injected when it changes, after compaction or resume, and every 20 turns. A single rule is injected before a tool call it covers and when a prompt touches its topic. A call is covered when it uses the same command (`pytest`), the same tool (`Edit`), a file type the rule names ("TypeScript files" matches an edit of `App.tsx`), or a path the rule names (`` `backend/api/` ``). |
 | **Measure** | Recurrences after a rule was added are counted. At 2, the agent is asked to revise the rule. `/reflector stats` shows the count before and after each rule. |
 
 Details: [mistake classification](skills/reflector-ai-agent/references/mistake-classification.md) · [rule validation](skills/reflector-ai-agent/references/rule-validation.md) · [troubleshooting](skills/reflector-ai-agent/references/troubleshooting.md)
@@ -52,7 +56,7 @@ Requires Node.js 18 or newer on the `PATH` the agent uses.
 /plugin install reflector-ai-agent@reflector-ai-agent
 ```
 
-Restart Claude Code. To work from a local checkout instead, run `claude --plugin-dir /path/to/reflector-ai-agent`.
+Restart Claude Code, then run `/reflector selftest` to confirm everything works. To work from a local checkout instead, run `claude --plugin-dir /path/to/reflector-ai-agent`.
 
 Saving a rule needs no tool call, because the rule is read from the reply. The slash command runs `node` and is pre-approved through its `allowed-tools`.
 
@@ -63,7 +67,7 @@ codex plugin marketplace add kunalmalvi/reflector-ai-agent
 codex plugin add reflector-ai-agent@reflector-ai-agent
 ```
 
-Start a new session, open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks without any message. Then type `/reflector doctor` as a prompt to confirm that the hooks are running.
+Start a new session, open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks without any message. Then type `/reflector doctor` as a prompt to confirm that the hooks are running, and `/reflector selftest codex` to check the full flow.
 
 ## Commands
 
@@ -88,6 +92,7 @@ Claude Code: `/reflector <command>` (also `/reflector-ai-agent:reflector`). Code
 | `export` | Active rules as Markdown, to paste into `CLAUDE.md` or `AGENTS.md` if you want to keep them |
 | `clear` | Delete this session's mistakes and rules |
 | `config` / `doctor` | Show the settings / check the installation |
+| `selftest [claude\|codex]` | Run a scripted session through the hooks in a temporary directory |
 
 `mode` and `threshold` apply to the current session. Add `--global` to change the default instead.
 
@@ -116,8 +121,10 @@ Global defaults live in `config.json` in the state directory. Change them with t
 ## Privacy and limits
 
 - **Session-only.** State is one JSON file per conversation. `/clear` deletes it. Other exits keep it so `--resume` restores the rules. Files are pruned after `ttl_hours`. Nothing is sent anywhere.
-- Mistake logs keep truncated prompt and error snippets. Obvious credentials (API keys, GitHub and Slack tokens, JWTs, `password=` values) are redacted before they are written. Files are created with mode `0600`.
+- Mistake logs keep truncated prompt and error snippets. Obvious credentials are redacted before they are written: API keys, GitHub and Slack tokens, JWTs, PEM private keys, passwords in URLs, and values of variables such as `AWS_SECRET_ACCESS_KEY=` or `password:`. Files are created with mode `0600`.
+- Unreadable session files are moved aside as `*.corrupt-<timestamp>` rather than overwritten. Files from older versions are migrated on load.
 - Detection is deterministic pattern matching, so it misses corrections phrased without correction language. Use `reflector record` for those, and `dismiss` for false positives.
+- A retry counts as a fix only if no failure arrives for it. On Claude Code that is confirmed at the end of the turn or 4 calls later. On Codex, the success event confirms it right away.
 - On Codex, shell output arrives without an exit code, so failures are recognised by error signatures. Output from read-only commands such as `grep` and `cat` is ignored unless it shows "command not found" or "no such file".
 - Each hook spawns `node` once, which takes about 60 ms.
 
@@ -138,6 +145,10 @@ scripts/lib/rules.mjs             Rule parsing and validation
 scripts/lib/state.mjs             State directory, locking, config
 scripts/lib/cli.mjs               CLI commands
 scripts/lib/hooks.mjs             Hook handlers
+scripts/lib/selftest.mjs          `reflector selftest`
+scripts/check-syntax.mjs          Syntax, manifest and version checks
+tests/                            node:test suite (npm test)
+.github/workflows/ci.yml          CI: Node 18/20/22 on Linux, Node 22 on Windows and macOS
 skills/reflector-ai-agent/        Skill instructions and references
 docs/brainstorms/                 Original requirements
 ```
@@ -146,7 +157,8 @@ docs/brainstorms/                 Original requirements
 
 1. Fork the repository and create a feature branch.
 2. Make your change. See [CLAUDE.md](CLAUDE.md) for the architecture and how to test hooks by hand.
-3. Update the docs, then open a pull request.
+3. Run `npm run check && npm test && npm run selftest`. There are no dependencies to install.
+4. Update the docs, then open a pull request.
 
 ## License
 

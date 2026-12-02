@@ -7,21 +7,26 @@ import {
   deleteState,
   effectiveSettings,
   loadConfig,
+  loadState,
   pruneSessions,
   sessionExists,
   touchLatest,
   updateState,
 } from './state.mjs';
-import { detectCorrection, detectToolFailure } from './detect.mjs';
+import { callTargets, detectCorrection, detectToolFailure, summarizeCall } from './detect.mjs';
 import {
   activeRules,
   addRule,
   buildRevisionRequest,
   buildRuleRequest,
+  buildWarning,
+  confirmAttempts,
   dismissPattern,
   findPattern,
   findRule,
+  markCallFailed,
   markInjected,
+  noteCall,
   noteApplied,
   parseAgentReply,
   pendingPatterns,
@@ -33,7 +38,7 @@ import {
   rulesRelevantToPrompt,
 } from './engine.mjs';
 import { runCli } from './cli.mjs';
-import { splitArgs, truncate } from './util.mjs';
+import { oneLine, redact, splitArgs, truncate } from './util.mjs';
 
 const FULL_REFRESH_TURNS = 20;
 
@@ -96,13 +101,17 @@ function userPrompt(input, platform) {
 
   const result = updateState(input.session_id, meta(input, platform), (state) => {
     const settings = effectiveSettings(state);
+    confirmAttempts(state); // a new prompt means the previous turn's retries did not fail
+    const replyBefore = state.last_reply?.turn === state.clock.turn ? state.last_reply.excerpt : '';
     state.clock.turn += 1;
     const turn = state.clock.turn;
     const parts = [];
 
     const det = detectCorrection(prompt);
     if (det) {
-      const { pattern, event } = recordMistake(state, det, settings);
+      det.context = replyBefore;
+      const { pattern, event, warn } = recordMistake(state, det, settings);
+      if (warn) parts.push(buildWarning(state, pattern));
       if (event === 'threshold') parts.push(buildRuleRequest(state, pattern, settings));
       else if (event === 'revise') parts.push(buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern));
       else if (event === 'recurrence') {
@@ -154,6 +163,8 @@ function preTool(input, platform) {
   if (!sessionExists(input.session_id)) return null;
   const text = updateState(input.session_id, meta(input, platform), (state) => {
     state.clock.tool_calls += 1;
+    const target = callTargets(input.tool_name, input.tool_input);
+    noteCall(state, { id: input.tool_use_id || '', tool: target.tool, head: target.head, files: target.files, command: target.command ? truncate(oneLine(redact(target.command)), 200) : '', summary: summarizeCall(input.tool_name, input.tool_input) });
     const settings = effectiveSettings(state);
     if (!settings.reminders) return '';
     const rule = ruleForToolCall(state, input.tool_name, input.tool_input);
@@ -168,7 +179,14 @@ function preTool(input, platform) {
 
 function postTool(input, platform) {
   const det = detectToolFailure(input);
-  if (!det) return null;
+  if (!det) {
+    // Codex also reports successes: confirm a retry as the fix right away.
+    const id = input.tool_use_id;
+    if (id && sessionExists(input.session_id) && loadState(input.session_id).attempts?.some((a) => a.id === id)) {
+      updateState(input.session_id, meta(input, platform), (state) => confirmAttempts(state, { id }));
+    }
+    return null;
+  }
   const eventName = input.hook_event_name || 'PostToolUse';
   const text = updateState(input.session_id, meta(input, platform), (state) => {
     const id = input.tool_use_id;
@@ -176,9 +194,14 @@ function postTool(input, platform) {
       if (state.seen_tool_use_ids.includes(id)) return '';
       state.seen_tool_use_ids.push(id);
     }
+    markCallFailed(state, id, input.tool_name);
     const settings = effectiveSettings(state);
-    const { pattern, event } = recordMistake(state, det, settings);
-    if (event === 'threshold') return buildRuleRequest(state, pattern, settings);
+    const { pattern, event, warn, identical } = recordMistake(state, det, settings);
+    if (event === 'counted' && (warn || identical)) return buildWarning(state, pattern, { identical });
+    if (event === 'threshold') {
+      const note = identical ? `${buildWarning(state, { ...pattern, warned: false }, { identical: true })}\n\n` : '';
+      return note + buildRuleRequest(state, pattern, settings);
+    }
     if (event === 'revise') return buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern);
     if (event === 'recurrence') {
       const rule = findRule(state, pattern.rule_id);
@@ -230,7 +253,14 @@ function stop(input, platform) {
   return updateState(input.session_id, meta(input, platform), (state) => {
     const settings = effectiveSettings(state);
     const turn = state.clock.turn;
+    confirmAttempts(state);
     const { adds, revisions, dismissals } = parseAgentReply(message);
+    // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
+    const plain = String(message || '')
+      .split(/\r?\n/)
+      .filter((l) => !/(adding|proposing|revising) rule|reflector:/i.test(l))
+      .join(' ');
+    state.last_reply = { turn, excerpt: truncate(oneLine(redact(plain)), 200) };
     const saved = [];
     const problems = [];
 
