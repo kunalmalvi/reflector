@@ -1,7 +1,7 @@
 {
   "name": "reflector-ai-agent",
-  "version": "0.0.1",
-  "description": "A Codex/Claude Code plugin that helps the agent learn from its own repeated mistakes within a session by auto-generating contextual system prompt rules. Tracks mistakes as tool_usage, reasoning, code, or recall - generates actionable guidance rules after 3+ repeated mistakes, then injects them into session memory for improved future behavior. Rules apply only to the current session and are never persisted.",
+  "version": "0.1.0",
+  "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no dependencies.",
   "author": {
     "name": "Kunal Malvi",
     "url": "https://github.com/kunalmalvi"
@@ -9,24 +9,23 @@
   "homepage": "https://github.com/kunalmalvi/reflector-ai-agent",
   "repository": "https://github.com/kunalmalvi/reflector-ai-agent",
   "license": "MIT",
-  "keywords": ["agent", "learning", "self-improvement", "mistake-tracking"],
+  "keywords": ["agent", "learning", "self-improvement", "mistake-tracking", "hooks", "rules"],
   "skills": "./skills/",
-  "apps": "./.app.json",
+  "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "Reflector AI Agent",
-    "shortDescription": "Agent learns from repeated mistakes",
-    "longDescription": "A plugin that helps the agent learn from its own repeated mistakes within a session by auto-generating system prompt rules that guide future behavior.",
+    "shortDescription": "Turns repeated mistakes into session rules",
+    "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. When the same mistake happens 3 times, Codex writes a specific rule (When…, always… because…), Reflector validates it, injects it into the session and reminds Codex before the next matching command. Type /reflector in a prompt to see or manage rules.",
     "developerName": "Kunal Malvi",
-    "category": "Developer Tools",
-    "capabilities": [],
+    "category": "Coding",
+    "capabilities": ["Interactive"],
     "websiteURL": "https://github.com/kunalmalvi/reflector-ai-agent",
-    "privacyPolicyURL": "",
-    "termsOfServiceURL": "",
     "brandColor": "#6366F1",
     "defaultPrompt": [
-      "Track my mistakes and learn from them"
+      "/reflector status",
+      "Show the rules Reflector learned in this session"
     ],
-    "composerIcon": "./assets/app-icon.png",
+    "composerIcon": "./assets/app-icon.svg",
     "logo": "./assets/app-icon.png",
     "screenshots": []
   }

@@ -1,16 +1,13 @@
 {
   "name": "reflector-ai-agent",
-  "version": "0.0.1",
-  "description": "A Codex/Claude Code plugin that helps the agent learn from its own repeated mistakes within a session by auto-generating contextual system prompt rules. Tracks mistakes as tool_usage, reasoning, code, or recall - generates actionable guidance rules after 3+ repeated mistakes, then injects them into session memory for improved future behavior. Rules apply only to the current session and are never persisted.",
+  "version": "0.1.0",
+  "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no dependencies.",
   "author": {
-    "name": "Kunal Malvi"
+    "name": "Kunal Malvi",
+    "url": "https://github.com/kunalmalvi"
   },
+  "homepage": "https://github.com/kunalmalvi/reflector-ai-agent",
   "repository": "https://github.com/kunalmalvi/reflector-ai-agent",
   "license": "MIT",
-  "keywords": [
-    "agent",
-    "learning",
-    "self-improvement",
-    "mistake-tracking"
-  ]
+  "keywords": ["agent", "learning", "self-improvement", "mistake-tracking", "hooks", "rules"]
 }
