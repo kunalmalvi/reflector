@@ -54,7 +54,7 @@ export function validateRule(text, { existing = [], pattern = null, ignoreId = n
   } else if (guideTokens.length < 1) {
     errors.push('Guidance is too thin. Say exactly what to do.');
   }
-  if (tokenize(parsed.rationale, 10).length < 1) errors.push('Rationale is missing. Say briefly why.');
+  if (parsed.rationale.split(/\s+/).filter((w) => /[a-z0-9]/i.test(w)).length < 2) errors.push('Rationale is missing. Say briefly why.');
   if (UNSAFE.test(parsed.text)) {
     errors.push('Rule would weaken safety or override core instructions; rules may only add guidance.');
   }
