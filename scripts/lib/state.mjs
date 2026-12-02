@@ -26,6 +26,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   preflight: 'warn', // before re-running a call that already failed identically: warn | block | off
   max_rules: 12, // active rules per session; oldest auto rules are retired beyond this
   ttl_hours: 72, // session files older than this are pruned at session start
+  memory: 'off', // 'project': keep rules that worked for this project and load them into new sessions
+  memory_max: 20, // remembered rules per project
+  memory_ttl_days: 30, // remembered rules not applied for this long are dropped
 });
 
 export function dataDir() {
@@ -118,6 +121,8 @@ export function loadConfig() {
     thresholds: { ...(stored.thresholds || {}) },
   };
   if (!['warn', 'block', 'off'].includes(cfg.preflight)) cfg.preflight = DEFAULT_CONFIG.preflight;
+  if (!['off', 'project'].includes(cfg.memory)) cfg.memory = DEFAULT_CONFIG.memory;
+  if (process.env.REFLECTOR_MEMORY && ['off', 'project'].includes(process.env.REFLECTOR_MEMORY)) cfg.memory = process.env.REFLECTOR_MEMORY;
   if (process.env.REFLECTOR_MODE && MODES.includes(process.env.REFLECTOR_MODE)) cfg.mode = process.env.REFLECTOR_MODE;
   const envThreshold = Number.parseInt(process.env.REFLECTOR_THRESHOLD ?? '', 10);
   if (envThreshold >= 2) cfg.threshold = envThreshold;
