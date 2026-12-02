@@ -21,7 +21,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   mode: 'auto', // auto: agent writes and activates rules; confirm: rules wait for /reflector approve; off: track only
   threshold: 3, // occurrences of the same pattern before a rule is requested
   track: { tool_usage: true, reasoning: true, code: true, recall: true },
+  thresholds: {}, // per-type overrides, e.g. { "recall": 2 } because the user had to repeat themselves
   reminders: true, // inject a matching rule right before a tool call it applies to
+  preflight: 'warn', // before re-running a call that already failed identically: warn | block | off
   max_rules: 12, // active rules per session; oldest auto rules are retired beyond this
   ttl_hours: 72, // session files older than this are pruned at session start
 });
@@ -113,7 +115,9 @@ export function loadConfig() {
     ...DEFAULT_CONFIG,
     ...stored,
     track: { ...DEFAULT_CONFIG.track, ...(stored.track || {}) },
+    thresholds: { ...(stored.thresholds || {}) },
   };
+  if (!['warn', 'block', 'off'].includes(cfg.preflight)) cfg.preflight = DEFAULT_CONFIG.preflight;
   if (process.env.REFLECTOR_MODE && MODES.includes(process.env.REFLECTOR_MODE)) cfg.mode = process.env.REFLECTOR_MODE;
   const envThreshold = Number.parseInt(process.env.REFLECTOR_THRESHOLD ?? '', 10);
   if (envThreshold >= 2) cfg.threshold = envThreshold;
@@ -133,16 +137,24 @@ export function saveConfig(patch) {
 
 // Session-level overrides (from /reflector mode|threshold) win over the global config.
 export function effectiveSettings(state, cfg = loadConfig()) {
+  const sessionThreshold = state.settings?.threshold;
   return {
     ...cfg,
     mode: state.settings?.mode || cfg.mode,
-    threshold: state.settings?.threshold || cfg.threshold,
+    threshold: sessionThreshold || cfg.threshold,
+    // A session-wide threshold replaces the per-type overrides.
+    thresholds: sessionThreshold ? {} : cfg.thresholds || {},
   };
+}
+
+export function thresholdFor(settings, type) {
+  const n = Number.parseInt(settings.thresholds?.[type], 10);
+  return Number.isInteger(n) && n >= 2 ? n : settings.threshold;
 }
 
 // ---------------------------------------------------------------- session state
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
 export function newState(sessionId, meta = {}) {
   const now = new Date().toISOString();
@@ -162,6 +174,9 @@ export function newState(sessionId, meta = {}) {
     injected: { rules_hash: '', turn: -1 },
     next_id: { m: 1, p: 1, r: 1 },
     recent_calls: [], // last tool calls: { id, call, turn, tool, summary, key }
+    failed_calls: {}, // input hash -> { count, call, turn, type, pattern_id, error, summary }
+    last_write_call: 0, // tool-call index of the last file write, to spot reruns with nothing changed
+    last_prompt: { turn: -1, text: '', detected: false },
     attempts: [], // retries of a failed call, confirmed as fixes when they do not fail
     last_reply: { turn: -1, excerpt: '' },
   };
@@ -230,6 +245,13 @@ export function saveState(state) {
   if (state.mistakes.length > 500) state.mistakes = state.mistakes.slice(-500);
   if (state.recent_calls.length > 20) state.recent_calls = state.recent_calls.slice(-20);
   if (state.attempts.length > 20) state.attempts = state.attempts.slice(-20);
+  const hashes = Object.keys(state.failed_calls || {});
+  if (hashes.length > 100) {
+    hashes
+      .sort((a, b) => state.failed_calls[a].call - state.failed_calls[b].call)
+      .slice(0, hashes.length - 100)
+      .forEach((h) => delete state.failed_calls[h]);
+  }
   writeJsonAtomic(sessionPath(state.session_id), state);
 }
 
