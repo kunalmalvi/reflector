@@ -74,14 +74,14 @@ Syntax-check every module with `for f in scripts/reflector.mjs scripts/lib/*.mjs
 To try the plugin itself:
 
 - Claude Code: `claude --plugin-dir .`
-- Codex: `codex plugin marketplace add "$PWD"`, then `codex plugin add reflector-ai-agent@reflector-ai-agent`, then trust the hooks in `/hooks`.
+- Codex: `codex plugin marketplace add "$PWD"`, then `codex plugin add reflector@reflector`, then trust the hooks in `/hooks`.
 
 ## Conventions
 
 - Zero dependencies and Node 18+ only. Hooks must stay fast (about 60 ms) and synchronous.
 - Every state mutation goes through `updateState()`. Parallel tool calls run their hooks concurrently.
 - Redact before writing anything that came from a prompt or tool output (`redact()` in `util.mjs`).
-- New detection phrases go in `SIGNALS` / `TEXT_FAILURE_SIGNALS` in `detect.mjs`. Document them in `skills/reflector-ai-agent/references/mistake-classification.md`.
+- New detection phrases go in `SIGNALS` / `TEXT_FAILURE_SIGNALS` in `detect.mjs`. Document them in `skills/reflector/references/mistake-classification.md`.
 - New validation checks go in `rules.mjs` and `references/rule-validation.md`.
 
 ## Releasing
