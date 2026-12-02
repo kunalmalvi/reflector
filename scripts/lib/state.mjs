@@ -1,0 +1,268 @@
+// Session state, global config and file locking.
+//
+// Everything lives in one per-user state directory so hooks (which receive a session id on stdin)
+// and the CLI (which the agent or a slash command runs from a shell) always see the same files:
+//
+//   $REFLECTOR_DATA_DIR  or  $XDG_STATE_HOME/reflector-ai-agent  or  ~/.local/state/reflector-ai-agent
+//   (Windows: %LOCALAPPDATA%\reflector-ai-agent)
+//
+//   config.json              user settings (mode, threshold, tracked types, ...)
+//   latest.json              most recent session per working directory, for CLI calls without --session
+//   sessions/<id>.json       one file per conversation; deleted on /clear and pruned after ttl_hours
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const MISTAKE_TYPES = ['tool_usage', 'reasoning', 'code', 'recall'];
+export const MODES = ['auto', 'confirm', 'off'];
+
+export const DEFAULT_CONFIG = Object.freeze({
+  mode: 'auto', // auto: agent writes and activates rules; confirm: rules wait for /reflector approve; off: track only
+  threshold: 3, // occurrences of the same pattern before a rule is requested
+  track: { tool_usage: true, reasoning: true, code: true, recall: true },
+  reminders: true, // inject a matching rule right before a tool call it applies to
+  max_rules: 12, // active rules per session; oldest auto rules are retired beyond this
+  ttl_hours: 72, // session files older than this are pruned at session start
+});
+
+export function dataDir() {
+  if (process.env.REFLECTOR_DATA_DIR) return path.resolve(process.env.REFLECTOR_DATA_DIR);
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    return path.join(process.env.LOCALAPPDATA, 'reflector-ai-agent');
+  }
+  const base = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  return path.join(base, 'reflector-ai-agent');
+}
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+export function sessionsDir() {
+  return ensureDir(path.join(dataDir(), 'sessions'));
+}
+
+function safeId(id) {
+  const s = String(id ?? '').trim();
+  if (!s) throw new Error('missing session id');
+  return s.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 128);
+}
+
+export function sessionPath(sessionId) {
+  return path.join(sessionsDir(), `${safeId(sessionId)}.json`);
+}
+
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(file, value) {
+  ensureDir(path.dirname(file));
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+function sleep(ms) {
+  Atomics.wait(sleepBuf, 0, 0, ms);
+}
+
+// Hooks for parallel tool calls can run concurrently, so every read-modify-write holds a lock.
+export function withLock(file, fn) {
+  const lock = `${file}.lock`;
+  ensureDir(path.dirname(file));
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { recursive: true, force: true });
+      } catch {
+        /* lock vanished between checks */
+      }
+      if (Date.now() > deadline) throw new Error(`timed out waiting for lock ${lock}`);
+      sleep(20);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------- config
+
+export function configPath() {
+  return path.join(dataDir(), 'config.json');
+}
+
+export function loadConfig() {
+  const stored = readJson(configPath(), {});
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    ...stored,
+    track: { ...DEFAULT_CONFIG.track, ...(stored.track || {}) },
+  };
+  if (process.env.REFLECTOR_MODE && MODES.includes(process.env.REFLECTOR_MODE)) cfg.mode = process.env.REFLECTOR_MODE;
+  const envThreshold = Number.parseInt(process.env.REFLECTOR_THRESHOLD ?? '', 10);
+  if (envThreshold >= 2) cfg.threshold = envThreshold;
+  if (!MODES.includes(cfg.mode)) cfg.mode = DEFAULT_CONFIG.mode;
+  if (!Number.isInteger(cfg.threshold) || cfg.threshold < 2) cfg.threshold = DEFAULT_CONFIG.threshold;
+  return cfg;
+}
+
+export function saveConfig(patch) {
+  const file = configPath();
+  return withLock(file, () => {
+    const next = { ...readJson(file, {}), ...patch };
+    writeJsonAtomic(file, next);
+    return next;
+  });
+}
+
+// Session-level overrides (from /reflector mode|threshold) win over the global config.
+export function effectiveSettings(state, cfg = loadConfig()) {
+  return {
+    ...cfg,
+    mode: state.settings?.mode || cfg.mode,
+    threshold: state.settings?.threshold || cfg.threshold,
+  };
+}
+
+// ---------------------------------------------------------------- session state
+
+export function newState(sessionId, meta = {}) {
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    session_id: String(sessionId),
+    platform: meta.platform || 'unknown',
+    cwd: meta.cwd || process.cwd(),
+    created_at: now,
+    updated_at: now,
+    settings: { mode: null, threshold: null },
+    clock: { turn: 0, tool_calls: 0 },
+    seen_tool_use_ids: [],
+    mistakes: [],
+    patterns: [],
+    rules: [],
+    injected: { rules_hash: '', turn: -1 },
+    next_id: { m: 1, p: 1, r: 1 },
+  };
+}
+
+export function sessionExists(sessionId) {
+  return fs.existsSync(sessionPath(sessionId));
+}
+
+export function loadState(sessionId, meta = {}) {
+  const state = readJson(sessionPath(sessionId), null);
+  if (!state || state.version !== 1) return newState(sessionId, meta);
+  return state;
+}
+
+export function saveState(state) {
+  state.updated_at = new Date().toISOString();
+  if (state.seen_tool_use_ids.length > 300) state.seen_tool_use_ids = state.seen_tool_use_ids.slice(-300);
+  if (state.mistakes.length > 500) state.mistakes = state.mistakes.slice(-500);
+  writeJsonAtomic(sessionPath(state.session_id), state);
+}
+
+export function updateState(sessionId, meta, fn) {
+  const file = sessionPath(sessionId);
+  return withLock(file, () => {
+    const state = loadState(sessionId, meta);
+    if (meta?.cwd) state.cwd = meta.cwd;
+    if (meta?.platform && meta.platform !== 'unknown') state.platform = meta.platform;
+    const result = fn(state);
+    saveState(state);
+    return result;
+  });
+}
+
+export function deleteState(sessionId) {
+  fs.rmSync(sessionPath(sessionId), { force: true });
+}
+
+export function nextId(state, kind) {
+  const n = state.next_id[kind]++;
+  return `${kind === 'm' ? 'm' : kind === 'p' ? 'p' : 'r'}${n}`;
+}
+
+// ---------------------------------------------------------------- latest-session pointer
+
+function latestPath() {
+  return path.join(dataDir(), 'latest.json');
+}
+
+export function touchLatest(sessionId, cwd, platform) {
+  const file = latestPath();
+  try {
+    withLock(file, () => {
+      const data = readJson(file, { by_cwd: {} });
+      const entry = { session_id: String(sessionId), platform, at: new Date().toISOString() };
+      data.by_cwd = data.by_cwd || {};
+      if (cwd) data.by_cwd[path.resolve(cwd)] = entry;
+      data.any = entry;
+      const keys = Object.keys(data.by_cwd);
+      if (keys.length > 200) {
+        keys
+          .sort((a, b) => String(data.by_cwd[a].at).localeCompare(String(data.by_cwd[b].at)))
+          .slice(0, keys.length - 200)
+          .forEach((k) => delete data.by_cwd[k]);
+      }
+      writeJsonAtomic(file, data);
+    });
+  } catch {
+    /* the pointer is a convenience; never fail a hook over it */
+  }
+}
+
+// Session resolution for CLI calls: explicit flag, env, then the latest session for this directory
+// (walking up to parent directories), then the latest session anywhere.
+export function resolveSessionId(explicit, cwd = process.cwd()) {
+  const fromEnv = process.env.REFLECTOR_SESSION_ID || process.env.CLAUDE_SESSION_ID || process.env.CODEX_THREAD_ID;
+  const candidate = explicit && !/^\$\{.*\}$/.test(explicit) ? explicit : fromEnv;
+  if (candidate) return String(candidate);
+  const data = readJson(latestPath(), null);
+  if (!data) return null;
+  let dir = path.resolve(cwd);
+  for (;;) {
+    if (data.by_cwd?.[dir]) return data.by_cwd[dir].session_id;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return data.any?.session_id || null;
+}
+
+export function pruneSessions(ttlHours) {
+  const dir = sessionsDir();
+  const cutoff = Date.now() - ttlHours * 3600 * 1000;
+  let removed = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    try {
+      const st = fs.statSync(file);
+      const stale = name.endsWith('.lock') ? st.mtimeMs < Date.now() - 60000 : st.mtimeMs < cutoff;
+      if (stale) {
+        fs.rmSync(file, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {
+      /* ignore races */
+    }
+  }
+  return removed;
+}

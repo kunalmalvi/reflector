@@ -1,0 +1,369 @@
+// Command-line interface used by the /reflector slash command, the agent, and the user.
+// runCli() never exits the process and never prints; it returns { code, out } so hooks can reuse it.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  MISTAKE_TYPES,
+  MODES,
+  configPath,
+  dataDir,
+  deleteState,
+  effectiveSettings,
+  loadConfig,
+  loadState,
+  resolveSessionId,
+  saveConfig,
+  sessionExists,
+  sessionPath,
+  updateState,
+} from './state.mjs';
+import {
+  activeRules,
+  addRule,
+  buildRuleRequest,
+  dismissPattern,
+  findRule,
+  pendingPatterns,
+  recordMistake,
+  reviseRule,
+  setRuleStatus,
+} from './engine.mjs';
+import { validateRule } from './rules.mjs';
+import { redact, tokenize, truncate } from './util.mjs';
+import { fileURLToPath } from 'node:url';
+
+export const VERSION = '0.1.0';
+
+const HELP = `Reflector AI Agent ${VERSION}: learns from repeated mistakes within a session.
+
+Usage: reflector <command> [args] [--session <id>] [--json]
+
+Viewing
+  status                      Overview: mode, counts, rules, patterns close to the threshold (default)
+  list [--all]                Active and proposed rules (--all adds removed and retired ones)
+  stats                       Mistake counts per type, every pattern, and rule effectiveness
+  log [--limit N]             Full mistake log for this session
+  export                      Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md if you want them permanently
+
+Managing rules
+  add "<rule>"                Add your own rule (active immediately)
+  remove <rN|all>             Remove a rule
+  approve <rN|all>            Activate a proposed rule (confirm mode)
+  reject <rN>                 Discard a proposed rule
+  revise <rN> "<rule>"        Replace a rule's text
+  validate "<rule>"           Check a rule without saving it
+  dismiss <pN>                Mark a pattern as a false positive and stop tracking it
+
+Agent use
+  save-rule <pN> "<rule>"     Save the rule for a pattern (normally done automatically from the reply)
+  record <type> "<what went wrong>" [--key K]
+                              Log a mistake hooks cannot see (types: ${MISTAKE_TYPES.join(', ')})
+
+Settings (session only unless --global)
+  mode [auto|confirm|off]     auto: rules activate at once; confirm: you approve each; off: track only
+  enable | disable            Shortcuts for mode auto | mode off
+  threshold [N]               Occurrences before a rule is generated (default 3, minimum 2)
+  track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
+  config                      Show the global config file and values
+  clear                       Delete this session's mistakes and rules
+  doctor                      Check the installation, state directory and session lookup
+
+Rule format: When <situation>, always|never <guidance> because <rationale>.`;
+
+function parseArgs(argv) {
+  const flags = { json: false, all: false, global: false, session: null, limit: 30, key: null };
+  const args = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--json') flags.json = true;
+    else if (a === '--all') flags.all = true;
+    else if (a === '--global') flags.global = true;
+    else if (a === '--session' || a === '-s') flags.session = argv[++i] ?? null;
+    else if (a.startsWith('--session=')) flags.session = a.slice(10);
+    else if (a === '--limit') flags.limit = Number.parseInt(argv[++i], 10) || 30;
+    else if (a === '--key') flags.key = argv[++i] ?? null;
+    else if (a === '--cwd') flags.cwd = argv[++i];
+    else args.push(a);
+  }
+  return { flags, args };
+}
+
+function shortId(id) {
+  return String(id).length > 12 ? `${String(id).slice(0, 8)}…` : String(id);
+}
+
+function ruleLine(state, r) {
+  const since = Math.max(0, state.clock.tool_calls - (r.created_call ?? 0));
+  const bits = [
+    r.status !== 'active' ? r.status : null,
+    r.source === 'user' ? 'added by you' : r.pattern_id ? `from ${r.pattern_id}` : null,
+    `applied ${r.applied || 0}x`,
+    `recurred ${r.recurrences || 0}x in ${since} tool calls since added`,
+    r.needs_revision ? 'NEEDS REVISION' : null,
+  ].filter(Boolean);
+  return `  ${r.id}  ${r.text}\n      ${bits.join(' · ')}`;
+}
+
+function countByType(state) {
+  const counts = Object.fromEntries(MISTAKE_TYPES.map((t) => [t, 0]));
+  for (const m of state.mistakes) counts[m.type] = (counts[m.type] || 0) + 1;
+  return counts;
+}
+
+function statusText(state, settings) {
+  const counts = countByType(state);
+  const active = activeRules(state);
+  const proposed = state.rules.filter((r) => r.status === 'proposed');
+  const near = state.patterns
+    .filter((p) => p.status === 'tracking' && p.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5);
+  const pending = pendingPatterns(state);
+  const out = [
+    `Reflector AI Agent: session ${shortId(state.session_id)} (${state.platform}), mode ${settings.mode}, threshold ${settings.threshold}, turn ${state.clock.turn}`,
+    `Mistakes logged: ${state.mistakes.length} (${MISTAKE_TYPES.map((t) => `${t} ${counts[t]}`).join(', ')})`,
+    '',
+    active.length ? `Active rules (${active.length}):` : 'Active rules: none yet.',
+    ...active.map((r) => ruleLine(state, r)),
+  ];
+  if (proposed.length) out.push('', `Proposed rules waiting for approval (${proposed.length}):`, ...proposed.map((r) => ruleLine(state, r)), '  Approve with: /reflector approve <id>  ·  discard with: /reflector reject <id>');
+  if (pending.length) out.push('', `Rule requested from the agent for: ${pending.map((p) => `${p.id} (${p.type}/${p.subtype}, ${p.count}x)`).join(', ')}`);
+  if (near.length) {
+    out.push('', 'Patterns being tracked:');
+    for (const p of near) out.push(`  ${p.id}  ${p.type}/${p.subtype}  ${p.count}/${settings.threshold}  ${truncate(lastDescription(state, p), 90)}`);
+  }
+  if (settings.mode === 'off') out.push('', 'Rule generation is off. Turn it on with: /reflector enable');
+  return out.join('\n');
+}
+
+function lastDescription(state, p) {
+  const m = state.mistakes.find((x) => x.id === p.mistake_ids.at(-1));
+  return m ? m.description : '';
+}
+
+function statsText(state, settings) {
+  const counts = countByType(state);
+  const out = [`Mistakes by type (session ${shortId(state.session_id)}, ${state.clock.turn} turns, ${state.clock.tool_calls} tool calls):`];
+  for (const t of MISTAKE_TYPES) out.push(`  ${t.padEnd(11)} ${String(counts[t]).padStart(3)}${settings.track[t] === false ? '  (not tracked)' : ''}`);
+  out.push('', state.patterns.length ? 'Patterns:' : 'Patterns: none yet.');
+  for (const p of state.patterns) {
+    out.push(`  ${p.id.padEnd(4)} ${`${p.type}/${p.subtype}`.padEnd(28)} ${String(p.count).padStart(2)}x  ${p.status.padEnd(9)} ${p.rule_id ? `rule ${p.rule_id}  ` : ''}${truncate(lastDescription(state, p), 70)}`);
+  }
+  const rules = state.rules.filter((r) => r.status !== 'removed');
+  if (rules.length) {
+    out.push('', 'Rule effectiveness (recurrences of the same pattern after the rule was added):');
+    for (const r of rules) {
+      const after = r.history.reduce((n, h) => n + (h.recurrences || 0), 0) + r.recurrences;
+      const revised = r.history.length ? `  revisions: ${r.history.length} (${r.recurrences}x since last)` : '';
+      out.push(`  ${r.id.padEnd(4)} ${r.status.padEnd(8)} before: ${r.pattern_id ? `${r.baseline ?? 0}x` : 'n/a'}  after: ${after}x  reminders: ${r.applied || 0}${revised}`);
+    }
+  }
+  return out.join('\n');
+}
+
+function logText(state, limit) {
+  if (!state.mistakes.length) return 'No mistakes logged in this session.';
+  return state.mistakes
+    .slice(-limit)
+    .map((m) => `  ${m.id.padEnd(5)} turn ${String(m.turn).padStart(3)}  ${`${m.type}/${m.subtype}`.padEnd(28)} ${m.pattern_id.padEnd(4)} ${truncate(m.description, 110)}`)
+    .join('\n');
+}
+
+function exportText(state) {
+  const rules = activeRules(state);
+  if (!rules.length) return 'No active rules to export.';
+  return ['## Rules learned by Reflector', '', ...rules.map((r) => `- ${r.text}`)].join('\n');
+}
+
+function resultText(res, verb) {
+  if (!res.ok) return { code: 1, out: [`Rule not saved:`, ...res.errors.map((e) => `  - ${e}`)].join('\n') };
+  const lines = [`${verb} ${res.rule.id} (${res.rule.status}): ${res.rule.text}`];
+  for (const w of res.warnings || []) lines.push(`  warning: ${w}`);
+  if (res.retired) lines.push(`  retired ${res.retired.id} to stay within max_rules`);
+  if (res.rule.status === 'proposed') lines.push(`  Approve with: /reflector approve ${res.rule.id}`);
+  return { code: 0, out: lines.join('\n') };
+}
+
+function doctor(flags) {
+  const lines = [];
+  const major = Number.parseInt(process.versions.node.split('.')[0], 10);
+  lines.push(`${major >= 18 ? 'ok  ' : 'FAIL'} node ${process.versions.node} (needs 18+)`);
+  const dir = dataDir();
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.accessSync(dir, fs.constants.W_OK);
+    lines.push(`ok   state directory writable: ${dir}`);
+  } catch (e) {
+    lines.push(`FAIL state directory not writable: ${dir} (${e.code || e.message}). Set REFLECTOR_DATA_DIR.`);
+  }
+  const sid = resolveSessionId(flags.session, flags.cwd);
+  lines.push(sid ? `ok   session: ${sid}${sessionExists(sid) ? '' : ' (no state yet)'}` : 'warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).');
+  const cfg = loadConfig();
+  lines.push(`ok   config: mode ${cfg.mode}, threshold ${cfg.threshold} (${fs.existsSync(configPath()) ? configPath() : 'defaults'})`);
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  lines.push(`ok   plugin root: ${root}`);
+  return { code: lines.some((l) => l.startsWith('FAIL')) ? 1 : 0, out: lines.join('\n') };
+}
+
+export function runCli(argv, ctx = {}) {
+  const { flags, args } = parseArgs(argv);
+  const cmd = (args.shift() || 'status').toLowerCase();
+  if (['help', '-h', '--help'].includes(cmd)) return { code: 0, out: HELP };
+  if (cmd === 'version' || cmd === '--version') return { code: 0, out: VERSION };
+  if (cmd === 'doctor') return doctor(flags);
+  if (cmd === 'config') {
+    const cfg = loadConfig();
+    return { code: 0, out: flags.json ? JSON.stringify(cfg, null, 2) : `${configPath()}\n${JSON.stringify(cfg, null, 2)}` };
+  }
+  if (cmd === 'track') {
+    const [type, value] = args;
+    if (!MISTAKE_TYPES.includes(type) || !['on', 'off'].includes(value)) return { code: 2, out: `Usage: track <${MISTAKE_TYPES.join('|')}> <on|off>` };
+    const cfg = loadConfig();
+    saveConfig({ track: { ...cfg.track, [type]: value === 'on' } });
+    return { code: 0, out: `Tracking of ${type} is now ${value} (global).` };
+  }
+
+  const sessionId = resolveSessionId(flags.session || ctx.sessionId, flags.cwd || ctx.cwd);
+  if (!sessionId) {
+    return { code: 1, out: 'No Reflector session found. Hooks record a session on the first prompt; check that the plugin is enabled, or pass --session <id>. Run "reflector doctor" for details.' };
+  }
+  const meta = { cwd: ctx.cwd, platform: ctx.platform };
+
+  const readOnly = ['status', 'list', 'stats', 'log', 'export', 'validate'];
+  if (readOnly.includes(cmd)) {
+    const state = loadState(sessionId, meta);
+    const settings = effectiveSettings(state);
+    if (flags.json && cmd !== 'validate') {
+      return { code: 0, out: JSON.stringify({ settings, ...state }, null, 2) };
+    }
+    switch (cmd) {
+      case 'status':
+        return { code: 0, out: statusText(state, settings) };
+      case 'list': {
+        const rules = state.rules.filter((r) => flags.all || ['active', 'proposed'].includes(r.status));
+        return { code: 0, out: rules.length ? rules.map((r) => ruleLine(state, r)).join('\n') : 'No active rules in this session.' };
+      }
+      case 'stats':
+        return { code: 0, out: statsText(state, settings) };
+      case 'log':
+        return { code: 0, out: logText(state, flags.limit) };
+      case 'export':
+        return { code: 0, out: exportText(state) };
+      case 'validate': {
+        const res = validateRule(args.join(' '), { existing: state.rules });
+        return {
+          code: res.ok ? 0 : 1,
+          out: res.ok ? ['Valid rule.', ...res.warnings.map((w) => `  warning: ${w}`)].join('\n') : ['Invalid rule:', ...res.errors.map((e) => `  - ${e}`)].join('\n'),
+        };
+      }
+    }
+  }
+
+  if (cmd === 'clear') {
+    deleteState(sessionId);
+    return { code: 0, out: `Cleared all mistakes and rules for session ${shortId(sessionId)}.` };
+  }
+
+  const globalSetting = (patch, label) => {
+    saveConfig(patch);
+    return { code: 0, out: `${label} (global default; current session overrides cleared).` };
+  };
+
+  return updateState(sessionId, meta, (state) => {
+    const settings = effectiveSettings(state);
+    switch (cmd) {
+      case 'add': {
+        const text = args.join(' ');
+        if (!text) return { code: 2, out: 'Usage: add "When <situation>, always <guidance> because <rationale>."' };
+        return resultText(addRule(state, text, { source: 'user', settings }), 'Added');
+      }
+      case 'save-rule': {
+        const [pid, ...rest] = args;
+        if (!/^p\d+$/i.test(pid || '') || !rest.length) return { code: 2, out: 'Usage: save-rule <pN> "<rule>"' };
+        return resultText(addRule(state, rest.join(' '), { patternId: pid.toLowerCase(), source: 'auto', settings }), 'Saved');
+      }
+      case 'revise': {
+        const [rid, ...rest] = args;
+        if (!rid || !rest.length) return { code: 2, out: 'Usage: revise <rN> "<rule>"' };
+        return resultText(reviseRule(state, rid, rest.join(' ')), 'Revised');
+      }
+      case 'remove':
+      case 'rm':
+      case 'delete': {
+        const [id] = args;
+        if (!id) return { code: 2, out: 'Usage: remove <rN|all>' };
+        if (id === 'all') {
+          const ids = state.rules.filter((r) => ['active', 'proposed'].includes(r.status)).map((r) => setRuleStatus(state, r.id, 'removed').id);
+          return { code: 0, out: ids.length ? `Removed ${ids.join(', ')}.` : 'No rules to remove.' };
+        }
+        const rule = findRule(state, id);
+        if (!rule || rule.status === 'removed') return { code: 1, out: `No rule ${id}. See /reflector list.` };
+        setRuleStatus(state, id, 'removed');
+        return { code: 0, out: `Removed ${rule.id}: ${rule.text}` };
+      }
+      case 'approve': {
+        const [id] = args;
+        const targets = id === 'all' || !id ? state.rules.filter((r) => r.status === 'proposed') : [findRule(state, id)].filter((r) => r && r.status === 'proposed');
+        if (!targets.length) return { code: 1, out: id ? `No proposed rule ${id}.` : 'No proposed rules.' };
+        for (const r of targets) r.status = 'active';
+        return { code: 0, out: targets.map((r) => `Activated ${r.id}: ${r.text}`).join('\n') };
+      }
+      case 'reject': {
+        const [id] = args;
+        const rule = id && findRule(state, id);
+        if (!rule || rule.status !== 'proposed') return { code: 1, out: `No proposed rule ${id || ''}.`.trim() };
+        setRuleStatus(state, id, 'rejected');
+        return { code: 0, out: `Rejected ${rule.id}.` };
+      }
+      case 'dismiss': {
+        const [id] = args;
+        const p = id && dismissPattern(state, id);
+        if (!p) return { code: 1, out: `No pattern ${id || ''}. See /reflector stats.`.trim() };
+        return { code: 0, out: `Dismissed ${p.id} (${p.type}/${p.subtype}); similar events will be ignored this session.` };
+      }
+      case 'record': {
+        const [type, ...rest] = args;
+        if (!MISTAKE_TYPES.includes(type) || !rest.length) return { code: 2, out: `Usage: record <${MISTAKE_TYPES.join('|')}> "<what went wrong>" [--key K]` };
+        const description = truncate(redact(rest.join(' ').replace(/\s+/g, ' ').trim()), 220);
+        const det = { source: 'agent', type, subtype: 'self_reported', key: flags.key ? `agent|${flags.key}` : '', keywords: tokenize(`${flags.key || ''} ${description}`, 12), description, evidence: description };
+        const { pattern, event } = recordMistake(state, det, settings);
+        if (event === 'dismissed') return { code: 0, out: `Ignored: pattern ${pattern.id} was dismissed.` };
+        if (!pattern) return { code: 0, out: `Not recorded: tracking of ${type} is off.` };
+        const lines = [`Recorded under ${pattern.id} (${pattern.count}/${settings.threshold}).`];
+        if (event === 'threshold') lines.push('', buildRuleRequest(state, pattern, settings));
+        return { code: 0, out: lines.join('\n') };
+      }
+      case 'mode':
+      case 'enable':
+      case 'disable': {
+        const value = cmd === 'enable' ? (loadConfig().mode === 'off' ? 'auto' : loadConfig().mode) : cmd === 'disable' ? 'off' : args[0];
+        if (!value) return { code: 0, out: `Mode: ${settings.mode}${state.settings.mode ? ' (session override)' : ''}` };
+        if (!MODES.includes(value)) return { code: 2, out: `Mode must be one of: ${MODES.join(', ')}` };
+        if (flags.global) {
+          state.settings.mode = null;
+          return globalSetting({ mode: value }, `Mode set to ${value}`);
+        }
+        state.settings.mode = value;
+        return { code: 0, out: `Mode for this session: ${value}.${value === 'off' ? ' Mistakes are still tracked; no rules are generated.' : ''}` };
+      }
+      case 'threshold': {
+        if (!args[0]) return { code: 0, out: `Threshold: ${settings.threshold}` };
+        const n = Number.parseInt(args[0], 10);
+        if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
+        if (flags.global) {
+          state.settings.threshold = null;
+          return globalSetting({ threshold: n }, `Threshold set to ${n}`);
+        }
+        state.settings.threshold = n;
+        return { code: 0, out: `Threshold for this session: ${n}.` };
+      }
+      default:
+        return { code: 2, out: `Unknown command "${cmd}".\n\n${HELP}` };
+    }
+  });
+}
+
+export function sessionFileFor(id) {
+  return sessionPath(id);
+}
