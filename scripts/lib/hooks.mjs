@@ -13,7 +13,7 @@ import {
   touchLatest,
   updateState,
 } from './state.mjs';
-import { callTargets, detectCorrection, detectToolFailure, summarizeCall } from './detect.mjs';
+import { callTargets, detectAcknowledgement, detectCorrection, detectToolFailure, hashInput, summarizeCall } from './detect.mjs';
 import {
   activeRules,
   addRule,
@@ -30,6 +30,7 @@ import {
   noteApplied,
   parseAgentReply,
   pendingPatterns,
+  preflightCheck,
   recordMistake,
   reviseRule,
   ruleForToolCall,
@@ -41,14 +42,27 @@ import { runCli } from './cli.mjs';
 import { oneLine, redact, splitArgs, truncate } from './util.mjs';
 
 const FULL_REFRESH_TURNS = 20;
+// Claude Code caps injected context at 10,000 characters; stay well under it.
+const MAX_CONTEXT = 9000;
 
 function meta(input, platform) {
   return { cwd: input.cwd, platform };
 }
 
+export function capText(text) {
+  if (text.length <= MAX_CONTEXT) return text;
+  return `${text.slice(0, MAX_CONTEXT - 80)}\n[Reflector] (truncated; run /reflector status for the rest)`;
+}
+
 function context(eventName, text, extra = {}) {
   if (!text) return Object.keys(extra).length ? extra : null;
-  return { ...extra, hookSpecificOutput: { hookEventName: eventName, additionalContext: text } };
+  return { ...extra, hookSpecificOutput: { hookEventName: eventName, additionalContext: capText(text) } };
+}
+
+// Hooks fired inside a subagent carry agent_id. Its "prompts" come from the parent agent,
+// not the user, so they are never treated as corrections.
+function isSubagent(input) {
+  return Boolean(input.agent_id);
 }
 
 // ---------------------------------------------------------------- SessionStart
@@ -85,6 +99,7 @@ const CODEX_COMMAND = /^\s*[\/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s
 
 function userPrompt(input, platform) {
   const prompt = String(input.prompt ?? '');
+  if (isSubagent(input)) return null;
 
   // Codex has no plugin slash commands, so "/reflector ..." or "$reflector ..." is handled here.
   if (platform === 'codex') {
@@ -108,6 +123,7 @@ function userPrompt(input, platform) {
     const parts = [];
 
     const det = detectCorrection(prompt);
+    state.last_prompt = { turn, text: truncate(prompt, 600), detected: Boolean(det) };
     if (det) {
       det.context = replyBefore;
       const { pattern, event, warn } = recordMistake(state, det, settings);
@@ -166,13 +182,32 @@ function preTool(input, platform) {
     const target = callTargets(input.tool_name, input.tool_input);
     noteCall(state, { id: input.tool_use_id || '', tool: target.tool, head: target.head, files: target.files, command: target.command ? truncate(oneLine(redact(target.command)), 200) : '', summary: summarizeCall(input.tool_name, input.tool_input) });
     const settings = effectiveSettings(state);
-    if (!settings.reminders) return '';
-    const rule = ruleForToolCall(state, input.tool_name, input.tool_input);
-    if (!rule) return '';
-    noteApplied(state, rule, true);
-    return `[Reflector] Rule ${rule.id} applies to this ${input.tool_name} call: "${rule.text}"`;
+    const parts = [];
+    const preflight = preflightCheck(state, hashInput(input.tool_name, input.tool_input), settings);
+    if (preflight) {
+      parts.push(preflight.text);
+      state.preflight_warned = input.tool_use_id || `call-${state.clock.tool_calls}`;
+    }
+    if (target.changes) state.last_write_call = state.clock.tool_calls;
+    if (settings.reminders) {
+      const rule = ruleForToolCall(state, input.tool_name, input.tool_input);
+      if (rule) {
+        noteApplied(state, rule, true);
+        parts.push(`[Reflector] Rule ${rule.id} applies to this ${input.tool_name} call: "${rule.text}"`);
+      }
+    }
+    return { text: parts.join('\n\n'), block: Boolean(preflight?.block) };
   });
-  return context('PreToolUse', text);
+  if (text.block) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: capText(`${text.text}\n(Blocked by Reflector preflight=block. Change the call; the user can turn this off with /reflector config.)`),
+      },
+    };
+  }
+  return context('PreToolUse', text.text);
 }
 
 // ---------------------------------------------------------------- PostToolUse / PostToolUseFailure
@@ -196,7 +231,10 @@ function postTool(input, platform) {
     }
     markCallFailed(state, id, input.tool_name);
     const settings = effectiveSettings(state);
-    const { pattern, event, warn, identical } = recordMistake(state, det, settings);
+    const result = recordMistake(state, det, settings);
+    const { pattern, event, warn } = result;
+    // Preflight already told the agent before the call ran; don't repeat it after.
+    const identical = result.identical && !(id && state.preflight_warned === id);
     if (event === 'counted' && (warn || identical)) return buildWarning(state, pattern, { identical });
     if (event === 'threshold') {
       const note = identical ? `${buildWarning(state, { ...pattern, warned: false }, { identical: true })}\n\n` : '';
@@ -248,6 +286,7 @@ function lastAssistantFromTranscript(file) {
 }
 
 function stop(input, platform) {
+  if (isSubagent(input)) return subagentStop(input, platform);
   if (!sessionExists(input.session_id)) return null;
   const message = input.last_assistant_message ?? (input.transcript_path ? lastAssistantFromTranscript(input.transcript_path) : '');
   return updateState(input.session_id, meta(input, platform), (state) => {
@@ -282,6 +321,15 @@ function stop(input, platform) {
       else problems.push(`[${r.id}] "${truncate(r.text, 160)}": ${res.errors.join(' ')}`);
     }
 
+    // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
+    if (state.last_prompt?.turn === turn && !state.last_prompt.detected) {
+      const ack = detectAcknowledgement(message, state.last_prompt.text);
+      if (ack) {
+        state.last_prompt.detected = true;
+        recordMistake(state, ack, settings);
+      }
+    }
+
     const out = {};
     const notes = [...saved];
     if (problems.length && (input.stop_hook_active || settings.mode === 'off')) notes.push(`could not save ${problems.length} rule(s); see /reflector status`);
@@ -311,6 +359,45 @@ function stop(input, platform) {
   });
 }
 
+// ---------------------------------------------------------------- Subagents
+
+// Subagents start without the parent's context, so hand them the active rules.
+function subagentStart(input, platform) {
+  if (!sessionExists(input.session_id)) return null;
+  const state = loadState(input.session_id);
+  const block = rulesBlock(state, 'Rules learned earlier in this session');
+  if (!block) return null;
+  return context(
+    'SubagentStart',
+    `${block}\nIf Reflector asks you for a rule, put the rule line in your final report so the parent session saves it.`,
+  );
+}
+
+// Rule lines a subagent wrote in its final report are saved; subagents are never blocked.
+function subagentStop(input, platform) {
+  if (!sessionExists(input.session_id)) return null;
+  const message = input.last_assistant_message ?? '';
+  const { adds, revisions, dismissals } = parseAgentReply(message);
+  if (!adds.length && !revisions.length && !dismissals.length) return null;
+  return updateState(input.session_id, meta(input, platform), (state) => {
+    const settings = effectiveSettings(state);
+    const saved = [];
+    for (const id of dismissals) if (dismissPattern(state, id)) saved.push(`pattern ${id} dismissed`);
+    for (const a of adds) {
+      const pid = a.pattern || pendingPatterns(state).sort((x, y) => y.requested_turn - x.requested_turn)[0]?.id || null;
+      const p = pid ? findPattern(state, pid) : null;
+      if (p && p.status === 'ruled' && p.rule_id) continue;
+      const res = addRule(state, a.text, { patternId: pid, source: 'auto', settings });
+      if (res.ok) saved.push(`${res.rule.id} ${res.rule.status} (from subagent): ${truncate(res.rule.text, 120)}`);
+    }
+    for (const r of revisions) {
+      const res = reviseRule(state, r.id, r.text);
+      if (res.ok) saved.push(`${res.rule.id} revised (from subagent)`);
+    }
+    return saved.length ? { systemMessage: `Reflector: ${saved.join(' | ')}` } : null;
+  });
+}
+
 // ---------------------------------------------------------------- SessionEnd
 
 function sessionEnd(input) {
@@ -325,6 +412,8 @@ const HANDLERS = {
   'pre-tool': preTool,
   'post-tool': postTool,
   stop,
+  'subagent-start': subagentStart,
+  'subagent-stop': subagentStop,
   'session-end': sessionEnd,
 };
 
