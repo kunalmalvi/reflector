@@ -47,6 +47,9 @@ export function session(id = 's1', platform = 'claude') {
       return this.fail(tool_name, tool_input, error, id);
     },
     stop: (last_assistant_message, stop_hook_active = false) => runHook('stop', { ...base, last_assistant_message, stop_hook_active }, platform),
+    subStart: (agent_id = 'sub-1') => ctx(runHook('subagent-start', { ...base, agent_id, agent_type: 'general-purpose' }, platform)),
+    subPrompt: (prompt, agent_id = 'sub-1') => runHook('user-prompt', { ...base, prompt, agent_id }, platform),
+    subStop: (last_assistant_message, agent_id = 'sub-1') => runHook('subagent-stop', { ...base, agent_id, last_assistant_message, stop_hook_active: false }, platform),
     end: (reason) => runHook('session-end', { ...base, reason }, platform),
   };
 }

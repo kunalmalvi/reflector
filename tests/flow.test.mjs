@@ -126,8 +126,10 @@ test('learns what fixed a failure and drafts a rule from it', () => {
   s.prompt('add a test');
   const warn = s.failCall('Bash', { command: 'pytest -q tests/test_new.py' }, err);
   assert.match(warn, /Last time this worked: Bash: cd backend && pytest -q/);
-  const req = s.failCall('Bash', { command: 'pytest -q tests/test_new.py' }, err);
-  assert.match(req, /exact call that just failed/);
+  const retry = s.pre('Bash', { command: 'pytest -q tests/test_new.py' });
+  assert.match(retry.text, /This exact call already failed once[\s\S]*What worked before: Bash: cd backend && pytest -q/);
+  const req = s.fail('Bash', { command: 'pytest -q tests/test_new.py' }, err, retry.id);
+  assert.doesNotMatch(req, /exact call that just failed/, 'preflight already warned');
   assert.match(req, /What worked after an earlier failure: Bash: cd backend && pytest -q/);
   assert.match(req, /A draft from the evidence[^\n]*When running `pytest`, always use `cd backend && pytest -q` instead of `pytest -q`/);
 });
@@ -200,7 +202,7 @@ test('older session files are migrated', () => {
   fs.writeFileSync(sessionPath('old'), JSON.stringify(old));
   const s = session('old');
   assert.match(s.prompt('run tests'), /r1\. When running `pytest`/);
-  assert.equal(s.state().version, 2);
+  assert.equal(s.state().version, 3);
 });
 
 test('parallel hook processes do not lose updates', async () => {
