@@ -39,6 +39,7 @@ export function commandHead(command) {
 }
 
 const FILE_TOOLS = /^(edit|multiedit|write|notebookedit|str_replace|create_file|apply_patch)$/i;
+const READ_TOOLS = /^(read|view|notebookread)$/i;
 
 // What a tool call touches: the command head and any file paths (including paths inside a Codex patch).
 export function callTargets(toolName, toolInput = {}) {
@@ -51,12 +52,14 @@ export function callTargets(toolName, toolInput = {}) {
   for (const m of String(patch).matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)) files.add(m[1].trim());
   const isPatch = /apply_patch/i.test(tool) || /^\*\*\* Begin Patch/m.test(patch);
   const writes = FILE_TOOLS.test(tool) || isPatch;
+  const reads = READ_TOOLS.test(tool);
   return {
     tool,
     head: isPatch ? '' : commandHead(command),
     command: isPatch ? '' : command,
     files: [...files],
     writes,
+    reads,
     // Anything that may change what the next run sees: file writes, installs, git state changes.
     changes: writes || (!isPatch && CHANGE_COMMAND.test(command)),
   };
@@ -96,6 +99,8 @@ const TEXT_FAILURE_SIGNALS = [
   /panicked at|Segmentation fault|core dumped/,
   /^(Process )?exit(ed)?( with)? (code|status):?\s*[1-9]/im,
   /apply_patch verification failed|failed to find expected lines|patch (rejected|failed)/i,
+  /\b(EADDRINUSE|ECONNREFUSED|ENOTFOUND|ERESOLVE|SQLITE_BUSY)\b/,
+  /CONFLICT \([^)]+\):|Cannot connect to the Docker daemon|relation "[^"]+" does not exist/i,
 ];
 const HARD_TEXT_SIGNALS = /command not found|is not recognized as|no such file or directory|^fatal: |ENOENT/im;
 
@@ -152,9 +157,15 @@ function classifyTool(tool, head, text) {
   if (isShell) {
     if (/command not found|is not recognized as/.test(t)) return ['tool_usage', 'missing_command'];
     if (/unknown (option|flag|command|argument|switch|subcommand)|unrecognized (option|argument|arguments|flag|subcommand)|invalid (option|argument|flag|switch|value for)|illegal option|usage:|requires an argument|no such (option|subcommand)|unexpected argument|missing (required )?argument/.test(t)) return ['tool_usage', 'wrong_params'];
+    if (/\beaddrinuse\b|address already in use|port \d+ is already in use/.test(t)) return ['tool_usage', 'port_in_use'];
     if (/timed? ?out|timeout/.test(t)) return ['tool_usage', 'timeout'];
-    if (/permission denied|eacces|operation not permitted/.test(t)) return ['tool_usage', 'permission'];
+    if (/permission denied|\beacces\b|operation not permitted/.test(t)) return ['tool_usage', 'permission'];
+    if (/\beresolve\b|peer dep|could not resolve dependency|no matching distribution|resolutionimpossible|version solving failed|lockfile.*out of date/.test(t)) return ['tool_usage', 'dependency_error'];
+    if (/^git\b/.test(head) && /merge conflict|conflict \(|not a git repository|non-fast-forward|uncommitted changes|would be overwritten|detached head|already exists/.test(t)) return ['tool_usage', 'git_error'];
+    if (/\b(?:econnrefused|enotfound|econnreset)\b|socket hang up|502 bad gateway|503 service unavailable|429 too many requests/.test(t)) return ['tool_usage', 'network_error'];
+    if (/cannot connect to the docker daemon|no such container|\bsqlite_busy\b|relation "[^"]+" does not exist|database .* does not exist/.test(t)) return ['tool_usage', 'env_error'];
     if (isRunCommand(head)) {
+      if (/^(eslint|ruff|biome|prettier|flake8|pylint|clippy|golangci-lint)\b/.test(head)) return ['code', 'lint_error'];
       if (/syntaxerror|syntax error|unexpected token|parse error|indentationerror|unexpected (end|eof)/.test(t)) return ['code', 'syntax'];
       if (/error ts\d+|typeerror|type error|mismatched types|cannot find name|is not assignable|has no attribute|attributeerror/.test(t)) return ['code', 'type_error'];
       if (/assert|expect\(|\bfailed\b|failing|tests? failed/.test(t)) return ['code', 'test_failure'];
@@ -227,11 +238,15 @@ const SIGNALS = [
   ['recall', 1.5, /\bwe (already )?(discussed|agreed|decided|covered|established) (this|that|on|it)\b/],
   ['recall', 1.5, /\b(re-?read|go back to|look at) (what i (said|wrote)|my (earlier|previous|last|original) (message|instructions?|request))\b/],
   ['recall', 2, /\bi said\b.{1,60}\bnot\b/],
+  ['recall', 2, /\bwhy are you still\b/],
   // reasoning: wrong assumption, flawed logic, missed case
   ['reasoning', 2, /^\s*(no|nope|nah|wrong)\s*[,.!:;-]/],
   ['reasoning', 2, /\b(that's|that is|this is|it's|it is|you're|you are|that was|this was) (wrong|incorrect|not (right|correct|true|accurate|what i (asked|wanted|meant|said)))\b/],
   ['reasoning', 2, /\bnot what i (asked|meant|wanted|said|requested)\b/],
   ['reasoning', 2, /\byou (misunderstood|misread|misinterpreted|got (it|that|this) wrong|assumed wrong|made (a|an|the) (wrong )?assumption)\b/],
+  ['reasoning', 2, /\b(?:don't|do not|never) use .{1,40}\b(?:use|switch to|prefer)\b/],
+  ['reasoning', 2, /\b(?:please )?use .{1,35} instead of\b/],
+  ['reasoning', 2, /\b(?:revert|undo|roll ?back) (?:that|this|those|the last|your)\b/],
   ['reasoning', 1.5, /\byou (missed|overlooked|didn't (consider|handle|account for|check|think about))\b/],
   ['reasoning', 1.5, /\b(don't|do not|stop|quit) (assume|assuming|guess|guessing|making assumptions|inventing|making (things|stuff) up)\b/],
   ['reasoning', 1.5, /\bwrong (file|function|method|class|approach|assumption|answer|language|version|path|directory|folder|branch|tool|command|api|library|package|framework|module|endpoint|repo|database|table|value|format|order)\b/],
@@ -242,6 +257,7 @@ const SIGNALS = [
   ['reasoning', 1, /\bwhy (did|would|do) you (use|add|change|assume|do|pick|choose|delete|remove)\b/],
   // code: the produced code is broken
   ['code', 2, /\b(there's|there is|still|you (added|introduced)|has|have) (a |another )?(bug|regression)\b/],
+  ['code', 2, /\b(you|that|this|it) broke\b/],
   ['code', 2, /\b(it|this|that|the (code|script|app|build|test|tests|function|page|program|query)|tests?) (still )?(crash(es|ed)?|throws?|threw|fails?|failed|is failing|are failing|breaks|broke|(doesn't|does not|won't|didn't) (compile|build|run|work)|is broken|is not working|isn't working|not working)\b/],
   ['code', 2, /\bstill (broken|failing|crashing|not working|doesn't work|does not work|getting (an |the )?(same )?error)\b/],
   ['code', 2, /\b(same|another|new) (error|exception|failure|stack ?trace)\b/],

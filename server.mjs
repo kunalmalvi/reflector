@@ -1,4 +1,4 @@
-// Zero-dependency HTTP server for the Reflector web workbench (port 3000 on 0.0.0.0).
+// Zero-dependency HTTP server for the Reflector Engineering Console (port 3000 on 0.0.0.0).
 // Serves the interactive UI and routes /api/* calls directly into scripts/lib/*.mjs.
 
 import http from 'node:http';
@@ -7,12 +7,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildSnapshot,
+  clearTrace,
   createNewSession,
+  deleteSessionById,
   dispatchHook,
   handleCli,
   handleDoctor,
+  handleImportRules,
+  handleInspect,
   handleSelfTest,
+  handleSyncMarkdown,
+  handleUpdateConfig,
   handleValidate,
+  runPlaybook,
   seedDemoSession,
 } from './web/lib/api-handlers.mjs';
 
@@ -113,6 +120,12 @@ export function createAppServer({ cwd = ROOT } = {}) {
         return sendJson(res, 200, createNewSession({ sessionId: body.sessionId, platform: body.platform, cwd }));
       }
 
+      if (pathname === '/api/sessions/delete' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = deleteSessionById(body.sessionId, cwd);
+        return sendJson(res, result.status, result.body);
+      }
+
       if (pathname === '/api/demo/reset' && method === 'POST') {
         const sid = seedDemoSession(cwd, true);
         return sendJson(res, 200, buildSnapshot(sid, cwd));
@@ -124,9 +137,45 @@ export function createAppServer({ cwd = ROOT } = {}) {
         return sendJson(res, result.status, result.body);
       }
 
+      if (pathname === '/api/playbook' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = runPlaybook({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/trace/clear' && method === 'POST') {
+        const body = await readJsonBody(req);
+        if (body.sessionId) clearTrace(body.sessionId);
+        return sendJson(res, 200, { ok: true, snapshot: buildSnapshot(body.sessionId, cwd) });
+      }
+
+      if (pathname === '/api/inspect' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = handleInspect({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
       if (pathname === '/api/validate' && method === 'POST') {
         const body = await readJsonBody(req);
         const result = handleValidate({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/config' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = handleUpdateConfig({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/sync-md' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = handleSyncMarkdown({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/import' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = handleImportRules({ ...body, cwd });
         return sendJson(res, result.status, result.body);
       }
 

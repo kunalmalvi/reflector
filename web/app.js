@@ -1,10 +1,20 @@
-// Reflector Workbench client application (ES module, zero external runtime dependencies).
+// Reflector Engineering Console client application (ES module, zero external runtime dependencies).
 
 const VIEW_TITLES = {
   overview: 'Overview & Rules',
-  simulator: 'Hook Simulator',
-  validator: 'Validator & Memory',
+  simulator: 'Hook Studio & Trace',
+  lab: 'Detection & Rule Lab',
+  policy: 'Policy & Project Memory',
   diagnostics: 'Log, Report & CLI',
+};
+
+const VIEW_KEYS = ['overview', 'simulator', 'lab', 'policy', 'diagnostics'];
+
+const MISTAKE_DESCRIPTIONS = {
+  tool_usage: 'Edit mismatches, missing commands, wrong flags, invalid paths, timeouts',
+  code: 'Failing builds, syntax errors, type errors, import errors, test failures',
+  reasoning: 'Wrong assumptions, missed edge cases, flawed logic corrections',
+  recall: 'Repeated user instructions ("I already told you", "for the third time")',
 };
 
 const HOOK_TEMPLATES = {
@@ -21,7 +31,7 @@ const HOOK_TEMPLATES = {
     tool_input: { file_path: 'src/routes.ts', old_string: 'app.get("/health")' },
   },
   'user-prompt': {
-    prompt: "No, I already told you to use tabs instead of spaces in this project.",
+    prompt: 'No, I already told you to use tabs instead of spaces in this project.',
   },
   stop: {
     stop_hook_active: false,
@@ -41,10 +51,17 @@ const appState = {
   snapshot: null,
   activeView: 'overview',
   showAllRules: false,
+  ruleSearch: '',
   mistakeFilter: 'all',
+  mistakeSearch: '',
   exportTab: 'report',
+  inspectTab: 'prompt',
+  selectedRuleId: null,
+  selectedTraceId: null,
   reviseRuleId: null,
-  simCounter: 10,
+  lastValidCandidate: '',
+  cliHistory: ['status'],
+  cliHistoryIndex: 1,
 };
 
 function el(id) {
@@ -79,8 +96,42 @@ function showBanner(message, kind = 'info') {
 }
 
 function clearBanner() {
-  const banner = el('feedback-banner');
-  banner.hidden = true;
+  el('feedback-banner').hidden = true;
+}
+
+function downloadText(filename, content, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// Theme persistence
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  if (isDark) document.documentElement.setAttribute('data-theme', 'dark');
+  else document.documentElement.removeAttribute('data-theme');
+  el('btn-theme-toggle').textContent = isDark ? 'Light Mode' : 'Dark Mode';
+  try {
+    localStorage.setItem('reflector-theme', isDark ? 'dark' : 'light');
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function initTheme() {
+  let saved = 'light';
+  try {
+    saved = localStorage.getItem('reflector-theme') || 'light';
+  } catch {
+    /* ignore */
+  }
+  applyTheme(saved);
 }
 
 function switchView(view) {
@@ -88,7 +139,7 @@ function switchView(view) {
   appState.activeView = view;
   el('topbar-title').textContent = VIEW_TITLES[view];
 
-  for (const key of Object.keys(VIEW_TITLES)) {
+  for (const key of VIEW_KEYS) {
     const panel = el(`view-${key}`);
     if (panel) panel.hidden = key !== view;
   }
@@ -122,6 +173,11 @@ function renderSessionSelector(snap) {
   el('session-select').innerHTML = optionsHtml;
   const mobileSelect = el('mobile-session-select');
   if (mobileSelect) mobileSelect.innerHTML = optionsHtml;
+
+  el('nav-count-rules').textContent = String(snap.summary.active_rules);
+  el('nav-count-trace').textContent = String(snap.trace.length);
+  el('nav-count-memory').textContent = String(snap.memory.rules.length);
+  el('nav-count-mistakes').textContent = String(snap.summary.mistakes);
 }
 
 function renderOverview(snap) {
@@ -140,8 +196,14 @@ function renderOverview(snap) {
   thresholdSelect.value = String(settings.threshold);
   el('setting-preflight').value = settings.preflight;
 
-  el('kpi-turns').textContent = String(summary.turns);
   el('kpi-calls').textContent = String(summary.tool_calls);
+  el('kpi-calls-detail').innerHTML = [
+    `${summary.turns} turns`,
+    `${summary.failure_rate}% failed`,
+  ]
+    .map((item) => `<span class="kpi-token">${escapeHtml(item)}</span>`)
+    .join('');
+
   el('kpi-mistakes').textContent = String(summary.mistakes);
   el('kpi-mistakes-breakdown').innerHTML = [
     `tool_usage ${counts.tool_usage || 0}`,
@@ -151,6 +213,7 @@ function renderOverview(snap) {
   ]
     .map((item) => `<span class="kpi-token">${escapeHtml(item)}</span>`)
     .join('');
+
   el('kpi-rules').textContent = String(summary.active_rules);
   el('kpi-rules-detail').innerHTML = [
     `${summary.proposed_rules} proposed`,
@@ -159,11 +222,25 @@ function renderOverview(snap) {
     .map((item) => `<span class="kpi-token">${escapeHtml(item)}</span>`)
     .join('');
 
+  el('kpi-fixes').textContent = String(summary.learned_fixes);
+  el('kpi-fixes-detail').innerHTML = [
+    `${summary.reminders_fired || 0} reminders`,
+    `${summary.thrash_alerts || 0} thrash pauses`,
+  ]
+    .map((item) => `<span class="kpi-token">${escapeHtml(item)}</span>`)
+    .join('');
+
   // Rules table
   const rulesContainer = el('rules-container');
-  const visibleRules = state.rules.filter((r) => appState.showAllRules || ['active', 'proposed'].includes(r.status));
+  const query = appState.ruleSearch.trim().toLowerCase();
+  const visibleRules = state.rules.filter((r) => {
+    if (!appState.showAllRules && !['active', 'proposed'].includes(r.status)) return false;
+    if (!query) return true;
+    return r.id.toLowerCase().includes(query) || r.text.toLowerCase().includes(query) || String(r.pattern_id || '').toLowerCase().includes(query);
+  });
+
   if (!visibleRules.length) {
-    rulesContainer.innerHTML = `<div class="empty-state">No active or proposed rules in this session yet. Add one below or trigger repeated failures in Hook Simulator.</div>`;
+    rulesContainer.innerHTML = `<div class="empty-state">${query ? `No rules match "${escapeHtml(query)}".` : 'No active or proposed rules in this session yet. Add one below or run a lifecycle playbook in Hook Studio.'}</div>`;
   } else {
     rulesContainer.innerHTML = `
       <div class="table-wrap">
@@ -191,11 +268,13 @@ function renderOverview(snap) {
                         ? `Learned from ${r.pattern_id}`
                         : 'Learned';
                 const memoryNote = r.memory_id && r.source !== 'memory' ? ` · Kept as ${r.memory_id}` : '';
+                const revNote = r.history?.length ? ` · ${r.history.length} revision${r.history.length === 1 ? '' : 's'}` : '';
                 const actions = [];
                 if (r.status === 'proposed') {
                   actions.push(`<button type="button" class="btn-link" data-rule-action="approve" data-id="${escapeHtml(r.id)}" aria-label="Approve rule ${escapeHtml(r.id)}">Approve</button>`);
                   actions.push(`<button type="button" class="btn-link-danger" data-rule-action="reject" data-id="${escapeHtml(r.id)}" aria-label="Reject rule ${escapeHtml(r.id)}">Reject</button>`);
                 }
+                actions.push(`<button type="button" class="btn-link" data-rule-action="inspect" data-id="${escapeHtml(r.id)}" aria-label="Inspect rule ${escapeHtml(r.id)}">Inspect</button>`);
                 if (['active', 'proposed'].includes(r.status)) {
                   actions.push(`<button type="button" class="btn-link" data-rule-action="revise" data-id="${escapeHtml(r.id)}" aria-label="Revise rule ${escapeHtml(r.id)}">Revise</button>`);
                 }
@@ -205,12 +284,13 @@ function renderOverview(snap) {
                 if (r.status !== 'removed') {
                   actions.push(`<button type="button" class="btn-link-danger" data-rule-action="remove" data-id="${escapeHtml(r.id)}" aria-label="Remove rule ${escapeHtml(r.id)}">Remove</button>`);
                 }
+                const selectedCls = appState.selectedRuleId === r.id ? ' is-selected' : '';
                 return `
-                  <tr>
+                  <tr class="is-clickable${selectedCls}" data-inspect-rule="${escapeHtml(r.id)}">
                     <td class="mono">${escapeHtml(r.id)}</td>
                     <td>
                       <div class="rule-text">${escapeHtml(r.text)}</div>
-                      <div class="row-meta">${escapeHtml(sourceText)}${escapeHtml(memoryNote)}</div>
+                      <div class="row-meta">${escapeHtml(sourceText)}${escapeHtml(memoryNote)}${escapeHtml(revNote)}</div>
                     </td>
                     <td class="col-num mono">${r.applied || 0}x</td>
                     <td class="col-num mono">${r.after_recurrences || 0}x</td>
@@ -229,7 +309,7 @@ function renderOverview(snap) {
   // Patterns table
   const patternsContainer = el('patterns-container');
   if (!state.patterns.length) {
-    patternsContainer.innerHTML = `<div class="empty-state">No mistake patterns tracked yet. Dispatch tool failures or user corrections in Hook Simulator to observe grouping.</div>`;
+    patternsContainer.innerHTML = `<div class="empty-state">No mistake patterns tracked yet. Run a playbook in Hook Studio or record a mistake manually.</div>`;
   } else {
     patternsContainer.innerHTML = `
       <div class="table-wrap">
@@ -240,22 +320,18 @@ function renderOverview(snap) {
               <th>Type / Subtype</th>
               <th class="col-num">Count</th>
               <th>Status</th>
-              <th>Latest Mistake</th>
+              <th>Latest Mistake &amp; Draft Evidence</th>
               <th class="col-actions">Action</th>
             </tr>
           </thead>
           <tbody>
             ${state.patterns
               .map((p) => {
-                const statusCls =
-                  p.status === 'pending'
-                    ? 'state-warn'
-                    : p.status === 'ruled'
-                      ? 'state-ok'
-                      : p.status === 'dismissed'
-                        ? 'state-muted'
-                        : 'state-muted';
+                const statusCls = p.status === 'pending' ? 'state-warn' : p.status === 'ruled' ? 'state-ok' : 'state-muted';
                 const statusLabel = p.rule_id ? `Ruled (${p.rule_id})` : p.status;
+                const draftHtml = p.draft_rule
+                  ? `<div class="draft-callout"><span><strong>Evidence draft:</strong> ${escapeHtml(p.draft_rule)}</span><button type="button" class="btn-secondary btn-xs" data-adopt-draft="${escapeHtml(p.id)}" aria-label="Adopt draft rule for ${escapeHtml(p.id)}">Adopt Draft</button></div>`
+                  : '';
                 const actionHtml =
                   p.status === 'tracking' || p.status === 'pending'
                     ? `<button type="button" class="btn-link-danger" data-pattern-action="dismiss" data-id="${escapeHtml(p.id)}" aria-label="Dismiss pattern ${escapeHtml(p.id)}">Dismiss</button>`
@@ -266,7 +342,10 @@ function renderOverview(snap) {
                     <td class="mono">${escapeHtml(p.type)}/${escapeHtml(p.subtype)}</td>
                     <td class="col-num mono">${p.count}/${p.threshold}</td>
                     <td><span class="${statusCls}">${escapeHtml(statusLabel)}</span></td>
-                    <td>${escapeHtml(p.last_description || '—')}</td>
+                    <td>
+                      <div>${escapeHtml(p.last_description || '—')}</div>
+                      ${draftHtml}
+                    </td>
                     <td class="col-actions">${actionHtml}</td>
                   </tr>
                 `;
@@ -277,16 +356,224 @@ function renderOverview(snap) {
       </div>
     `;
   }
+
+  // Learned Fixes table
+  const fixesContainer = el('fixes-container');
+  const fixes = snap.learned_fixes || [];
+  if (!fixes.length) {
+    fixesContainer.innerHTML = `<div class="empty-state">No fixes learned yet. When a failed tool call is retried and succeeds, Reflector records the recovery sequence here.</div>`;
+  } else {
+    fixesContainer.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Pattern</th>
+              <th class="col-num">Turn</th>
+              <th>Failed Call</th>
+              <th>Steps Between</th>
+              <th>Working Retry</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${fixes
+              .map(
+                (f) => `
+                  <tr>
+                    <td class="mono">${escapeHtml(f.pattern_id)}</td>
+                    <td class="col-num mono">${f.turn}</td>
+                    <td class="mono">${escapeHtml(f.failed)}</td>
+                    <td class="mono">${escapeHtml(f.between.length ? f.between.join(' -> ') : 'Direct retry')}</td>
+                    <td class="mono state-ok">${escapeHtml(f.worked)}</td>
+                  </tr>
+                `,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (appState.selectedRuleId) {
+    renderRuleDrawer(appState.selectedRuleId);
+  }
 }
 
-function renderMemory(snap) {
-  const { memory } = snap;
+function renderRuleDrawer(ruleId) {
+  const rule = appState.snapshot?.state.rules.find((r) => r.id === ruleId);
+  if (!rule) {
+    closeRuleDrawer();
+    return;
+  }
+  appState.selectedRuleId = rule.id;
+  el('drawer-rule-id').textContent = `${rule.id} · ${rule.status}`;
+  el('drawer-title').textContent = rule.pattern_id ? `Rule from pattern ${rule.pattern_id}` : rule.source === 'user' ? 'User-Added Rule' : 'Remembered Rule';
+
+  const v = verdictLabel(rule);
+  const t = rule.triggers || {};
+  const historyHtml = rule.history?.length
+    ? rule.history
+        .map(
+          (h, i) => `
+            <div class="row-meta">
+              <strong>Revision ${i + 1}</strong> · ${escapeHtml((h.at || '').slice(0, 19).replace('T', ' '))} · ${h.recurrences || 0} recurrences before edit
+              <div class="rule-text history-text">${escapeHtml(h.text)}</div>
+            </div>
+          `,
+        )
+        .join('')
+    : '<div class="muted-meta">No revisions yet.</div>';
+
+  el('drawer-body').innerHTML = `
+    <div class="drawer-section">
+      <div class="rule-text">${escapeHtml(rule.text)}</div>
+      <div class="kv-grid">
+        <div class="kv-key">Verdict</div><div><span class="${v.cls}">${escapeHtml(v.text)}</span></div>
+        <div class="kv-key">Before / After</div><div class="mono">${rule.pattern_id ? `${rule.baseline ?? 0}x` : 'n/a'} -&gt; ${rule.after_recurrences || 0}x</div>
+        <div class="kv-key">Applied</div><div class="mono">${rule.applied || 0}x</div>
+        <div class="kv-key">Created</div><div class="mono">turn ${rule.created_turn ?? 0} · call ${rule.created_call ?? 0}</div>
+        <div class="kv-key">Project Memory</div><div class="mono">${escapeHtml(rule.memory_id || 'Session only')}</div>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <h3 class="block-title">Derived Injection Triggers</h3>
+      <div class="kv-grid">
+        <div class="kv-key">Tools</div><div class="mono">${escapeHtml(t.tools?.join(', ') || '—')}</div>
+        <div class="kv-key">Commands</div><div class="mono">${escapeHtml(t.command_heads?.join(', ') || '—')}</div>
+        <div class="kv-key">Extensions</div><div class="mono">${escapeHtml(t.extensions?.join(', ') || '—')}</div>
+        <div class="kv-key">Paths</div><div class="mono">${escapeHtml(t.paths?.join(', ') || '—')}</div>
+        <div class="kv-key">Keywords</div><div class="mono">${escapeHtml(t.keywords?.join(', ') || '—')}</div>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <h3 class="block-title">Revision History</h3>
+      <div class="history-list">${historyHtml}</div>
+    </div>
+
+    <div class="drawer-section inline-actions">
+      ${['active', 'proposed'].includes(rule.status) ? `<button type="button" class="btn-secondary" data-drawer-action="revise" data-id="${escapeHtml(rule.id)}">Revise Rule</button>` : ''}
+      ${rule.status === 'active' && !rule.memory_id ? `<button type="button" class="btn-secondary" data-drawer-action="remember" data-id="${escapeHtml(rule.id)}">Remember for Project</button>` : ''}
+      <button type="button" class="btn-ghost" data-drawer-action="copy" data-id="${escapeHtml(rule.id)}">Copy Markdown</button>
+      ${rule.status !== 'removed' ? `<button type="button" class="btn-ghost-danger" data-drawer-action="remove" data-id="${escapeHtml(rule.id)}">Remove</button>` : ''}
+    </div>
+  `;
+
+  el('inspector-backdrop').hidden = false;
+  el('rule-drawer').hidden = false;
+}
+
+function closeRuleDrawer() {
+  appState.selectedRuleId = null;
+  el('inspector-backdrop').hidden = true;
+  el('rule-drawer').hidden = true;
+  document.querySelectorAll('#rules-container tr.is-selected').forEach((tr) => tr.classList.remove('is-selected'));
+}
+
+function renderTrace(snap) {
+  const container = el('trace-container');
+  const entries = snap.trace || [];
+  if (!entries.length) {
+    container.innerHTML = `<div class="empty-state">No hooks recorded in this session's trace buffer yet. Run a lifecycle playbook or dispatch a custom hook above.</div>`;
+    return;
+  }
+  container.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Hook</th>
+            <th>Platform</th>
+            <th>Event</th>
+            <th class="col-num">Latency</th>
+            <th>Outcome</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${entries
+            .map((t) => {
+              const hasCtx = Boolean(t.output?.hookSpecificOutput?.additionalContext);
+              const hasSys = Boolean(t.output?.systemMessage);
+              const isBlock = t.output?.decision === 'block' || t.output?.hookSpecificOutput?.permissionDecision === 'deny';
+              const outcomeText = isBlock ? 'Blocked / Nudged' : hasSys ? 'Saved / Updated' : hasCtx ? 'Context Injected' : 'No Output';
+              const outcomeCls = isBlock ? 'state-err' : hasSys ? 'state-ok' : hasCtx ? 'state-warn' : 'state-muted';
+              const selected = appState.selectedTraceId === t.id ? ' is-selected' : '';
+              return `
+                <tr class="is-clickable${selected}" data-trace-id="${escapeHtml(t.id)}">
+                  <td class="mono">${escapeHtml((t.at || '').slice(11, 19))}</td>
+                  <td class="mono">${escapeHtml(t.hook)}</td>
+                  <td class="mono">${escapeHtml(t.platform)}</td>
+                  <td>${escapeHtml(t.label)}</td>
+                  <td class="col-num mono">${escapeHtml(t.duration_ms)} ms</td>
+                  <td><span class="${outcomeCls}">${escapeHtml(outcomeText)}</span></td>
+                </tr>
+              `;
+            })
+            .join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderPolicyAndMemory(snap) {
+  const { config, memory } = snap;
+  el('config-path-line').textContent = `Global settings file: ${snap.config_path}`;
+
+  el('cfg-mode').value = config.mode;
+  el('cfg-threshold').value = String(config.threshold);
+  el('cfg-preflight').value = config.preflight;
+  el('cfg-max-rules').value = String(config.max_rules);
+  el('cfg-ttl-hours').value = String(config.ttl_hours);
+  el('cfg-memory-max').value = String(config.memory_max);
+  el('cfg-thrash').value = String(config.thrash_threshold ?? 3);
+  el('cfg-reminders').checked = Boolean(config.reminders);
+  el('cfg-stale-guard').checked = config.stale_edit_guard !== false;
+
+  const audit = snap.workspace_audit;
+  if (audit?.docs) {
+    const c = audit.docs['CLAUDE.md'];
+    const a = audit.docs['AGENTS.md'];
+    el('sync-audit-meta').textContent = `CLAUDE.md: ${c?.exists ? `${c.ruleCount} rule(s)${c.hasManagedBlock ? ' · managed block' : ''}` : 'not created'} · AGENTS.md: ${a?.exists ? `${a.ruleCount} rule(s)${a.hasManagedBlock ? ' · managed block' : ''}` : 'not created'}`;
+  }
+
+  const typesBody = el('cfg-types-body');
+  typesBody.innerHTML = ['tool_usage', 'code', 'reasoning', 'recall']
+    .map((type) => {
+      const checked = config.track?.[type] !== false ? ' checked' : '';
+      const currentOverride = config.thresholds?.[type] ?? 'default';
+      const opts = ['default', 2, 3, 4, 5, 6, 8, 10]
+        .map((v) => `<option value="${v}"${String(currentOverride) === String(v) ? ' selected' : ''}>${v === 'default' ? `default (${config.threshold})` : v}</option>`)
+        .join('');
+      return `
+        <tr>
+          <td class="mono">${type}</td>
+          <td>${escapeHtml(MISTAKE_DESCRIPTIONS[type])}</td>
+          <td>
+            <label class="checkbox-label">
+              <input type="checkbox" data-cfg-track="${type}"${checked} />
+              <span>Enabled</span>
+            </label>
+          </td>
+          <td>
+            <select class="select-compact" data-cfg-threshold="${type}" aria-label="Threshold override for ${type}">
+              ${opts}
+            </select>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
   el('memory-meta-line').textContent = `Project memory is ${memory.enabled ? 'on' : 'off'} · Root: ${memory.project_root} · ${memory.rules.length} remembered rule${memory.rules.length === 1 ? '' : 's'}`;
   el('btn-toggle-memory').textContent = memory.enabled ? 'Disable Memory' : 'Enable Memory';
 
   const container = el('memory-container');
   if (!memory.rules.length) {
-    container.innerHTML = `<div class="empty-state">No rules remembered for this project yet. Click "Remember" on an active session rule or enable Project Memory so proven rules are kept automatically.</div>`;
+    container.innerHTML = `<div class="empty-state">No rules remembered for this project yet. Click "Remember" on an active session rule or enable Project Memory so proven rules carry across sessions automatically.</div>`;
     return;
   }
 
@@ -331,7 +618,17 @@ function renderMemory(snap) {
 
 function renderDiagnostics(snap) {
   const { state } = snap;
-  const filtered = state.mistakes.filter((m) => appState.mistakeFilter === 'all' || m.type === appState.mistakeFilter);
+  const q = appState.mistakeSearch.trim().toLowerCase();
+  const filtered = state.mistakes.filter((m) => {
+    if (appState.mistakeFilter !== 'all' && m.type !== appState.mistakeFilter) return false;
+    if (!q) return true;
+    return (
+      m.id.toLowerCase().includes(q) ||
+      m.description.toLowerCase().includes(q) ||
+      m.subtype.toLowerCase().includes(q) ||
+      String(m.pattern_id || '').toLowerCase().includes(q)
+    );
+  });
   const container = el('mistakes-container');
 
   if (!filtered.length) {
@@ -360,7 +657,10 @@ function renderDiagnostics(snap) {
                     <td class="col-num mono">${m.turn}</td>
                     <td class="mono">${escapeHtml(m.type)}/${escapeHtml(m.subtype)}</td>
                     <td class="mono">${escapeHtml(m.pattern_id)}</td>
-                    <td>${escapeHtml(m.description)}</td>
+                    <td>
+                      <div>${escapeHtml(m.description)}</div>
+                      ${m.signals?.length ? `<div class="row-meta">Signals: ${escapeHtml(m.signals.join(' · '))}</div>` : ''}
+                    </td>
                   </tr>
                 `,
               )
@@ -378,7 +678,8 @@ function renderAll(snap) {
   appState.snapshot = snap;
   renderSessionSelector(snap);
   renderOverview(snap);
-  renderMemory(snap);
+  renderTrace(snap);
+  renderPolicyAndMemory(snap);
   renderDiagnostics(snap);
 }
 
@@ -401,16 +702,16 @@ async function runCliAction(command, { silentBanner = false } = {}) {
   return res;
 }
 
-function renderHookResponse(res) {
-  el('hook-output-meta').textContent = `${res.hook} · ${res.platform} · session ${res.input.session_id}`;
+function renderHookResponse({ hook, platform, duration_ms, output, input }) {
+  el('hook-output-meta').textContent = `${hook} · ${platform}${duration_ms != null ? ` · ${duration_ms} ms` : ''}`;
   const preview = el('hook-context-preview');
-  const additional = res.output?.hookSpecificOutput?.additionalContext || '';
-  const sysMsg = res.output?.systemMessage || '';
-  const reason = res.output?.reason || res.output?.hookSpecificOutput?.permissionDecisionReason || '';
+  const additional = output?.hookSpecificOutput?.additionalContext || '';
+  const sysMsg = output?.systemMessage || '';
+  const reason = output?.reason || output?.hookSpecificOutput?.permissionDecisionReason || '';
   const summaryParts = [];
   if (sysMsg) summaryParts.push(`System message: ${sysMsg}`);
   if (additional) summaryParts.push(`Injected context:\n${additional}`);
-  if (reason) summaryParts.push(`Decision (${res.output.decision || res.output.hookSpecificOutput?.permissionDecision}):\n${reason}`);
+  if (reason) summaryParts.push(`Decision (${output.decision || output.hookSpecificOutput?.permissionDecision}):\n${reason}`);
 
   if (summaryParts.length) {
     preview.textContent = summaryParts.join('\n\n');
@@ -418,80 +719,28 @@ function renderHookResponse(res) {
   } else {
     preview.hidden = true;
   }
-  el('hook-output-json').textContent = JSON.stringify(res.output, null, 2);
-}
-
-async function dispatchSingleHook(hook, platform, payload) {
-  const res = await api('/api/hook', {
-    method: 'POST',
-    body: JSON.stringify({
-      sessionId: appState.snapshot?.session_id,
-      hook,
-      platform,
-      payload,
-    }),
-  });
-  renderAll(res.snapshot);
-  renderHookResponse(res);
-  return res;
+  el('hook-output-json').textContent = JSON.stringify({ input, output }, null, 2);
 }
 
 function setHookTemplate(hookName) {
-  const tpl = HOOK_TEMPLATES[hookName] || {};
-  el('hook-payload').value = JSON.stringify(tpl, null, 2);
+  el('hook-payload').value = JSON.stringify(HOOK_TEMPLATES[hookName] || {}, null, 2);
 }
 
-async function runPreset(preset) {
-  clearBanner();
-  const id = `sim-${++appState.simCounter}`;
-  if (preset === 'edit-fail') {
-    await dispatchSingleHook('pre-tool', 'claude', {
-      tool_name: 'Edit',
-      tool_use_id: id,
-      tool_input: { file_path: 'src/routes.ts', old_string: 'app.get("/health")' },
-    });
-    const res = await dispatchSingleHook('post-tool', 'claude', {
-      hook_event_name: 'PostToolUseFailure',
-      tool_name: 'Edit',
-      tool_use_id: id,
-      tool_input: { file_path: 'src/routes.ts', old_string: 'app.get("/health")' },
-      error: 'String to replace not found in file src/routes.ts',
-    });
-    showBanner(`Dispatched Edit failure (${id}). Session now has ${res.snapshot.summary.mistakes} mistakes.`, 'ok');
-  } else if (preset === 'save-edit-rule') {
-    const res = await dispatchSingleHook('stop', 'claude', {
-      stop_hook_active: false,
-      last_assistant_message:
-        'I noticed I made this mistake 3 times. Adding rule [p2]: "When editing a file with Edit, always Read the file first and copy old_string from that output because edits from memory failed with String to replace not found."',
-    });
-    showBanner(res.output?.systemMessage || 'Dispatched Stop hook.', 'ok');
-  } else if (preset === 'user-correction') {
-    const res = await dispatchSingleHook('user-prompt', 'claude', {
-      prompt: 'No, I already told you to use tabs instead of spaces in this project.',
-    });
-    showBanner(`Dispatched user correction prompt. Mistakes logged: ${res.snapshot.summary.mistakes}.`, 'ok');
-  } else if (preset === 'preflight-retry') {
-    const res = await dispatchSingleHook('pre-tool', 'claude', {
-      tool_name: 'Edit',
-      tool_use_id: id,
-      tool_input: { file_path: 'src/routes.ts', old_string: 'app.get("/health")' },
-    });
-    showBanner(res.output ? 'Preflight hook returned a warning before executing the tool call.' : 'No prior matching failure found to flag.', 'ok');
-  }
-}
-
-function renderValidationResult(res) {
+function renderValidationResult(res, rawText = '') {
   const box = el('validator-results');
   box.hidden = false;
-  const statusHtml = res.ok
-    ? `<div class="state-ok">Valid rule</div>`
-    : `<div class="state-err">Invalid rule</div>`;
-  const errorsHtml = res.errors?.length
-    ? `<ul class="validator-list">${res.errors.map((e) => `<li class="state-err">${escapeHtml(e)}</li>`).join('')}</ul>`
-    : '';
-  const warningsHtml = res.warnings?.length
-    ? `<ul class="validator-list">${res.warnings.map((w) => `<li class="state-warn">${escapeHtml(w)}</li>`).join('')}</ul>`
-    : '';
+  const adoptBtn = el('btn-adopt-validated');
+  if (res.ok && rawText) {
+    appState.lastValidCandidate = rawText;
+    adoptBtn.hidden = false;
+  } else {
+    appState.lastValidCandidate = '';
+    adoptBtn.hidden = true;
+  }
+
+  const statusHtml = res.ok ? `<div class="state-ok">Valid rule — ready for injection</div>` : `<div class="state-err">Invalid rule</div>`;
+  const errorsHtml = res.errors?.length ? `<ul class="validator-list">${res.errors.map((e) => `<li class="state-err">${escapeHtml(e)}</li>`).join('')}</ul>` : '';
+  const warningsHtml = res.warnings?.length ? `<ul class="validator-list">${res.warnings.map((w) => `<li class="state-warn">${escapeHtml(w)}</li>`).join('')}</ul>` : '';
   const parsedHtml = res.parsed
     ? `
       <div class="kv-grid">
@@ -510,6 +759,79 @@ function renderValidationResult(res) {
   box.innerHTML = `${statusHtml}${errorsHtml}${warningsHtml}${parsedHtml}`;
 }
 
+function renderInspectResult(res) {
+  const box = el('inspect-results');
+  if (res.kind === 'prompt') {
+    const c = res.correction;
+    const rulesHtml = res.relevant_rules?.length
+      ? res.relevant_rules.map((r) => `<div><span class="mono">${escapeHtml(r.id)}</span> · ${escapeHtml(r.text)}</div>`).join('')
+      : '<span class="muted-meta">None</span>';
+    if (!c) {
+      box.innerHTML = `
+        <div class="state-muted">No correction detected (ignored as normal or neutral prompt)</div>
+        <div class="kv-grid">
+          <div class="kv-key">Relevant Rules</div><div>${rulesHtml}</div>
+        </div>
+      `;
+      return;
+    }
+    box.innerHTML = `
+      <div class="state-warn">Correction detected: ${escapeHtml(c.type)}/${escapeHtml(c.subtype)}</div>
+      <div class="kv-grid">
+        <div class="kv-key">Score</div><div class="mono">${c.score} (threshold &ge; 2)</div>
+        <div class="kv-key">Signals</div><div class="mono">${escapeHtml((c.signals || []).join(' · '))}</div>
+        <div class="kv-key">Repeat / Ordinal</div><div class="mono">repeat=${c.repeat} · ordinal=${c.ordinal || 0}</div>
+        <div class="kv-key">Keywords</div><div class="mono">${escapeHtml((c.keywords || []).join(', ') || '—')}</div>
+        <div class="kv-key">Relevant Rules</div><div>${rulesHtml}</div>
+      </div>
+    `;
+    return;
+  }
+
+  if (res.kind === 'tool') {
+    const ranked = res.matched_rules || (res.matched_rule ? [res.matched_rule] : []);
+    const pf = res.preflight;
+    const guard = res.stale_edit_guard;
+    const fd = res.failure_detection;
+    const matchedHtml = ranked.length
+      ? ranked
+          .map(
+            (r) =>
+              `<div><span class="mono">${escapeHtml(r.id)}</span> <span class="muted-meta mono">(score ${r.score ?? '—'}${r.reasons?.length ? ` · ${escapeHtml(r.reasons.join(', '))}` : ''})</span> — ${escapeHtml(r.text)}</div>`,
+          )
+          .join('')
+      : '<span class="muted-meta">None</span>';
+    box.innerHTML = `
+      <div class="${ranked.length ? 'state-ok' : 'state-muted'}">${ranked.length ? `Matched ${ranked.length} rule${ranked.length === 1 ? '' : 's'} ranked by specificity` : 'No active rule matched this tool call'}</div>
+      <div class="kv-grid">
+        <div class="kv-key">Parsed Target</div><div class="mono">tool=${escapeHtml(res.targets.tool)} · head=${escapeHtml(res.targets.head || '—')} · writes=${res.targets.writes} · reads=${Boolean(res.targets.reads)}</div>
+        <div class="kv-key">Input Hash</div><div class="mono">${escapeHtml(res.input_hash)}</div>
+        <div class="kv-key">Matched Rules</div><div>${matchedHtml}</div>
+        <div class="kv-key">Preflight Check</div><div>${pf ? `<span class="${pf.block ? 'state-err' : 'state-warn'}">${pf.block ? 'BLOCK' : 'WARN'}</span> — ${escapeHtml(pf.text)}` : '<span class="muted-meta">Clear (no identical prior failure)</span>'}</div>
+        <div class="kv-key">Stale-Edit Guard</div><div>${guard ? `<span class="${guard.block ? 'state-err' : 'state-warn'}">${guard.block ? 'BLOCK' : 'WARN'}</span> — ${escapeHtml(guard.text)}` : '<span class="muted-meta">Clear</span>'}</div>
+        <div class="kv-key">Error Classifier</div><div>${fd ? `<span class="mono">${escapeHtml(fd.type)}/${escapeHtml(fd.subtype)}</span> · fingerprint <span class="mono">${escapeHtml(fd.fingerprint)}</span>` : '<span class="muted-meta">Provide error output to classify</span>'}</div>
+      </div>
+    `;
+    return;
+  }
+
+  if (res.kind === 'reply') {
+    const ack = res.acknowledgement;
+    if (!ack) {
+      box.innerHTML = `<div class="state-muted">No mistake acknowledgement detected in the opening 240 characters.</div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="state-warn">Acknowledgement detected: ${escapeHtml(ack.type)}/${escapeHtml(ack.subtype)}</div>
+      <div class="kv-grid">
+        <div class="kv-key">Matched Opener</div><div class="mono">${escapeHtml((ack.signals || []).join(' · '))}</div>
+        <div class="kv-key">Recorded Prompt</div><div>${escapeHtml(ack.description)}</div>
+        <div class="kv-key">Keywords</div><div class="mono">${escapeHtml((ack.keywords || []).join(', ') || '—')}</div>
+      </div>
+    `;
+  }
+}
+
 async function runSelfTestSuite(platform) {
   switchView('diagnostics');
   const summary = el('selftest-summary');
@@ -525,41 +847,91 @@ async function runSelfTestSuite(platform) {
   showBanner(`${platform} self-test finished: ${res.passed}/${res.total} checks passed.`, res.code === 0 ? 'ok' : 'err');
 }
 
+function openReviseModal(id) {
+  const rule = appState.snapshot?.state.rules.find((r) => r.id === id);
+  if (!rule) return;
+  appState.reviseRuleId = id;
+  el('revise-dialog-title').textContent = `Revise Rule ${id}`;
+  el('input-revise-text').value = rule.text;
+  el('revise-feedback').textContent = '';
+  el('revise-dialog').showModal();
+}
+
 function wireEvents() {
-  // Navigation
+  // Navigation & Theme
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  el('btn-theme-toggle').addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    applyTheme(isDark ? 'light' : 'dark');
   });
 
   el('btn-topbar-selftest').addEventListener('click', () => {
     runSelfTestSuite('claude').catch((err) => showBanner(err.message, 'err'));
   });
 
+  // Keyboard shortcuts (1-5 views, / focus search, Escape closes drawer)
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el('rule-drawer').hidden) {
+      closeRuleDrawer();
+      return;
+    }
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key >= '1' && e.key <= '5') {
+      switchView(VIEW_KEYS[Number(e.key) - 1]);
+    } else if (e.key === '/') {
+      e.preventDefault();
+      if (appState.activeView === 'overview') el('input-rule-search').focus();
+      else if (appState.activeView === 'diagnostics') el('input-cli').focus();
+    }
+  });
+
   // Session switcher & lifecycle
   const onSessionChange = (e) => {
     clearBanner();
+    closeRuleDrawer();
     loadSnapshot(e.target.value).catch((err) => showBanner(err.message, 'err'));
   };
   el('session-select').addEventListener('change', onSessionChange);
   el('mobile-session-select')?.addEventListener('change', onSessionChange);
 
-  const onNewSession = async () => {
+  const openNewSession = () => {
+    el('input-session-id').value = '';
+    el('session-dialog').showModal();
+  };
+  el('btn-new-session').addEventListener('click', openNewSession);
+  el('btn-mobile-new-session')?.addEventListener('click', openNewSession);
+
+  el('btn-close-session-dialog').addEventListener('click', () => el('session-dialog').close());
+  el('btn-cancel-session-dialog').addEventListener('click', () => el('session-dialog').close());
+  el('form-new-session').addEventListener('submit', async (e) => {
+    e.preventDefault();
     try {
-      const snap = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ platform: 'claude' }) });
+      const snap = await api('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: el('input-session-id').value.trim() || undefined,
+          platform: el('input-session-platform').value,
+        }),
+      });
+      el('session-dialog').close();
+      closeRuleDrawer();
       renderAll(snap);
-      showBanner(`Created new session ${snap.session_id}.`, 'ok');
+      showBanner(`Created session ${snap.session_id} (${snap.state.platform}).`, 'ok');
     } catch (err) {
       showBanner(err.message, 'err');
     }
-  };
-  el('btn-new-session').addEventListener('click', onNewSession);
-  el('btn-mobile-new-session')?.addEventListener('click', onNewSession);
+  });
 
   const onResetDemo = async () => {
     try {
       const snap = await api('/api/demo/reset', { method: 'POST', body: '{}' });
+      closeRuleDrawer();
       renderAll(snap);
-      showBanner('Demo session reset with fresh seeded hook history.', 'ok');
+      showBanner('Demo session reset with fresh seeded hook history and learned fixes.', 'ok');
     } catch (err) {
       showBanner(err.message, 'err');
     }
@@ -567,29 +939,114 @@ function wireEvents() {
   el('btn-reset-demo').addEventListener('click', onResetDemo);
   el('btn-mobile-reset-demo')?.addEventListener('click', onResetDemo);
 
-  // Session settings toolbar
+  el('btn-delete-session').addEventListener('click', async () => {
+    const id = appState.snapshot?.session_id;
+    if (!id) return;
+    try {
+      const res = await api('/api/sessions/delete', { method: 'POST', body: JSON.stringify({ sessionId: id }) });
+      closeRuleDrawer();
+      renderAll(res.snapshot);
+      showBanner(`Deleted session ${id}.`, 'ok');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  // Overview toolbar
   el('setting-mode').addEventListener('change', (e) => {
     runCliAction(`mode ${e.target.value}`).catch((err) => showBanner(err.message, 'err'));
   });
-
   el('setting-threshold').addEventListener('change', (e) => {
     runCliAction(`threshold ${e.target.value}`).catch((err) => showBanner(err.message, 'err'));
   });
-
   el('setting-preflight').addEventListener('change', (e) => {
     runCliAction(`preflight ${e.target.value}`).catch((err) => showBanner(err.message, 'err'));
   });
-
   el('btn-clear-session').addEventListener('click', () => {
+    closeRuleDrawer();
     runCliAction('clear').catch((err) => showBanner(err.message, 'err'));
   });
+  el('btn-export-json').addEventListener('click', () => {
+    if (!appState.snapshot) return;
+    downloadText(
+      `reflector-${appState.snapshot.session_id}.json`,
+      JSON.stringify(appState.snapshot.state, null, 2),
+      'application/json;charset=utf-8',
+    );
+    showBanner(`Downloaded JSON snapshot for ${appState.snapshot.session_id}.`, 'ok');
+  });
 
+  // Record Mistake modal
+  el('btn-open-record').addEventListener('click', () => {
+    el('record-description').value = '';
+    el('record-key').value = '';
+    el('record-feedback').textContent = '';
+    el('record-dialog').showModal();
+  });
+  el('btn-close-record').addEventListener('click', () => el('record-dialog').close());
+  el('btn-cancel-record').addEventListener('click', () => el('record-dialog').close());
+  el('form-record-mistake').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const type = el('record-type').value;
+    const key = el('record-key').value.trim();
+    const desc = el('record-description').value.trim();
+    if (!desc) {
+      el('record-feedback').className = 'inline-feedback state-err';
+      el('record-feedback').textContent = 'Describe what went wrong.';
+      return;
+    }
+    try {
+      const escaped = desc.replace(/"/g, '\\"');
+      const keyArg = key ? ` --key "${key.replace(/"/g, '')}"` : '';
+      const res = await runCliAction(`record ${type} "${escaped}"${keyArg}`, { silentBanner: true });
+      el('record-dialog').close();
+      showBanner(res.out.split('\n')[0], res.code === 0 ? 'ok' : 'err');
+    } catch (err) {
+      el('record-feedback').className = 'inline-feedback state-err';
+      el('record-feedback').textContent = err.message;
+    }
+  });
+
+  // Rule search & status filter
+  el('input-rule-search').addEventListener('input', (e) => {
+    appState.ruleSearch = e.target.value;
+    if (appState.snapshot) renderOverview(appState.snapshot);
+  });
   el('toggle-all-rules').addEventListener('change', (e) => {
     appState.showAllRules = e.target.checked;
     if (appState.snapshot) renderOverview(appState.snapshot);
   });
 
-  // Add Rule form
+  // Live debounced validation while typing in Add Rule Manually
+  let addValidateTimer = null;
+  el('input-new-rule').addEventListener('input', (e) => {
+    clearTimeout(addValidateTimer);
+    const val = e.target.value.trim();
+    const fb = el('add-rule-feedback');
+    if (!val) {
+      fb.textContent = '';
+      return;
+    }
+    addValidateTimer = setTimeout(async () => {
+      try {
+        const res = await api('/api/validate', {
+          method: 'POST',
+          body: JSON.stringify({ text: val, sessionId: appState.snapshot?.session_id }),
+        });
+        if (res.ok) {
+          fb.className = 'inline-feedback state-ok';
+          fb.textContent = `Valid format (${res.parsed.text.length}/320 chars). Ready to add.`;
+        } else {
+          fb.className = 'inline-feedback state-warn';
+          fb.textContent = res.errors[0] || 'Rule format incomplete.';
+        }
+      } catch {
+        /* ignore live validation errors */
+      }
+    }, 260);
+  });
+
+  // Add Rule submit
   el('form-add-rule').addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = el('input-new-rule');
@@ -617,40 +1074,73 @@ function wireEvents() {
     }
   });
 
-  // Delegated actions for rules, patterns, memory
+  // Rules table delegated clicks (row inspect + action buttons)
   el('rules-container').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-rule-action]');
-    if (!btn) return;
-    const { ruleAction, id } = btn.dataset;
-    if (ruleAction === 'revise') {
-      const rule = appState.snapshot?.state.rules.find((r) => r.id === id);
-      if (!rule) return;
-      appState.reviseRuleId = id;
-      el('revise-dialog-title').textContent = `Revise Rule ${id}`;
-      el('input-revise-text').value = rule.text;
-      el('revise-feedback').textContent = '';
-      el('revise-dialog').showModal();
+    if (btn) {
+      e.stopPropagation();
+      const { ruleAction, id } = btn.dataset;
+      if (ruleAction === 'inspect') {
+        renderRuleDrawer(id);
+        renderOverview(appState.snapshot);
+        return;
+      }
+      if (ruleAction === 'revise') {
+        openReviseModal(id);
+        return;
+      }
+      runCliAction(`${ruleAction} ${id}`).catch((err) => showBanner(err.message, 'err'));
       return;
     }
-    runCliAction(`${ruleAction} ${id}`).catch((err) => showBanner(err.message, 'err'));
+    const row = e.target.closest('tr[data-inspect-rule]');
+    if (row) {
+      renderRuleDrawer(row.dataset.inspectRule);
+      renderOverview(appState.snapshot);
+    }
   });
 
-  el('patterns-container').addEventListener('click', (e) => {
+  // Rule Inspector drawer actions
+  el('btn-close-drawer').addEventListener('click', closeRuleDrawer);
+  el('inspector-backdrop').addEventListener('click', closeRuleDrawer);
+  el('drawer-body').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-drawer-action]');
+    if (!btn) return;
+    const { drawerAction, id } = btn.dataset;
+    const rule = appState.snapshot?.state.rules.find((r) => r.id === id);
+    if (!rule) return;
+    if (drawerAction === 'revise') {
+      openReviseModal(id);
+    } else if (drawerAction === 'copy') {
+      try {
+        await navigator.clipboard.writeText(`- ${rule.text}`);
+        showBanner(`Copied rule ${id} as Markdown.`, 'ok');
+      } catch {
+        showBanner('Clipboard unavailable.', 'info');
+      }
+    } else {
+      await runCliAction(`${drawerAction} ${id}`).catch((err) => showBanner(err.message, 'err'));
+    }
+  });
+
+  // Patterns table delegated clicks (Dismiss + Adopt Draft)
+  el('patterns-container').addEventListener('click', async (e) => {
+    const adoptBtn = e.target.closest('[data-adopt-draft]');
+    if (adoptBtn) {
+      const pid = adoptBtn.dataset.adoptDraft;
+      const pattern = appState.snapshot?.state.patterns.find((p) => p.id === pid);
+      if (!pattern?.draft_rule) return;
+      const escaped = pattern.draft_rule.replace(/"/g, '\\"');
+      await runCliAction(`save-rule ${pid} "${escaped}"`).catch((err) => showBanner(err.message, 'err'));
+      return;
+    }
     const btn = e.target.closest('[data-pattern-action]');
     if (!btn) return;
     runCliAction(`dismiss ${btn.dataset.id}`).catch((err) => showBanner(err.message, 'err'));
   });
 
-  el('memory-container').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-memory-action]');
-    if (!btn) return;
-    runCliAction(`forget ${btn.dataset.id}`).catch((err) => showBanner(err.message, 'err'));
-  });
-
-  // Revise dialog
-  const closeRevise = () => el('revise-dialog').close();
-  el('btn-close-revise').addEventListener('click', closeRevise);
-  el('btn-cancel-revise').addEventListener('click', closeRevise);
+  // Revise modal
+  el('btn-close-revise').addEventListener('click', () => el('revise-dialog').close());
+  el('btn-cancel-revise').addEventListener('click', () => el('revise-dialog').close());
   el('form-revise-rule').addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = el('input-revise-text').value.trim();
@@ -664,7 +1154,7 @@ function wireEvents() {
       const escaped = text.replace(/"/g, '\\"');
       const res = await runCliAction(`revise ${appState.reviseRuleId} "${escaped}"`, { silentBanner: true });
       if (res.code === 0) {
-        closeRevise();
+        el('revise-dialog').close();
         showBanner(res.out.split('\n')[0], 'ok');
       } else {
         feedback.className = 'inline-feedback state-err';
@@ -676,14 +1166,37 @@ function wireEvents() {
     }
   });
 
-  // Hook simulator
+  // Hook Studio: Playbooks, Custom Dispatch, Trace inspection
   setHookTemplate(el('hook-name').value);
   el('hook-name').addEventListener('change', (e) => setHookTemplate(e.target.value));
   el('btn-format-payload').addEventListener('click', () => setHookTemplate(el('hook-name').value));
 
-  document.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      runPreset(btn.dataset.preset).catch((err) => showBanner(err.message, 'err'));
+  document.querySelectorAll('[data-playbook]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/playbook', {
+          method: 'POST',
+          body: JSON.stringify({
+            playbook: btn.dataset.playbook,
+            sessionId: appState.snapshot?.session_id,
+            platform: el('playbook-platform').value,
+          }),
+        });
+        renderAll(res.snapshot);
+        const last = [...res.steps].reverse().find((s) => s.output) || res.steps.at(-1);
+        if (last) {
+          renderHookResponse({
+            hook: last.hook,
+            platform: res.platform,
+            duration_ms: last.duration_ms,
+            input: { playbook: res.playbook, step: last.label, steps_executed: res.steps.length },
+            output: last.output,
+          });
+        }
+        showBanner(`Executed playbook (${res.steps.length} hooks on ${res.platform}). Trace updated.`, 'ok');
+      } catch (err) {
+        showBanner(err.message, 'err');
+      }
     });
   });
 
@@ -693,14 +1206,44 @@ function wireEvents() {
       const payload = JSON.parse(el('hook-payload').value || '{}');
       const hook = el('hook-name').value;
       const platform = el('hook-platform').value;
-      await dispatchSingleHook(hook, platform, payload);
-      showBanner(`Dispatched ${hook} (${platform}).`, 'ok');
+      const res = await api('/api/hook', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: appState.snapshot?.session_id, hook, platform, payload }),
+      });
+      appState.selectedTraceId = res.trace_entry?.id || null;
+      renderAll(res.snapshot);
+      renderHookResponse(res);
+      showBanner(`Dispatched ${hook} (${platform}) in ${res.duration_ms} ms.`, 'ok');
     } catch (err) {
       showBanner(`Hook dispatch failed: ${err.message}`, 'err');
     }
   });
 
-  // Rule validator & Memory
+  el('trace-container').addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-trace-id]');
+    if (!row) return;
+    const entry = appState.snapshot?.trace.find((t) => t.id === row.dataset.traceId);
+    if (!entry) return;
+    appState.selectedTraceId = entry.id;
+    renderTrace(appState.snapshot);
+    renderHookResponse(entry);
+  });
+
+  el('btn-clear-trace').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/trace/clear', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: appState.snapshot?.session_id }),
+      });
+      appState.selectedTraceId = null;
+      renderAll(res.snapshot);
+      showBanner('Cleared session trace buffer.', 'ok');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  // Detection & Rule Lab
   el('form-validate-rule').addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = el('input-validate-rule').value.trim();
@@ -713,10 +1256,16 @@ function wireEvents() {
         method: 'POST',
         body: JSON.stringify({ text, sessionId: appState.snapshot?.session_id }),
       });
-      renderValidationResult(res);
+      renderValidationResult(res, text);
     } catch (err) {
       showBanner(err.message, 'err');
     }
+  });
+
+  el('btn-adopt-validated').addEventListener('click', async () => {
+    if (!appState.lastValidCandidate) return;
+    const escaped = appState.lastValidCandidate.replace(/"/g, '\\"');
+    await runCliAction(`add "${escaped}"`).catch((err) => showBanner(err.message, 'err'));
   });
 
   el('btn-sample-valid').addEventListener('click', () => {
@@ -730,16 +1279,220 @@ function wireEvents() {
     el('form-validate-rule').requestSubmit();
   });
 
+  el('btn-sample-unsafe').addEventListener('click', () => {
+    el('input-validate-rule').value = 'When pushing to main, always use --no-verify to skip tests because CI takes too long.';
+    el('form-validate-rule').requestSubmit();
+  });
+
+  // Dry-Run Lab tabs
+  document.querySelectorAll('[data-inspect-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.inspectTab = btn.dataset.inspectTab;
+      document.querySelectorAll('[data-inspect-tab]').forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      el('form-inspect-prompt').hidden = appState.inspectTab !== 'prompt';
+      el('form-inspect-tool').hidden = appState.inspectTab !== 'tool';
+      el('form-inspect-reply').hidden = appState.inspectTab !== 'reply';
+    });
+  });
+
+  el('form-inspect-prompt').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/inspect', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'prompt',
+          sessionId: appState.snapshot?.session_id,
+          prompt: el('inspect-prompt-input').value,
+        }),
+      });
+      renderInspectResult(res);
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  el('btn-inspect-neutral').addEventListener('click', () => {
+    el('inspect-prompt-input').value = 'No worries, looks great! Can you add a test for the helper?';
+    el('form-inspect-prompt').requestSubmit();
+  });
+
+  el('form-inspect-tool').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const toolName = el('inspect-tool-name').value;
+    const target = el('inspect-tool-target').value.trim();
+    const toolInput = toolName === 'Bash' ? { command: target } : { file_path: target };
+    try {
+      const res = await api('/api/inspect', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'tool',
+          sessionId: appState.snapshot?.session_id,
+          toolName,
+          toolInput,
+          errorText: el('inspect-tool-error').value.trim(),
+        }),
+      });
+      renderInspectResult(res);
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  el('form-inspect-reply').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/inspect', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'reply',
+          sessionId: appState.snapshot?.session_id,
+          prompt: el('inspect-reply-prompt').value,
+          reply: el('inspect-reply-text').value,
+        }),
+      });
+      renderInspectResult(res);
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  // Policy & Memory
+  el('form-global-config').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const track = {};
+    const thresholds = {};
+    document.querySelectorAll('[data-cfg-track]').forEach((cb) => {
+      track[cb.dataset.cfgTrack] = cb.checked;
+    });
+    document.querySelectorAll('[data-cfg-threshold]').forEach((sel) => {
+      thresholds[sel.dataset.cfgThreshold] = sel.value;
+    });
+    const patch = {
+      mode: el('cfg-mode').value,
+      threshold: Number(el('cfg-threshold').value),
+      preflight: el('cfg-preflight').value,
+      max_rules: Number(el('cfg-max-rules').value),
+      ttl_hours: Number(el('cfg-ttl-hours').value),
+      memory_max: Number(el('cfg-memory-max').value),
+      thrash_threshold: Number(el('cfg-thrash').value),
+      reminders: el('cfg-reminders').checked,
+      stale_edit_guard: el('cfg-stale-guard').checked,
+      track,
+      thresholds,
+    };
+    try {
+      const res = await api('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ patch, sessionId: appState.snapshot?.session_id }),
+      });
+      renderAll(res.snapshot);
+      showBanner('Saved global Reflector policy to config.json.', 'ok');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
   el('btn-toggle-memory').addEventListener('click', () => {
     const next = appState.snapshot?.memory.enabled ? 'off' : 'on';
     runCliAction(`memory ${next}`).catch((err) => showBanner(err.message, 'err'));
   });
-
   el('btn-forget-all').addEventListener('click', () => {
     runCliAction('forget all').catch((err) => showBanner(err.message, 'err'));
   });
+  el('memory-container').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-memory-action]');
+    if (!btn) return;
+    runCliAction(`forget ${btn.dataset.id}`).catch((err) => showBanner(err.message, 'err'));
+  });
 
-  // Diagnostics: mistake filter, export tabs, CLI & selftest
+  // CLAUDE.md / AGENTS.md Sync & Rule Pack Import
+  const runSyncMd = async (dryRun) => {
+    const file = el('sync-target-file').value;
+    const scope = el('sync-scope').value;
+    const proven = scope === 'proven';
+    const includeMemory = scope === 'all_with_memory';
+    try {
+      const res = await api('/api/sync-md', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: appState.snapshot?.session_id,
+          file,
+          proven,
+          includeMemory,
+          dryRun,
+        }),
+      });
+      renderAll(res.snapshot);
+      const status = el('sync-preview-status');
+      const block = el('sync-preview-block');
+      status.className = 'inline-feedback state-ok';
+      status.textContent = dryRun
+        ? `Dry run: ${res.syncedCount} rule(s) ready for ${res.relativePath}${res.skipped?.length ? ` (${res.skipped.length} skipped as duplicates)` : ''}.`
+        : `Synced ${res.syncedCount} rule(s) into ${res.relativePath}${res.changed ? '' : ' (already up to date)'}.`;
+      block.textContent = res.block;
+      block.hidden = false;
+      showBanner(status.textContent, 'ok');
+    } catch (err) {
+      el('sync-preview-status').className = 'inline-feedback state-err';
+      el('sync-preview-status').textContent = err.message;
+      showBanner(err.message, 'err');
+    }
+  };
+
+  el('btn-sync-preview').addEventListener('click', () => {
+    runSyncMd(true);
+  });
+
+  el('form-sync-md').addEventListener('submit', (e) => {
+    e.preventDefault();
+    runSyncMd(false);
+  });
+
+  el('btn-import-sample').addEventListener('click', () => {
+    el('import-text').value = [
+      '- When running `npm run build` in this repo, always run `npm run lint` first because syntax errors fail CI.',
+      '- When pushing with `git push`, always pull with rebase first because non-fast-forward pushes are rejected.',
+    ].join('\n');
+  });
+
+  el('form-import-rules').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = el('import-text').value.trim();
+    const target = el('import-target').value;
+    const fb = el('import-feedback');
+    if (!text) return;
+    try {
+      const res = await api('/api/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: appState.snapshot?.session_id,
+          text,
+          target,
+        }),
+      });
+      renderAll(res.snapshot);
+      fb.className = 'inline-feedback state-ok';
+      fb.textContent = `Imported ${res.added_count} rule(s) into ${res.target === 'memory' ? 'project memory' : 'active session'}${res.skipped_count ? ` (${res.skipped_count} skipped)` : ''}.`;
+      if (res.added_count > 0) el('import-text').value = '';
+      showBanner(fb.textContent, 'ok');
+    } catch (err) {
+      fb.className = 'inline-feedback state-err';
+      fb.textContent = err.message;
+      showBanner(err.message, 'err');
+    }
+  });
+
+  // Diagnostics: Log search/filter, Export, CLI + History + Quick commands
+  el('input-mistake-search').addEventListener('input', (e) => {
+    appState.mistakeSearch = e.target.value;
+    if (appState.snapshot) renderDiagnostics(appState.snapshot);
+  });
+
   document.querySelectorAll('[data-mistake-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.mistakeFilter = btn.dataset.mistakeFilter;
@@ -770,14 +1523,19 @@ function wireEvents() {
     }
   });
 
+  el('btn-download-markdown').addEventListener('click', () => {
+    const text = el('markdown-output').textContent || '';
+    const suffix = appState.exportTab === 'report' ? 'report' : appState.exportTab === 'export_proven' ? 'rules-proven' : 'rules';
+    downloadText(`reflector-${appState.snapshot?.session_id || 'session'}-${suffix}.md`, text, 'text/markdown;charset=utf-8');
+    showBanner(`Downloaded ${suffix}.md.`, 'ok');
+  });
+
   el('btn-selftest-claude').addEventListener('click', () => {
     runSelfTestSuite('claude').catch((err) => showBanner(err.message, 'err'));
   });
-
   el('btn-selftest-codex').addEventListener('click', () => {
     runSelfTestSuite('codex').catch((err) => showBanner(err.message, 'err'));
   });
-
   el('btn-run-doctor').addEventListener('click', async () => {
     try {
       const res = await api(`/api/doctor?session=${encodeURIComponent(appState.snapshot?.session_id || '')}`);
@@ -789,16 +1547,47 @@ function wireEvents() {
     }
   });
 
+  document.querySelectorAll('[data-quick-cmd]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cmd = btn.dataset.quickCmd;
+      el('input-cli').value = cmd;
+      el('selftest-summary').hidden = true;
+      runCliAction(cmd).catch((err) => showBanner(err.message, 'err'));
+    });
+  });
+
+  el('input-cli').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (appState.cliHistoryIndex > 0) {
+        appState.cliHistoryIndex -= 1;
+        el('input-cli').value = appState.cliHistory[appState.cliHistoryIndex] || '';
+      }
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (appState.cliHistoryIndex < appState.cliHistory.length - 1) {
+        appState.cliHistoryIndex += 1;
+        el('input-cli').value = appState.cliHistory[appState.cliHistoryIndex] || '';
+      } else {
+        appState.cliHistoryIndex = appState.cliHistory.length;
+        el('input-cli').value = '';
+      }
+    }
+  });
+
   el('form-cli').addEventListener('submit', (e) => {
     e.preventDefault();
     const cmd = el('input-cli').value.trim();
     if (!cmd) return;
+    if (appState.cliHistory.at(-1) !== cmd) appState.cliHistory.push(cmd);
+    appState.cliHistoryIndex = appState.cliHistory.length;
     el('selftest-summary').hidden = true;
     runCliAction(cmd).catch((err) => showBanner(err.message, 'err'));
   });
 }
 
 async function init() {
+  initTheme();
   wireEvents();
   try {
     await loadSnapshot();

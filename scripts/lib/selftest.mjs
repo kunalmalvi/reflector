@@ -51,6 +51,27 @@ export function selftest(platform = 'claude') {
     check('subagent prompts are not treated as corrections', subPrompt === null);
     const flagged = ctx(runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'e', tool_input: { command: 'pytest -q' } }, platform));
     check('preflight flags a rerun of a failed call with nothing changed', /already failed/.test(flagged));
+    // Stale-edit guard: after an Edit fails on a file, editing it again without Read warns even with different input.
+    runHook('pre-tool', { ...base, tool_name: 'Edit', tool_use_id: 'ed-1', tool_input: { file_path: 'src/app.ts', old_string: 'v1' } }, platform);
+    runHook(
+      'post-tool',
+      platform === 'codex'
+        ? { ...base, hook_event_name: failEvent, tool_name: 'Edit', tool_use_id: 'ed-1', tool_input: { file_path: 'src/app.ts', old_string: 'v1' }, tool_response: 'apply_patch verification failed: failed to find expected lines' }
+        : { ...base, hook_event_name: failEvent, tool_name: 'Edit', tool_use_id: 'ed-1', tool_input: { file_path: 'src/app.ts', old_string: 'v1' }, error: 'String to replace not found in file src/app.ts' },
+      platform,
+    );
+    const guardOut = ctx(runHook('pre-tool', { ...base, tool_name: 'Edit', tool_use_id: 'ed-2', tool_input: { file_path: 'src/app.ts', old_string: 'v2' } }, platform));
+    check('stale-edit guard warns before re-editing an unread failed file', /Stale-edit guard/.test(guardOut));
+    // Thrash breaker: 3 consecutive varied failures triggers a strategy pause.
+    const tFail = (id, cmd, err) =>
+      platform === 'codex'
+        ? { ...base, hook_event_name: failEvent, tool_name: 'Bash', tool_use_id: id, tool_input: { command: cmd }, tool_response: err }
+        : { ...base, hook_event_name: failEvent, tool_name: 'Bash', tool_use_id: id, tool_input: { command: cmd }, error: err };
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'th-1', tool_input: { command: 'node server.mjs' } }, platform);
+    runHook('post-tool', tFail('th-1', 'node server.mjs', 'Error: listen EADDRINUSE: address already in use :::3000'), platform);
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'th-2', tool_input: { command: 'git push origin main' } }, platform);
+    const thrashOut = ctx(runHook('post-tool', tFail('th-2', 'git push origin main', 'fatal: rejected non-fast-forward'), platform));
+    check('thrash breaker intervenes on consecutive tool failures', /Thrash breaker/.test(thrashOut));
     process.env.REFLECTOR_MEMORY = 'project';
     const kept = runHook('stop', { ...base, stop_hook_active: true, last_assistant_message: 'Done.' }, platform);
     const next = runHook('session-start', { session_id: `${sid}-2`, cwd: tmp, source: 'startup' }, platform);

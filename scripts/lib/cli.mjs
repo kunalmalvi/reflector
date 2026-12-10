@@ -36,6 +36,7 @@ import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 import { forgetRule, loadMemory, projectRoot, rememberRule } from './memory.mjs';
+import { auditWorkspace, extractRulesFromText, resolveTargetFile, syncRulesToMarkdown } from './sync.mjs';
 
 export const VERSION = '0.5.0';
 
@@ -50,6 +51,9 @@ Viewing
   log [--limit N]             Full mistake log for this session
   report                      Session report: what went wrong, which rules worked, fixes learned, rules worth keeping
   export [--proven]           Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md (--proven: only rules that worked)
+  sync-md [file] [--proven] [--memory] [--dry-run]
+                              Sync rules into CLAUDE.md or AGENTS.md inside managed markers (preserves manual content)
+  import <file> [--memory]    Import and validate rules from Markdown (CLAUDE.md/AGENTS.md) or JSON into session/memory
 
 Managing rules
   add "<rule>"                Add your own rule (active immediately)
@@ -73,6 +77,8 @@ Settings (session only unless --global)
   type-threshold <type> <N|default>
                               Per-type threshold, e.g. recall 2 (always global)
   preflight <warn|block|off>  Before re-running a call that already failed identically (always global)
+  stale-guard <on|off>        Guard against re-editing a file after an edit failure without calling Read first (global)
+  thrash <N|off>              Consecutive tool failures before firing a strategy pause circuit breaker (global)
   config                      Show the global config file and values
   clear                       Delete this session's mistakes and rules
 
@@ -80,13 +86,14 @@ Project memory (opt-in; rules that worked are kept for the project and loaded in
   memory [on|off]             Show remembered rules for this project, or turn memory on/off (global)
   remember <rN>               Keep a session rule for this project now, without waiting for it to prove itself
   forget <kN|all>             Delete remembered rules for this project
+  audit                       Inspect project CLAUDE.md/AGENTS.md sync state, guardrails, and rule health
   doctor                      Check the installation, state directory and session lookup
   selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
 Rule format: When <situation>, always|never <guidance> because <rationale>.`;
 
 function parseArgs(argv) {
-  const flags = { json: false, all: false, global: false, session: null, limit: 30, key: null };
+  const flags = { json: false, all: false, global: false, proven: false, memory: false, dryRun: false, session: null, limit: 30, key: null };
   const args = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -94,6 +101,8 @@ function parseArgs(argv) {
     else if (a === '--all') flags.all = true;
     else if (a === '--global') flags.global = true;
     else if (a === '--proven') flags.proven = true;
+    else if (a === '--memory') flags.memory = true;
+    else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--session' || a === '-s') flags.session = argv[++i] ?? null;
     else if (a.startsWith('--session=')) flags.session = a.slice(10);
     else if (a === '--limit') flags.limit = Number.parseInt(argv[++i], 10) || 30;
@@ -201,6 +210,7 @@ function reportText(state, settings) {
     `Session ${shortId(state.session_id)} (${state.platform}): ${state.clock.turn} turns, ${state.clock.tool_calls} tool calls, ${state.mistakes.length} mistakes (${MISTAKE_TYPES.filter((t) => counts[t]).map((t) => `${t} ${counts[t]}`).join(', ') || 'none'}).`,
   ];
   if (failedCalls) out.push(`${failedCalls} tool calls failed (${Math.round((100 * failedCalls) / Math.max(1, state.clock.tool_calls))}% of all calls).`);
+  if (state.thrash_alerts) out.push(`Thrash circuit-breaker intervened ${state.thrash_alerts} time${state.thrash_alerts === 1 ? '' : 's'} to pause consecutive failure spirals.`);
 
   const rules = state.rules.filter((r) => ['active', 'proposed', 'retired'].includes(r.status));
   if (rules.length) {
@@ -333,6 +343,39 @@ export function runCli(argv, ctx = {}) {
     saveConfig({ preflight: value });
     return { code: 0, out: `Preflight set to ${value} (global).` };
   }
+  if (cmd === 'stale-guard') {
+    const [value] = args;
+    if (!value) return { code: 0, out: `Stale-edit guard: ${loadConfig().stale_edit_guard !== false ? 'on' : 'off'}` };
+    if (!['on', 'off'].includes(value)) return { code: 2, out: 'Usage: stale-guard <on|off>' };
+    saveConfig({ stale_edit_guard: value === 'on' });
+    return { code: 0, out: `Stale-edit guard set to ${value} (global).` };
+  }
+  if (cmd === 'thrash') {
+    const [value] = args;
+    if (!value) return { code: 0, out: `Thrash breaker threshold: ${loadConfig().thrash_threshold || 'off'}` };
+    if (value === 'off' || value === '0') {
+      saveConfig({ thrash_threshold: 0 });
+      return { code: 0, out: 'Thrash circuit breaker turned off (global).' };
+    }
+    const n = Number.parseInt(value, 10);
+    if (!Number.isInteger(n) || n < 2 || n > 10) return { code: 2, out: 'Usage: thrash <2..10|off>' };
+    saveConfig({ thrash_threshold: n });
+    return { code: 0, out: `Thrash circuit breaker threshold set to ${n} consecutive failures (global).` };
+  }
+  if (cmd === 'audit') {
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const sid = resolveSessionId(flags.session || ctx.sessionId, cwd);
+    const state = sid ? loadState(sid, { cwd, platform: ctx.platform }) : null;
+    const report = auditWorkspace(cwd, state, loadConfig());
+    if (flags.json) return { code: 0, out: JSON.stringify(report, null, 2) };
+    const lines = [
+      `Reflector workspace audit (${report.root}):`,
+      ...report.checks.map((c) => `  ${c.status.padEnd(4)} ${c.name}: ${c.detail}`),
+      `  docs CLAUDE.md: ${report.docs['CLAUDE.md'].exists ? `present (${report.docs['CLAUDE.md'].ruleCount} rules${report.docs['CLAUDE.md'].hasManagedBlock ? ', Reflector managed block' : ''})` : 'not found'}`,
+      `  docs AGENTS.md: ${report.docs['AGENTS.md'].exists ? `present (${report.docs['AGENTS.md'].ruleCount} rules${report.docs['AGENTS.md'].hasManagedBlock ? ', Reflector managed block' : ''})` : 'not found'}`,
+    ];
+    return { code: 0, out: lines.join('\n') };
+  }
 
   const sessionId = resolveSessionId(flags.session || ctx.sessionId, flags.cwd || ctx.cwd);
   if (!sessionId) {
@@ -340,11 +383,11 @@ export function runCli(argv, ctx = {}) {
   }
   const meta = { cwd: ctx.cwd, platform: ctx.platform };
 
-  const readOnly = ['status', 'list', 'stats', 'log', 'export', 'report', 'validate'];
+  const readOnly = ['status', 'list', 'stats', 'log', 'export', 'report', 'validate', 'sync-md'];
   if (readOnly.includes(cmd)) {
     const state = loadState(sessionId, meta);
     const settings = effectiveSettings(state);
-    if (flags.json && cmd !== 'validate') {
+    if (flags.json && !['validate', 'sync-md'].includes(cmd)) {
       return { code: 0, out: JSON.stringify({ settings, ...state }, null, 2) };
     }
     switch (cmd) {
@@ -362,6 +405,28 @@ export function runCli(argv, ctx = {}) {
         return { code: 0, out: exportText(state, flags.proven) };
       case 'report':
         return { code: 0, out: reportText(state, settings) };
+      case 'sync-md': {
+        const cwd = flags.cwd || state.cwd || ctx.cwd || process.cwd();
+        const targetFile = args[0] || 'CLAUDE.md';
+        const sessionRules = activeRules(state)
+          .filter((r) => !flags.proven || ruleVerdict(state, r) === 'worked')
+          .map((r) => r.text);
+        const memoryRules = flags.memory ? loadMemory(cwd).rules.map((k) => k.text) : [];
+        const combined = [...sessionRules, ...memoryRules];
+        if (!combined.length) {
+          return { code: 1, out: flags.proven ? 'No proven rules to sync yet.' : 'No active rules to sync.' };
+        }
+        try {
+          const res = syncRulesToMarkdown({ cwd, file: targetFile, rules: combined, dryRun: flags.dryRun });
+          if (flags.json) return { code: 0, out: JSON.stringify(res, null, 2) };
+          const header = res.dryRun
+            ? `Dry run — ${res.syncedCount} rule(s) ready for ${res.relativePath}${res.skipped.length ? ` (${res.skipped.length} skipped as duplicates/invalid)` : ''}:`
+            : `Synced ${res.syncedCount} rule(s) into ${res.relativePath}${res.changed ? '' : ' (already up to date)'}${res.skipped.length ? ` (${res.skipped.length} skipped)` : ''}.`;
+          return { code: 0, out: res.dryRun ? `${header}\n\n${res.block}` : header };
+        } catch (err) {
+          return { code: 1, out: `Sync failed: ${err.message}` };
+        }
+      }
       case 'validate': {
         const res = validateRule(args.join(' '), { existing: state.rules });
         return {
@@ -471,6 +536,35 @@ export function runCli(argv, ctx = {}) {
         }
         state.settings.mode = value;
         return { code: 0, out: `Mode for this session: ${value}.${value === 'off' ? ' Mistakes are still tracked; no rules are generated.' : ''}` };
+      }
+      case 'import': {
+        const [fileArg] = args;
+        if (!fileArg) return { code: 2, out: 'Usage: import <file> [--memory]' };
+        const cwd = flags.cwd || state.cwd || ctx.cwd || process.cwd();
+        let filePath;
+        try {
+          filePath = resolveTargetFile(cwd, fileArg).filePath;
+        } catch (err) {
+          return { code: 1, out: err.message };
+        }
+        if (!fs.existsSync(filePath)) return { code: 1, out: `File not found: ${fileArg}` };
+        const candidates = extractRulesFromText(fs.readFileSync(filePath, 'utf8'));
+        if (!candidates.length) return { code: 1, out: `No valid Reflector rules found in ${fileArg}.` };
+        let added = 0;
+        let skipped = 0;
+        const cfg = loadConfig();
+        for (const text of candidates) {
+          if (flags.memory) {
+            const res = rememberRule(cwd, { text, session_id: state.session_id }, cfg, { reason: 'import' });
+            if (res.created) added++;
+            else skipped++;
+          } else {
+            const res = addRule(state, text, { source: 'user', settings });
+            if (res.ok) added++;
+            else skipped++;
+          }
+        }
+        return { code: 0, out: `Imported ${added} rule(s) from ${fileArg} into ${flags.memory ? 'project memory' : 'session'}${skipped ? ` (${skipped} skipped as duplicates/invalid)` : ''}.` };
       }
       case 'threshold': {
         if (!args[0]) return { code: 0, out: `Threshold: ${settings.threshold}` };

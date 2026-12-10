@@ -21,6 +21,7 @@ import {
   buildRevisionRequest,
   buildRuleRequest,
   buildWarning,
+  checkThrash,
   confirmAttempts,
   dismissPattern,
   findPattern,
@@ -28,17 +29,19 @@ import {
   markCallFailed,
   markInjected,
   noteCall,
+  noteFileRead,
   noteApplied,
   parseAgentReply,
   pendingPatterns,
   preflightCheck,
   recordMistake,
   reviseRule,
-  ruleForToolCall,
+  rulesForToolCall,
   rulesBlock,
   rulesHash,
   rulesRelevantToPrompt,
   ruleVerdict,
+  staleEditGuard,
 } from './engine.mjs';
 import { runCli } from './cli.mjs';
 import { loadIntoSession, syncSession } from './memory.mjs';
@@ -133,6 +136,7 @@ function userPrompt(input, platform) {
   const result = updateState(input.session_id, meta(input, platform), (state) => {
     const settings = effectiveSettings(state);
     confirmAttempts(state); // a new prompt means the previous turn's retries did not fail
+    state.failure_streak = 0;
     const replyBefore = state.last_reply?.turn === state.clock.turn ? state.last_reply.excerpt : '';
     state.clock.turn += 1;
     const turn = state.clock.turn;
@@ -197,22 +201,32 @@ function preTool(input, platform) {
     state.clock.tool_calls += 1;
     const target = callTargets(input.tool_name, input.tool_input);
     noteCall(state, { id: input.tool_use_id || '', tool: target.tool, head: target.head, files: target.files, command: target.command ? truncate(oneLine(redact(target.command)), 200) : '', summary: summarizeCall(input.tool_name, input.tool_input) });
+    if (target.reads) noteFileRead(state, target.files);
     const settings = effectiveSettings(state);
     const parts = [];
     const preflight = preflightCheck(state, hashInput(input.tool_name, input.tool_input), settings);
+    let blocked = false;
     if (preflight) {
       parts.push(preflight.text);
       state.preflight_warned = input.tool_use_id || `call-${state.clock.tool_calls}`;
+      blocked = Boolean(preflight.block);
+    } else {
+      const guard = staleEditGuard(state, input.tool_name, input.tool_input, settings);
+      if (guard) {
+        parts.push(guard.text);
+        state.preflight_warned = input.tool_use_id || `call-${state.clock.tool_calls}`;
+        blocked = Boolean(guard.block);
+      }
     }
     if (target.changes) state.last_write_call = state.clock.tool_calls;
     if (settings.reminders) {
-      const rule = ruleForToolCall(state, input.tool_name, input.tool_input);
-      if (rule) {
+      const matched = rulesForToolCall(state, input.tool_name, input.tool_input, { max: 2 });
+      for (const { rule } of matched) {
         noteApplied(state, rule, true);
         parts.push(`[Reflector] Rule ${rule.id} applies to this ${input.tool_name} call: "${rule.text}"`);
       }
     }
-    return { text: parts.join('\n\n'), block: Boolean(preflight?.block) };
+    return { text: parts.join('\n\n'), block: blocked };
   });
   if (text.block) {
     return {
@@ -231,10 +245,17 @@ function preTool(input, platform) {
 function postTool(input, platform) {
   const det = detectToolFailure(input);
   if (!det) {
-    // Codex also reports successes: confirm a retry as the fix right away.
+    // Codex also reports successes: confirm a retry as the fix right away and reset failure streak.
     const id = input.tool_use_id;
-    if (id && sessionExists(input.session_id) && loadState(input.session_id).attempts?.some((a) => a.id === id)) {
-      updateState(input.session_id, meta(input, platform), (state) => confirmAttempts(state, { id }));
+    if (sessionExists(input.session_id)) {
+      const current = loadState(input.session_id);
+      const hasAttempt = Boolean(id && current.attempts?.some((a) => a.id === id));
+      if (hasAttempt || (current.failure_streak || 0) > 0) {
+        updateState(input.session_id, meta(input, platform), (state) => {
+          state.failure_streak = 0;
+          if (hasAttempt) confirmAttempts(state, { id });
+        });
+      }
     }
     return null;
   }
@@ -251,18 +272,24 @@ function postTool(input, platform) {
     const { pattern, event, warn } = result;
     // Preflight already told the agent before the call ran; don't repeat it after.
     const identical = result.identical && !(id && state.preflight_warned === id);
-    if (event === 'counted' && (warn || identical)) return buildWarning(state, pattern, { identical });
-    if (event === 'threshold') {
+    const parts = [];
+    if (event === 'counted' && (warn || identical)) parts.push(buildWarning(state, pattern, { identical }));
+    else if (event === 'threshold') {
       const note = identical ? `${buildWarning(state, { ...pattern, warned: false }, { identical: true })}\n\n` : '';
-      return note + buildRuleRequest(state, pattern, settings);
-    }
-    if (event === 'revise') return buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern);
-    if (event === 'recurrence') {
+      parts.push(note + buildRuleRequest(state, pattern, settings));
+    } else if (event === 'revise') {
+      parts.push(buildRevisionRequest(state, findRule(state, pattern.rule_id), pattern));
+    } else if (event === 'recurrence') {
       const rule = findRule(state, pattern.rule_id);
       noteApplied(state, rule, true);
-      return `[Reflector] This failure repeats pattern ${pattern.id}, which rule ${rule.id} is meant to prevent:\n  "${rule.text}"\nApply the rule before retrying.`;
+      parts.push(`[Reflector] This failure repeats pattern ${pattern.id}, which rule ${rule.id} is meant to prevent:\n  "${rule.text}"\nApply the rule before retrying.`);
     }
-    return '';
+    // Only fire thrash breaker when not already issuing a full rule/revision request on this exact call.
+    if (event !== 'threshold' && event !== 'revise') {
+      const thrash = checkThrash(state, settings);
+      if (thrash) parts.push(thrash);
+    }
+    return parts.filter(Boolean).join('\n\n');
   });
   return context(eventName, text);
 }
@@ -309,6 +336,7 @@ function stop(input, platform) {
     const settings = effectiveSettings(state);
     const turn = state.clock.turn;
     confirmAttempts(state);
+    state.failure_streak = 0;
     const { adds, revisions, dismissals } = parseAgentReply(message);
     // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
     const plain = String(message || '')

@@ -23,16 +23,23 @@
 
       <nav class="sidebar-nav" aria-label="Primary sections">
         <button type="button" class="nav-item is-active" data-view="overview" aria-current="page">
-          Overview &amp; Rules
+          <span>Overview &amp; Rules</span>
+          <span class="nav-count mono" id="nav-count-rules">0</span>
         </button>
         <button type="button" class="nav-item" data-view="simulator">
-          Hook Simulator
+          <span>Hook Studio &amp; Trace</span>
+          <span class="nav-count mono" id="nav-count-trace">0</span>
         </button>
-        <button type="button" class="nav-item" data-view="validator">
-          Validator &amp; Memory
+        <button type="button" class="nav-item" data-view="lab">
+          <span>Detection &amp; Rule Lab</span>
+        </button>
+        <button type="button" class="nav-item" data-view="policy">
+          <span>Policy &amp; Memory</span>
+          <span class="nav-count mono" id="nav-count-memory">0</span>
         </button>
         <button type="button" class="nav-item" data-view="diagnostics">
-          Log, Report &amp; CLI
+          <span>Log, Report &amp; CLI</span>
+          <span class="nav-count mono" id="nav-count-mistakes">0</span>
         </button>
       </nav>
 
@@ -43,11 +50,13 @@
           <button type="button" id="btn-new-session" class="btn-secondary">New Session</button>
           <button type="button" id="btn-reset-demo" class="btn-ghost">Reset Demo</button>
         </div>
+        <button type="button" id="btn-delete-session" class="btn-ghost-danger btn-full">Delete Session</button>
       </div>
 
       <div class="sidebar-meta">
         <div class="meta-line">Claude Code &amp; Codex Plugin</div>
         <div class="meta-line" id="sidebar-version">Version 0.5.0 · Zero-dep Node</div>
+        <div class="meta-line">Shortcuts: 1–5 views · / search</div>
       </div>
     </aside>
 
@@ -59,6 +68,7 @@
           <span class="breadcrumb-current" id="topbar-title">Overview &amp; Rules</span>
         </div>
         <div class="topbar-right">
+          <button type="button" id="btn-theme-toggle" class="btn-ghost" aria-label="Switch color theme">Dark Mode</button>
           <button type="button" id="btn-topbar-selftest" class="btn-primary">Run Self-Test</button>
         </div>
       </header>
@@ -66,7 +76,8 @@
       <nav class="mobile-nav" aria-label="Mobile sections">
         <button type="button" class="mobile-tab is-active" data-view="overview">Overview</button>
         <button type="button" class="mobile-tab" data-view="simulator">Hooks</button>
-        <button type="button" class="mobile-tab" data-view="validator">Validator</button>
+        <button type="button" class="mobile-tab" data-view="lab">Lab</button>
+        <button type="button" class="mobile-tab" data-view="policy">Policy</button>
         <button type="button" class="mobile-tab" data-view="diagnostics">Report &amp; CLI</button>
       </nav>
 
@@ -87,7 +98,7 @@
               <h1 id="overview-heading" class="page-heading">Session Overview</h1>
               <p class="page-subtitle" id="session-meta-line">Loading session state...</p>
             </div>
-            <div class="toolbar-controls" aria-label="Session settings">
+            <div class="toolbar-controls" aria-label="Session controls">
               <label class="inline-field">
                 <span>Mode</span>
                 <select id="setting-mode" class="select-compact" aria-label="Rule generation mode">
@@ -113,18 +124,17 @@
                   <option value="off">off</option>
                 </select>
               </label>
-              <button type="button" id="btn-clear-session" class="btn-ghost-danger">Clear Session</button>
+              <button type="button" id="btn-open-record" class="btn-secondary">Record Mistake</button>
+              <button type="button" id="btn-export-json" class="btn-ghost">Export JSON</button>
+              <button type="button" id="btn-clear-session" class="btn-ghost-danger">Clear</button>
             </div>
           </div>
 
           <div class="kpi-strip" aria-label="Session metrics">
             <div class="kpi-cell">
-              <span class="kpi-label">Turns</span>
-              <span class="kpi-value mono" id="kpi-turns">0</span>
-            </div>
-            <div class="kpi-cell">
               <span class="kpi-label">Tool Calls</span>
               <span class="kpi-value mono" id="kpi-calls">0</span>
+              <span class="kpi-detail" id="kpi-calls-detail">0 turns · 0% failed</span>
             </div>
             <div class="kpi-cell">
               <span class="kpi-label">Mistakes Logged</span>
@@ -134,7 +144,12 @@
             <div class="kpi-cell">
               <span class="kpi-label">Active Rules</span>
               <span class="kpi-value mono" id="kpi-rules">0</span>
-              <span class="kpi-detail" id="kpi-rules-detail">0 proposed · 0 patterns tracking</span>
+              <span class="kpi-detail" id="kpi-rules-detail">0 proposed · 0 tracking</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Learned Fixes</span>
+              <span class="kpi-value mono" id="kpi-fixes">0</span>
+              <span class="kpi-detail" id="kpi-fixes-detail">0 pending rule requests</span>
             </div>
           </div>
 
@@ -142,12 +157,16 @@
             <div class="block-header">
               <div>
                 <h2 class="block-title">Session Rules</h2>
-                <p class="block-subtitle">Validated rules injected before matching tool calls and prompts.</p>
+                <p class="block-subtitle">Click any rule row to inspect derived triggers, effectiveness metrics, and revision history.</p>
               </div>
-              <label class="checkbox-label">
-                <input type="checkbox" id="toggle-all-rules" />
-                <span>Show removed &amp; retired</span>
-              </label>
+              <div class="inline-actions">
+                <label class="sr-only" for="input-rule-search">Filter rules</label>
+                <input id="input-rule-search" type="search" class="text-input search-compact" placeholder="Filter rules..." />
+                <label class="checkbox-label">
+                  <input type="checkbox" id="toggle-all-rules" />
+                  <span>Show all statuses</span>
+                </label>
+              </div>
             </div>
             <div id="rules-container"></div>
           </div>
@@ -156,7 +175,7 @@
             <div class="block-header">
               <div>
                 <h2 class="block-title">Add Rule Manually</h2>
-                <p class="block-subtitle">Format: <code class="inline-code">When &lt;situation&gt;, always|never &lt;guidance&gt; because &lt;rationale&gt;.</code></p>
+                <p class="block-subtitle">Validated live against <code class="inline-code">validateRule()</code> before saving. Format: <code class="inline-code">When &lt;situation&gt;, always|never &lt;guidance&gt; because &lt;rationale&gt;.</code></p>
               </div>
             </div>
             <form id="form-add-rule" class="rule-form" novalidate>
@@ -177,45 +196,72 @@
             <div class="block-header">
               <div>
                 <h2 class="block-title">Tracked Mistake Patterns</h2>
-                <p class="block-subtitle">Repeated failures and corrections grouped by fingerprint. Reaching threshold requests a rule.</p>
+                <p class="block-subtitle">Grouped by tool, command, and normalized error fingerprint. Patterns with a confirmed fix include an evidence-backed draft rule.</p>
               </div>
             </div>
             <div id="patterns-container"></div>
           </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Learned Fixes</h2>
+                <p class="block-subtitle">Successful retries captured automatically across turns, including intervening recovery calls.</p>
+              </div>
+            </div>
+            <div id="fixes-container"></div>
+          </div>
         </section>
 
-        <!-- VIEW 2: HOOK SIMULATOR -->
+        <!-- VIEW 2: HOOK STUDIO & TRACE -->
         <section id="view-simulator" class="view-panel" aria-labelledby="simulator-heading" hidden>
           <div class="section-header-row">
             <div>
-              <h1 id="simulator-heading" class="page-heading">Hook Simulator</h1>
-              <p class="page-subtitle">Dispatch real Claude Code or Codex hook payloads into <code class="inline-code">runHook()</code> and inspect the exact injected context.</p>
+              <h1 id="simulator-heading" class="page-heading">Hook Studio &amp; Event Trace</h1>
+              <p class="page-subtitle">Run multi-step lifecycle playbooks or dispatch custom Claude Code / Codex payloads into <code class="inline-code">runHook()</code>.</p>
+            </div>
+            <div class="toolbar-controls">
+              <label class="inline-field">
+                <span>Playbook Platform</span>
+                <select id="playbook-platform" class="select-compact" aria-label="Playbook platform">
+                  <option value="claude">claude</option>
+                  <option value="codex">codex</option>
+                </select>
+              </label>
             </div>
           </div>
 
           <div class="content-block">
             <div class="block-header">
               <div>
-                <h2 class="block-title">Quick Scenarios</h2>
-                <p class="block-subtitle">Run common agent events against the current session to observe warnings, rule requests, and preflight checks.</p>
+                <h2 class="block-title">End-to-End Lifecycle Playbooks</h2>
+                <p class="block-subtitle">Execute complete multi-hook sequences against the active session to test Reflector's core loops.</p>
               </div>
             </div>
             <div class="preset-grid">
-              <button type="button" class="preset-btn" data-preset="edit-fail">
-                <span class="preset-title">Trigger Edit tool failure</span>
-                <span class="preset-desc">Fires PreToolUse + PostToolUseFailure for Edit on src/routes.ts</span>
+              <button type="button" class="preset-btn" data-playbook="edit-threshold-and-save">
+                <span class="preset-title">Edit Failure -&gt; Auto-Rule -&gt; Reminder</span>
+                <span class="preset-desc">Triggers Edit failure to hit threshold, saves rule from Stop reply, and fires PreToolUse reminder.</span>
               </button>
-              <button type="button" class="preset-btn" data-preset="save-edit-rule">
-                <span class="preset-title">Save rule via Stop reply</span>
-                <span class="preset-desc">Parses Adding rule [p2] from last_assistant_message</span>
+              <button type="button" class="preset-btn" data-playbook="correction-and-ack">
+                <span class="preset-title">Correction + Agent Acknowledgement</span>
+                <span class="preset-desc">Captures "You're right, my mistake" on Stop, then boosts count via "for the third time".</span>
               </button>
-              <button type="button" class="preset-btn" data-preset="user-correction">
-                <span class="preset-title">Send user correction</span>
-                <span class="preset-desc">Submits "No, I already told you to use tabs instead of spaces"</span>
+              <button type="button" class="preset-btn" data-playbook="compaction-and-subagent">
+                <span class="preset-title">Compaction &amp; Subagent Handoff</span>
+                <span class="preset-desc">Restores rules on compact, propagates to SubagentStart, and ignores subagent prompts.</span>
               </button>
-              <button type="button" class="preset-btn" data-preset="preflight-retry">
-                <span class="preset-title">Blind retry preflight check</span>
-                <span class="preset-desc">Re-runs the exact failing Edit call in PreToolUse to trigger warning</span>
+              <button type="button" class="preset-btn" data-playbook="preflight-blind-retry">
+                <span class="preset-title">Blind Retry Preflight Guard</span>
+                <span class="preset-desc">Repeats identical failing tsc call with no file writes to verify preflight warn/block.</span>
+              </button>
+              <button type="button" class="preset-btn" data-playbook="stale-edit-and-thrash">
+                <span class="preset-title">Stale-Edit Guard &amp; Thrash Breaker</span>
+                <span class="preset-desc">Catches unread Edit retry with new old_string, then triggers circuit breaker on 3 consecutive failures.</span>
+              </button>
+              <button type="button" class="preset-btn" data-playbook="env-recovery-draft">
+                <span class="preset-title">Env-Var Recovery -&gt; Draft Rule</span>
+                <span class="preset-desc">Fails npm test without NODE_ENV, recovers with NODE_ENV=test, and synthesizes a validated draft rule.</span>
               </button>
             </div>
           </div>
@@ -223,7 +269,7 @@
           <div class="two-col-split">
             <div class="content-block">
               <div class="block-header">
-                <h2 class="block-title">Dispatch Custom Hook</h2>
+                <h2 class="block-title">Custom Hook Composer</h2>
               </div>
               <form id="form-hook-dispatch" class="stack-form">
                 <div class="form-row-2">
@@ -248,7 +294,7 @@
                 </div>
                 <div class="form-field">
                   <label class="field-label" for="hook-payload">Payload JSON</label>
-                  <textarea id="hook-payload" class="code-textarea mono" rows="10" spellcheck="false"></textarea>
+                  <textarea id="hook-payload" class="code-textarea mono" rows="9" spellcheck="false"></textarea>
                 </div>
                 <div class="form-actions">
                   <button type="submit" class="btn-primary">Dispatch Hook</button>
@@ -259,29 +305,40 @@
 
             <div class="content-block">
               <div class="block-header">
-                <h2 class="block-title">Hook Output</h2>
-                <span class="muted-meta" id="hook-output-meta">No hook dispatched yet</span>
+                <h2 class="block-title">Hook Output Inspector</h2>
+                <span class="muted-meta mono" id="hook-output-meta">Ready</span>
               </div>
               <div id="hook-context-preview" class="output-summary" hidden></div>
-              <pre id="hook-output-json" class="code-block mono">Select a quick scenario or dispatch a custom hook payload to view Reflector's stdout JSON response.</pre>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW 3: VALIDATOR & MEMORY -->
-        <section id="view-validator" class="view-panel" aria-labelledby="validator-heading" hidden>
-          <div class="section-header-row">
-            <div>
-              <h1 id="validator-heading" class="page-heading">Rule Validator &amp; Project Memory</h1>
-              <p class="page-subtitle">Test candidate rules against <code class="inline-code">validateRule()</code> and manage opt-in cross-session memory.</p>
+              <pre id="hook-output-json" class="code-block mono">Run a lifecycle playbook, dispatch a custom hook, or click any row in the Event Trace below to inspect Reflector's exact JSON output.</pre>
             </div>
           </div>
 
           <div class="content-block">
             <div class="block-header">
               <div>
-                <h2 class="block-title">Live Rule Validator</h2>
-                <p class="block-subtitle">Checks format, length, specificity, safety guardrails, duplicates, contradictions, and derived triggers.</p>
+                <h2 class="block-title">Session Event Trace</h2>
+                <p class="block-subtitle">Chronological record of hooks executed in this session. Click a row to load its input and output into the inspector.</p>
+              </div>
+              <button type="button" id="btn-clear-trace" class="btn-ghost">Clear Trace</button>
+            </div>
+            <div id="trace-container"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: DETECTION & RULE LAB -->
+        <section id="view-lab" class="view-panel" aria-labelledby="lab-heading" hidden>
+          <div class="section-header-row">
+            <div>
+              <h1 id="lab-heading" class="page-heading">Detection &amp; Rule Lab</h1>
+              <p class="page-subtitle">Read-only dry-run diagnostics against Reflector's real rule validator, trigger matcher, and mistake classifiers.</p>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Rule Validator &amp; Trigger Extractor</h2>
+                <p class="block-subtitle">Verifies format, specificity, length, safety guardrails, duplicates, contradictions, and extracted triggers.</p>
               </div>
             </div>
             <form id="form-validate-rule" class="stack-form">
@@ -291,13 +348,15 @@
                   id="input-validate-rule"
                   class="code-textarea"
                   rows="3"
-                  placeholder='When editing TypeScript files in `src/api/`, always run `npm run check` before committing because type mismatches break production builds.'
+                  placeholder='When editing TypeScript files in `src/api/`, always run `npm run check` before committing because syntax errors break CI.'
                 ></textarea>
               </div>
               <div class="form-actions">
                 <button type="submit" class="btn-primary">Validate Rule</button>
-                <button type="button" id="btn-sample-valid" class="btn-secondary">Load Valid Example</button>
-                <button type="button" id="btn-sample-invalid" class="btn-ghost">Load Vague Example</button>
+                <button type="button" id="btn-adopt-validated" class="btn-secondary" hidden>Add to Active Session</button>
+                <button type="button" id="btn-sample-valid" class="btn-secondary">Valid Example</button>
+                <button type="button" id="btn-sample-invalid" class="btn-ghost">Vague Example</button>
+                <button type="button" id="btn-sample-unsafe" class="btn-ghost">Unsafe Example</button>
               </div>
             </form>
             <div id="validator-results" class="validator-results" hidden></div>
@@ -306,7 +365,169 @@
           <div class="content-block">
             <div class="block-header">
               <div>
-                <h2 class="block-title">Project Memory</h2>
+                <h2 class="block-title">Dry-Run Detection &amp; Trigger Debugger</h2>
+                <p class="block-subtitle">Test how Reflector classifies a prompt, matches an upcoming tool call, or detects an agent acknowledgement without mutating session state.</p>
+              </div>
+              <div class="segmented-control" role="tablist" aria-label="Dry-run inspector mode">
+                <button type="button" role="tab" aria-selected="true" class="seg-btn is-active" data-inspect-tab="prompt">Prompt Correction</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-btn" data-inspect-tab="tool">Tool Call &amp; Preflight</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-btn" data-inspect-tab="reply">Agent Acknowledgement</button>
+              </div>
+            </div>
+
+            <div class="two-col-split">
+              <div>
+                <form id="form-inspect-prompt" class="stack-form">
+                  <div class="form-field">
+                    <label class="field-label" for="inspect-prompt-input">Simulated User Prompt</label>
+                    <textarea id="inspect-prompt-input" class="code-textarea" rows="4">No, I already told you for the third time to run pytest from the backend directory!</textarea>
+                  </div>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary">Analyze Prompt</button>
+                    <button type="button" id="btn-inspect-neutral" class="btn-ghost">Test Neutral Message</button>
+                  </div>
+                </form>
+
+                <form id="form-inspect-tool" class="stack-form" hidden>
+                  <div class="form-row-2">
+                    <div class="form-field">
+                      <label class="field-label" for="inspect-tool-name">Tool Name</label>
+                      <select id="inspect-tool-name" class="select-input">
+                        <option value="Bash">Bash</option>
+                        <option value="Edit">Edit</option>
+                        <option value="Write">Write</option>
+                        <option value="Read">Read</option>
+                      </select>
+                    </div>
+                    <div class="form-field">
+                      <label class="field-label" for="inspect-tool-target">Command or File Path</label>
+                      <input id="inspect-tool-target" type="text" class="text-input mono" value="pytest -q tests" />
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label class="field-label" for="inspect-tool-error">Optional Error Output (to test failure classifier)</label>
+                    <textarea id="inspect-tool-error" class="code-textarea mono" rows="3" placeholder="e.g. ModuleNotFoundError: No module named 'app'"></textarea>
+                  </div>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary">Evaluate Tool Call</button>
+                  </div>
+                </form>
+
+                <form id="form-inspect-reply" class="stack-form" hidden>
+                  <div class="form-field">
+                    <label class="field-label" for="inspect-reply-prompt">Previous User Prompt</label>
+                    <input id="inspect-reply-prompt" type="text" class="text-input" value="Use tabs instead of spaces in this file." />
+                  </div>
+                  <div class="form-field">
+                    <label class="field-label" for="inspect-reply-text">Assistant Reply Opening</label>
+                    <textarea id="inspect-reply-text" class="code-textarea" rows="3">You're right, my mistake — I forgot you asked for tabs. Let me update the indentation now.</textarea>
+                  </div>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary">Check Acknowledgement</button>
+                  </div>
+                </form>
+              </div>
+
+              <div>
+                <div id="inspect-results" class="validator-results">
+                  <div class="muted-meta">Run an analysis on the left to inspect exact scores, signals, matched rules, and preflight decisions.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: POLICY & PROJECT MEMORY -->
+        <section id="view-policy" class="view-panel" aria-labelledby="policy-heading" hidden>
+          <div class="section-header-row">
+            <div>
+              <h1 id="policy-heading" class="page-heading">Global Policy &amp; Project Memory</h1>
+              <p class="page-subtitle" id="config-path-line">Global defaults stored in config.json.</p>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Global Engine Defaults</h2>
+                <p class="block-subtitle">Applied to every new session unless overridden per session or via environment variables.</p>
+              </div>
+            </div>
+            <form id="form-global-config" class="stack-form">
+              <div class="config-grid">
+                <div class="form-field">
+                  <label class="field-label" for="cfg-mode">Default Mode</label>
+                  <select id="cfg-mode" class="select-input">
+                    <option value="auto">auto (activate immediately)</option>
+                    <option value="confirm">confirm (require approval)</option>
+                    <option value="off">off (track only)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-threshold">Default Threshold (2–20)</label>
+                  <input id="cfg-threshold" type="number" min="2" max="20" class="text-input mono" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-preflight">Preflight Guard</label>
+                  <select id="cfg-preflight" class="select-input">
+                    <option value="warn">warn</option>
+                    <option value="block">block</option>
+                    <option value="off">off</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-max-rules">Max Active Rules (1–50)</label>
+                  <input id="cfg-max-rules" type="number" min="1" max="50" class="text-input mono" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-ttl-hours">Session TTL (hours)</label>
+                  <input id="cfg-ttl-hours" type="number" min="1" max="720" class="text-input mono" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-memory-max">Memory Cap (rules/project)</label>
+                  <input id="cfg-memory-max" type="number" min="1" max="100" class="text-input mono" />
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="cfg-thrash">Thrash Breaker (0=off, 2–10)</label>
+                  <input id="cfg-thrash" type="number" min="0" max="10" class="text-input mono" />
+                </div>
+              </div>
+
+              <div class="inline-actions">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="cfg-reminders" />
+                  <span>Inject specificity-ranked rule reminders before matching tool calls (PreToolUse)</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="cfg-stale-guard" />
+                  <span>Stale-edit guard: warn/block re-editing a failed file until Read is called</span>
+                </label>
+              </div>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Mistake Type</th>
+                      <th>Description</th>
+                      <th>Track</th>
+                      <th>Type Threshold Override</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cfg-types-body"></tbody>
+                </table>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">Save Global Policy</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Opt-In Project Memory</h2>
                 <p class="block-subtitle" id="memory-meta-line">Off by default. Proven rules carry over to new sessions in this repository.</p>
               </div>
               <div class="inline-actions">
@@ -316,14 +537,82 @@
             </div>
             <div id="memory-container"></div>
           </div>
+
+          <div class="two-col-split">
+            <div class="content-block">
+              <div class="block-header">
+                <div>
+                  <h2 class="block-title">CLAUDE.md / AGENTS.md Sync</h2>
+                  <p class="block-subtitle" id="sync-audit-meta">Graduates proven rules into managed markers without overwriting manual guidelines.</p>
+                </div>
+              </div>
+              <form id="form-sync-md" class="stack-form">
+                <div class="form-row-2">
+                  <div class="form-field">
+                    <label class="field-label" for="sync-target-file">Target File</label>
+                    <select id="sync-target-file" class="select-input">
+                      <option value="CLAUDE.md">CLAUDE.md</option>
+                      <option value="AGENTS.md">AGENTS.md</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label class="field-label" for="sync-scope">Rule Selection</label>
+                    <select id="sync-scope" class="select-input">
+                      <option value="proven">Proven rules only (verdict: worked)</option>
+                      <option value="active">All active session rules</option>
+                      <option value="all_with_memory">Active + Project Memory rules</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button type="button" id="btn-sync-preview" class="btn-secondary">Preview Sync (Dry Run)</button>
+                  <button type="submit" class="btn-primary">Write Managed Block</button>
+                </div>
+              </form>
+              <div id="sync-preview-status" class="inline-feedback" aria-live="polite"></div>
+              <pre id="sync-preview-block" class="code-block mono" hidden></pre>
+            </div>
+
+            <div class="content-block">
+              <div class="block-header">
+                <div>
+                  <h2 class="block-title">Import Rule Pack</h2>
+                  <p class="block-subtitle">Paste Markdown bullets or a JSON array of Reflector rules; every rule is validated and deduplicated before saving.</p>
+                </div>
+              </div>
+              <form id="form-import-rules" class="stack-form">
+                <div class="form-field">
+                  <label class="field-label" for="import-target">Import Destination</label>
+                  <select id="import-target" class="select-input">
+                    <option value="session">Active Session Rules</option>
+                    <option value="memory">Project Memory (cross-session)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="import-text">Rules (Markdown or JSON)</label>
+                  <textarea
+                    id="import-text"
+                    class="code-textarea mono"
+                    rows="5"
+                    placeholder="- When running `npm run build`, always run `npm run lint` first because syntax errors fail CI."
+                  ></textarea>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Validate &amp; Import</button>
+                  <button type="button" id="btn-import-sample" class="btn-ghost">Load Sample Pack</button>
+                </div>
+              </form>
+              <div id="import-feedback" class="inline-feedback" aria-live="polite"></div>
+            </div>
+          </div>
         </section>
 
-        <!-- VIEW 4: LOG, REPORT & CLI -->
+        <!-- VIEW 5: LOG, REPORT & CLI -->
         <section id="view-diagnostics" class="view-panel" aria-labelledby="diagnostics-heading" hidden>
           <div class="section-header-row">
             <div>
-              <h1 id="diagnostics-heading" class="page-heading">Mistake Log, Report &amp; Diagnostics</h1>
-              <p class="page-subtitle">Inspect recorded mistakes, export Markdown rules for <code class="inline-code">CLAUDE.md</code> / <code class="inline-code">AGENTS.md</code>, or run CLI commands.</p>
+              <h1 id="diagnostics-heading" class="page-heading">Mistake Log, Report &amp; CLI</h1>
+              <p class="page-subtitle">Audit every logged mistake, export Markdown rules for <code class="inline-code">CLAUDE.md</code> / <code class="inline-code">AGENTS.md</code>, and run Reflector CLI commands.</p>
             </div>
           </div>
 
@@ -332,12 +621,16 @@
               <div>
                 <h2 class="block-title">Session Mistake Log</h2>
               </div>
-              <div class="segmented-control" role="group" aria-label="Filter mistakes by type">
-                <button type="button" class="seg-btn is-active" data-mistake-filter="all">All</button>
-                <button type="button" class="seg-btn" data-mistake-filter="tool_usage">tool_usage</button>
-                <button type="button" class="seg-btn" data-mistake-filter="code">code</button>
-                <button type="button" class="seg-btn" data-mistake-filter="reasoning">reasoning</button>
-                <button type="button" class="seg-btn" data-mistake-filter="recall">recall</button>
+              <div class="inline-actions">
+                <label class="sr-only" for="input-mistake-search">Search mistake log</label>
+                <input id="input-mistake-search" type="search" class="text-input search-compact" placeholder="Search mistakes..." />
+                <div class="segmented-control seg-inline" role="group" aria-label="Filter mistakes by type">
+                  <button type="button" class="seg-btn is-active" data-mistake-filter="all">All</button>
+                  <button type="button" class="seg-btn" data-mistake-filter="tool_usage">tool_usage</button>
+                  <button type="button" class="seg-btn" data-mistake-filter="code">code</button>
+                  <button type="button" class="seg-btn" data-mistake-filter="reasoning">reasoning</button>
+                  <button type="button" class="seg-btn" data-mistake-filter="recall">recall</button>
+                </div>
               </div>
             </div>
             <div id="mistakes-container"></div>
@@ -347,7 +640,10 @@
             <div class="content-block">
               <div class="block-header">
                 <h2 class="block-title">Report &amp; Markdown Export</h2>
-                <button type="button" id="btn-copy-markdown" class="btn-secondary">Copy Markdown</button>
+                <div class="inline-actions">
+                  <button type="button" id="btn-copy-markdown" class="btn-secondary">Copy</button>
+                  <button type="button" id="btn-download-markdown" class="btn-ghost">Download .md</button>
+                </div>
               </div>
               <div class="segmented-control" role="tablist" aria-label="Export format">
                 <button type="button" role="tab" aria-selected="true" class="seg-btn is-active" data-export-tab="report">Session Report</button>
@@ -359,12 +655,22 @@
 
             <div class="content-block">
               <div class="block-header">
-                <h2 class="block-title">CLI &amp; Self-Test Runner</h2>
+                <h2 class="block-title">Interactive CLI &amp; Self-Test</h2>
               </div>
               <div class="inline-actions block-actions-gap">
-                <button type="button" id="btn-selftest-claude" class="btn-primary">Run Claude Self-Test</button>
-                <button type="button" id="btn-selftest-codex" class="btn-secondary">Run Codex Self-Test</button>
-                <button type="button" id="btn-run-doctor" class="btn-ghost">Run Doctor</button>
+                <button type="button" id="btn-selftest-claude" class="btn-primary">Claude Self-Test</button>
+                <button type="button" id="btn-selftest-codex" class="btn-secondary">Codex Self-Test</button>
+                <button type="button" id="btn-run-doctor" class="btn-ghost">Doctor</button>
+              </div>
+              <div class="quick-cmd-row" role="group" aria-label="Quick CLI commands">
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="status">status</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="stats">stats</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="list --all">list --all</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="config">config</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="memory">memory</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="audit">audit</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="sync-md --dry-run">sync-md --dry-run</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="help">help</button>
               </div>
               <form id="form-cli" class="cli-form">
                 <label class="sr-only" for="input-cli">Reflector CLI command</label>
@@ -373,8 +679,9 @@
                   id="input-cli"
                   type="text"
                   class="text-input mono"
-                  placeholder="status | stats | list --all | config | help"
+                  placeholder="status | stats | list --all | config | help (Up/Down history)"
                   value="status"
+                  autocomplete="off"
                 />
                 <button type="submit" class="btn-secondary">Run</button>
               </form>
@@ -387,9 +694,82 @@
     </div>
   </div>
 
+  <!-- Rule Inspector Drawer -->
+  <div id="inspector-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="rule-drawer" class="inspector-drawer" aria-label="Rule Inspector" hidden>
+    <div class="drawer-header">
+      <div>
+        <div class="muted-meta mono" id="drawer-rule-id">r1</div>
+        <h2 class="block-title" id="drawer-title">Rule Inspector</h2>
+      </div>
+      <button type="button" id="btn-close-drawer" class="btn-ghost" aria-label="Close rule inspector">Close</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- New Session Modal -->
+  <dialog id="session-dialog" class="modal-dialog" aria-labelledby="session-dialog-title">
+    <form id="form-new-session" class="modal-form">
+      <div class="modal-header">
+        <h2 id="session-dialog-title" class="block-title">Create New Session</h2>
+        <button type="button" id="btn-close-session-dialog" class="btn-ghost" aria-label="Close new session dialog">Close</button>
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="input-session-id">Session ID (optional)</label>
+        <input id="input-session-id" type="text" class="text-input mono" placeholder="e.g. sprint-42-api" />
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="input-session-platform">Platform</label>
+        <select id="input-session-platform" class="select-input">
+          <option value="claude">claude (Claude Code)</option>
+          <option value="codex">codex (Codex CLI)</option>
+        </select>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-session-dialog" class="btn-secondary">Cancel</button>
+        <button type="submit" class="btn-primary">Create Session</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Record Mistake Modal -->
+  <dialog id="record-dialog" class="modal-dialog" aria-labelledby="record-dialog-title">
+    <form id="form-record-mistake" class="modal-form">
+      <div class="modal-header">
+        <h2 id="record-dialog-title" class="block-title">Record Mistake Manually</h2>
+        <button type="button" id="btn-close-record" class="btn-ghost" aria-label="Close record dialog">Close</button>
+      </div>
+      <p class="block-subtitle">Log a mistake that hooks cannot automatically observe (maps to <code class="inline-code">/reflector record</code>).</p>
+      <div class="form-row-2">
+        <div class="form-field">
+          <label class="field-label" for="record-type">Mistake Type</label>
+          <select id="record-type" class="select-input">
+            <option value="reasoning">reasoning</option>
+            <option value="recall">recall</option>
+            <option value="code">code</option>
+            <option value="tool_usage">tool_usage</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="field-label" for="record-key">Grouping Key (optional)</label>
+          <input id="record-key" type="text" class="text-input mono" placeholder="e.g. api-naming" />
+        </div>
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="record-description">What went wrong</label>
+        <textarea id="record-description" class="code-textarea" rows="3" required placeholder="e.g. Returned snake_case fields instead of camelCase in the user settings endpoint."></textarea>
+      </div>
+      <div id="record-feedback" class="inline-feedback" aria-live="polite"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-record" class="btn-secondary">Cancel</button>
+        <button type="submit" class="btn-primary">Record Mistake</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Revise Rule Modal -->
   <dialog id="revise-dialog" class="modal-dialog" aria-labelledby="revise-dialog-title">
-    <form id="form-revise-rule" method="dialog" class="modal-form">
+    <form id="form-revise-rule" class="modal-form">
       <div class="modal-header">
         <h2 id="revise-dialog-title" class="block-title">Revise Rule</h2>
         <button type="button" id="btn-close-revise" class="btn-ghost" aria-label="Close revise dialog">Close</button>

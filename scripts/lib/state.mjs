@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   thresholds: {}, // per-type overrides, e.g. { "recall": 2 } because the user had to repeat themselves
   reminders: true, // inject a matching rule right before a tool call it applies to
   preflight: 'warn', // before re-running a call that already failed identically: warn | block | off
+  stale_edit_guard: true, // warn/block re-editing a file after an edit failure until it is Read again
+  thrash_threshold: 3, // consecutive tool failures before injecting a strategy pause (0 = off)
   max_rules: 12, // active rules per session; oldest auto rules are retired beyond this
   ttl_hours: 72, // session files older than this are pruned at session start
   memory: 'off', // 'project': keep rules that worked for this project and load them into new sessions
@@ -199,6 +201,11 @@ export function newState(sessionId, meta = {}) {
     next_id: { m: 1, p: 1, r: 1 },
     recent_calls: [], // last tool calls: { id, call, turn, tool, summary, key }
     failed_calls: {}, // input hash -> { count, call, turn, type, pattern_id, error, summary }
+    files_read: {}, // normalized file path -> tool_call index of last Read
+    edit_failures: {}, // normalized file path -> { call, turn, count, subtype, error }
+    failure_streak: 0, // consecutive tool failures in current turn
+    thrash_alerts: 0, // total circuit-breaker strategy pauses fired
+    last_thrash_call: -99,
     last_write_call: 0, // tool-call index of the last file write, to spot reruns with nothing changed
     last_prompt: { turn: -1, text: '', detected: false },
     attempts: [], // retries of a failed call, confirmed as fixes when they do not fail
@@ -275,6 +282,20 @@ export function saveState(state) {
       .sort((a, b) => state.failed_calls[a].call - state.failed_calls[b].call)
       .slice(0, hashes.length - 100)
       .forEach((h) => delete state.failed_calls[h]);
+  }
+  const readFiles = Object.keys(state.files_read || {});
+  if (readFiles.length > 120) {
+    readFiles
+      .sort((a, b) => state.files_read[a] - state.files_read[b])
+      .slice(0, readFiles.length - 120)
+      .forEach((f) => delete state.files_read[f]);
+  }
+  const editFails = Object.keys(state.edit_failures || {});
+  if (editFails.length > 60) {
+    editFails
+      .sort((a, b) => state.edit_failures[a].call - state.edit_failures[b].call)
+      .slice(0, editFails.length - 60)
+      .forEach((f) => delete state.edit_failures[f]);
   }
   writeJsonAtomic(sessionPath(state.session_id), state);
 }

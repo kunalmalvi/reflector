@@ -101,6 +101,18 @@ const LANGUAGE_EXTENSIONS = {
   dockerfile: ['dockerfile'], elixir: ['ex', 'exs'], scala: ['scala'], dart: ['dart'], lua: ['lua'],
 };
 const KNOWN_TOOLS = ['edit', 'multiedit', 'write', 'read', 'grep', 'glob', 'webfetch', 'websearch', 'notebookedit', 'apply_patch'];
+const NATURAL_CLI_TWO_WORD = [
+  'git push', 'git commit', 'git merge', 'git rebase', 'git checkout', 'git switch', 'git reset',
+  'npm run', 'npm test', 'npm install', 'npm ci', 'pnpm test', 'pnpm run', 'pnpm install', 'yarn test', 'yarn add',
+  'cargo test', 'cargo build', 'cargo check', 'go test', 'go build', 'docker compose', 'docker build',
+  'uv run', 'uv sync', 'poetry run', 'bundle exec', 'npx tsc', 'npx jest', 'npx vitest',
+];
+const NATURAL_CLI_SINGLE = [
+  'pytest', 'vitest', 'jest', 'mocha', 'tsc', 'eslint', 'ruff', 'prettier', 'biome', 'mypy', 'pyright',
+  'cargo', 'docker', 'kubectl', 'terraform', 'gradle', 'mvn', 'prisma', 'alembic', 'playwright', 'cypress',
+  'rg', 'fd', 'psql', 'sqlite3', 'curl', 'python3', 'python', 'pip', 'pip3', 'uv', 'poetry', 'pnpm', 'yarn', 'bun', 'deno', 'make', 'cmake',
+];
+const CLI_ALIASES = { ripgrep: 'rg', typescript: null };
 
 // Terms used to decide when a rule is relevant (prompt overlap or an upcoming tool call).
 export function ruleTriggers(parsed, pattern) {
@@ -123,6 +135,18 @@ export function ruleTriggers(parsed, pattern) {
     }
     const head = code.split(/\s+/).slice(0, 2).join(' ').toLowerCase();
     if (head && !KNOWN_TOOLS.includes(head)) commandHeads.push(head);
+  }
+  // Extract common CLI tools even when written without backticks so PreToolUse reminders fire reliably.
+  const withoutBackticks = lower.replace(/`[^`]*`/g, ' ');
+  for (const pair of NATURAL_CLI_TWO_WORD) {
+    if (new RegExp(`\\b${pair.replace(/\s+/g, '\\s+')}\\b`).test(withoutBackticks)) commandHeads.push(pair);
+  }
+  for (const exe of NATURAL_CLI_SINGLE) {
+    if (commandHeads.some((h) => h === exe || h.startsWith(`${exe} `))) continue;
+    if (new RegExp(`\\b${exe}\\b`).test(withoutBackticks)) commandHeads.push(exe);
+  }
+  for (const [alias, target] of Object.entries(CLI_ALIASES)) {
+    if (target && new RegExp(`\\b${alias}\\b`).test(withoutBackticks)) commandHeads.push(target);
   }
   for (const m of lower.matchAll(/(?:^|[\s(])\*?\.([a-z0-9]{1,6})\b/g)) extensions.add(m[1]);
   for (const [lang, exts] of Object.entries(LANGUAGE_EXTENSIONS)) {

@@ -182,6 +182,24 @@ export function recordMistake(state, det, settings) {
     pattern.warned = true;
     warn = true;
   }
+  if (det.source === 'tool') {
+    state.failure_streak = (state.failure_streak || 0) + 1;
+    if (['edit_mismatch', 'stale_file', 'read_before_edit', 'ambiguous_edit'].includes(det.subtype) && det.files?.length) {
+      state.edit_failures = state.edit_failures || {};
+      for (const f of det.files) {
+        const key = normalizeFileKey(f);
+        if (!key) continue;
+        const prevEdit = state.edit_failures[key];
+        state.edit_failures[key] = {
+          call: state.clock.tool_calls,
+          turn,
+          count: (prevEdit?.count || 0) + 1,
+          subtype: det.subtype,
+          error: det.error || '',
+        };
+      }
+    }
+  }
   if (det.source === 'tool' && det.input_hash) {
     const prev = state.failed_calls[det.input_hash];
     state.failed_calls[det.input_hash] = {
@@ -195,6 +213,61 @@ export function recordMistake(state, det, settings) {
     };
   }
   return { mistake, pattern, event, warn, identical };
+}
+
+function normalizeFileKey(f) {
+  return String(f || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+export function noteFileRead(state, files = []) {
+  if (!files?.length) return;
+  state.files_read = state.files_read || {};
+  for (const f of files) {
+    const key = normalizeFileKey(f);
+    if (key) state.files_read[key] = state.clock.tool_calls;
+  }
+}
+
+// Guard against blindly re-editing a file that already failed an edit without reading it fresh first.
+export function staleEditGuard(state, toolName, toolInput, settings) {
+  if (settings.preflight === 'off' || settings.stale_edit_guard === false) return null;
+  if (!/^(edit|multiedit|str_replace|notebookedit|apply_patch)$/i.test(String(toolName || ''))) return null;
+  const target = callTargets(toolName, toolInput);
+  if (!target.files.length) return null;
+  for (const rawFile of target.files) {
+    const key = normalizeFileKey(rawFile);
+    const ef = state.edit_failures?.[key];
+    if (!ef) continue;
+    const lastRead = state.files_read?.[key] || 0;
+    if (lastRead > ef.call) continue;
+    const shortName = key.split('/').slice(-2).join('/');
+    const text = [
+      `[Reflector] Stale-edit guard: ${toolName} on \`${shortName}\` failed earlier (${ef.subtype}, turn ${ef.turn}) and the file has not been Read since.`,
+      `  Read \`${shortName}\` first and copy the exact lines from the fresh file contents before retrying ${toolName}.`,
+    ].join('\n');
+    const block = settings.preflight === 'block' && ef.count >= 1;
+    return { text, block, file: shortName, count: ef.count };
+  }
+  return null;
+}
+
+// Circuit breaker when an agent hits N consecutive tool failures in a row (thrashing/guessing).
+export function checkThrash(state, settings) {
+  const limit = Number.isInteger(settings.thrash_threshold) ? settings.thrash_threshold : 3;
+  if (limit < 2) return null;
+  const streak = state.failure_streak || 0;
+  if (streak < limit) return null;
+  if (state.clock.tool_calls - (state.last_thrash_call ?? -99) < limit) return null;
+  state.last_thrash_call = state.clock.tool_calls;
+  state.thrash_alerts = (state.thrash_alerts || 0) + 1;
+  const recent = state.mistakes
+    .filter((m) => m.source === 'tool')
+    .slice(-limit)
+    .map((m) => truncate(m.call_summary || m.description, 70));
+  return [
+    `[Reflector] Thrash breaker: ${streak} consecutive tool failures (${recent.join(' -> ')}).`,
+    `  Pause and change strategy before the next call: inspect the full error message, verify file paths/working directory/environment fresh, or ask the user if constraints are unclear.`,
+  ].join('\n');
 }
 
 function ruleCoversMistake(rule, det) {
@@ -309,6 +382,14 @@ function quoteCode(s, max = 70) {
   return `\`${truncate(String(s).replace(/`/g, "'"), max)}\``;
 }
 
+function extractEnvPrefixFix(failedCmd, workedCmd) {
+  const m = String(workedCmd || '').trim().match(/^((?:[A-Z_][A-Z0-9_]*=[^\s]+\s+)+)(.+)$/);
+  if (!m) return null;
+  const vars = m[1].trim();
+  if (/^[A-Z_][A-Z0-9_]*=/.test(String(failedCmd || '').trim())) return null;
+  return { vars, rest: m[2].trim() };
+}
+
 // A rule the evidence supports, offered to the agent as a starting point.
 export function draftRule(state, pattern) {
   const fix = pattern.fixes?.at(-1);
@@ -318,11 +399,24 @@ export function draftRule(state, pattern) {
   const because = err ? `because it failed with "${err}"` : 'because it failed repeatedly otherwise';
   let draft = null;
   const readBetween = fix.between.find((b) => /^(read|view|cat)\b/i.test(b) || /^bash: (cat|sed -n|head|tail)\b/i.test(b));
+  const discoverBetween = fix.between.find((b) => /^(glob|grep|ls)\b/i.test(b) || /^bash: (ls|find|fd|rg)\b/i.test(b));
+  const portCleanupBetween = fix.between.find((b) => /\b(lsof|kill|pkill|fuser)\b/i.test(b));
+
   if (readBetween && /edit|patch|write|str_replace/i.test(pattern.tool)) {
     draft = `When changing a file with the ${pattern.tool} tool, always read the current file contents right before the edit and copy the text to replace from that output ${because}.`;
+  } else if (discoverBetween && pattern.subtype === 'wrong_path') {
+    draft = `When opening files with ${pattern.tool}, always verify the exact path using Glob or Grep first ${because}.`;
+  } else if (portCleanupBetween && pattern.subtype === 'port_in_use') {
+    const head = pattern.command_head || 'the dev server';
+    draft = `When starting ${quoteCode(head, 30)}, always check and stop any process already bound to the port first ${because}.`;
   } else if (fix.worked_command && fix.failed_command && fix.worked_command !== fix.failed_command) {
     const head = pattern.command_head || fix.failed_command.split(/\s+/)[0];
-    draft = `When running ${quoteCode(head, 30)}, always use ${quoteCode(fix.worked_command)} instead of ${quoteCode(fix.failed_command)} ${because}.`;
+    const envFix = extractEnvPrefixFix(fix.failed_command, fix.worked_command);
+    if (envFix) {
+      draft = `When running ${quoteCode(head, 30)}, always set ${quoteCode(envFix.vars, 40)} (${quoteCode(fix.worked_command, 60)}) ${because}.`;
+    } else {
+      draft = `When running ${quoteCode(head, 30)}, always use ${quoteCode(fix.worked_command)} instead of ${quoteCode(fix.failed_command)} ${because}.`;
+    }
   }
   if (!draft) return null;
   return validateRule(draft, { existing: state.rules, pattern }).ok ? draft : null;
@@ -442,29 +536,57 @@ function extOf(file) {
   return i > 0 ? base.slice(i + 1) : '';
 }
 
-// The rule (if any) that applies to the tool call about to run: same command, same tool,
-// a file type the rule names (only for writes), or a path the rule names.
-export function ruleForToolCall(state, toolName, toolInput) {
+// Score and return matching rules for an upcoming tool call, ranked by specificity
+// (exact path > exact command+subcommand > command exe > file extension > tool name).
+export function rulesForToolCall(state, toolName, toolInput, { max = 2, ignoreCooldown = false } = {}) {
   const target = callTargets(toolName, toolInput);
   const tool = target.tool.toLowerCase();
   const head = target.head;
   const turn = state.clock.turn;
+  const matches = [];
   for (const r of activeRules(state)) {
     const t = r.triggers || {};
-    const headHit = head && (t.command_heads || []).some((h) => {
-      const [a, b] = h.split(' ');
-      const [x, y] = head.split(' ');
-      return a === x && (!b || b === y);
-    });
-    const toolHit = (t.tools || []).includes(tool);
-    const extHit = target.writes && target.files.some((f) => (t.extensions || []).includes(extOf(f)));
-    const pathHit = (t.paths || []).some((p) => target.files.some((f) => f.includes(p)) || (target.command && target.command.includes(p)));
-    if (!headHit && !toolHit && !extHit && !pathHit) continue;
-    const recently = r.last_reminded_turn === turn && state.clock.tool_calls - (r.last_reminded_call ?? -99) < 15;
+    let score = 0;
+    const reasons = [];
+    if (head) {
+      let bestCmdScore = 0;
+      for (const h of t.command_heads || []) {
+        const [a, b] = h.split(' ');
+        const [x, y] = head.split(' ');
+        if (a === x && (!b || b === y)) bestCmdScore = Math.max(bestCmdScore, b ? 4 : 3);
+      }
+      if (bestCmdScore) {
+        score += bestCmdScore;
+        reasons.push(`command:${head}`);
+      }
+    }
+    if ((t.tools || []).includes(tool)) {
+      score += 1;
+      reasons.push(`tool:${tool}`);
+    }
+    if (target.writes && target.files.some((f) => (t.extensions || []).includes(extOf(f)))) {
+      score += 2;
+      reasons.push('extension');
+    }
+    const matchedPath = (t.paths || []).find((p) => target.files.some((f) => f.includes(p)) || (target.command && target.command.includes(p)));
+    if (matchedPath) {
+      score += 4;
+      reasons.push(`path:${matchedPath}`);
+    }
+    if (!score) continue;
+    const recently = !ignoreCooldown && r.last_reminded_turn === turn && state.clock.tool_calls - (r.last_reminded_call ?? -99) < 15;
     if (recently) continue;
-    return r;
+    const priority = score + (r.source === 'user' || r.source === 'memory' ? 0.5 : 0) + (ruleVerdict(state, r) === 'worked' ? 0.25 : 0);
+    matches.push({ rule: r, score: priority, reasons });
   }
-  return null;
+  return matches
+    .sort((a, b) => b.score - a.score)
+    .slice(0, max);
+}
+
+// Backwards-compatible single-rule helper returning the highest-specificity matching rule.
+export function ruleForToolCall(state, toolName, toolInput) {
+  return rulesForToolCall(state, toolName, toolInput, { max: 1 })[0]?.rule || null;
 }
 
 export function noteApplied(state, rule, viaTool = false) {
