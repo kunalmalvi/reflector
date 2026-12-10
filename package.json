@@ -9,6 +9,10 @@
     "node": ">=18"
   },
   "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node scripts/check-syntax.mjs && node --check server.mjs && node --check web/lib/api-handlers.mjs",
+    "lint": "node scripts/check-syntax.mjs && node --check server.mjs && node --check web/lib/api-handlers.mjs && node --check web/app.js",
     "test": "node --test tests/*.test.mjs",
     "selftest": "node scripts/reflector.mjs selftest && node scripts/reflector.mjs selftest codex",
     "check": "node scripts/check-syntax.mjs"

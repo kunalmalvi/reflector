@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reflector — Self-Reflecting Agent Workbench</title>
+  <meta name="description" content="Interactive workbench and hook simulator for the Reflector Claude Code and Codex self-reflecting agent plugin." />
+  <meta property="og:title" content="Reflector — Self-Reflecting Agent Workbench" />
+  <meta property="og:description" content="Interactive workbench and hook simulator for the Reflector Claude Code and Codex self-reflecting agent plugin." />
+  <link rel="icon" type="image/svg+xml" href="/assets/app-icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-brand">
+        <img src="/assets/app-icon.svg" alt="Reflector logo" class="brand-icon" width="24" height="24" />
+        <span class="brand-title">Reflector</span>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Primary sections">
+        <button type="button" class="nav-item is-active" data-view="overview" aria-current="page">
+          Overview &amp; Rules
+        </button>
+        <button type="button" class="nav-item" data-view="simulator">
+          Hook Simulator
+        </button>
+        <button type="button" class="nav-item" data-view="validator">
+          Validator &amp; Memory
+        </button>
+        <button type="button" class="nav-item" data-view="diagnostics">
+          Log, Report &amp; CLI
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <label class="field-label" for="session-select">Active Session</label>
+        <select id="session-select" class="select-input" aria-label="Active Session"></select>
+        <div class="sidebar-actions">
+          <button type="button" id="btn-new-session" class="btn-secondary">New Session</button>
+          <button type="button" id="btn-reset-demo" class="btn-ghost">Reset Demo</button>
+        </div>
+      </div>
+
+      <div class="sidebar-meta">
+        <div class="meta-line">Claude Code &amp; Codex Plugin</div>
+        <div class="meta-line" id="sidebar-version">Version 0.5.0 · Zero-dep Node</div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="breadcrumb-root">Reflector</span>
+          <span class="breadcrumb-sep" aria-hidden="true">/</span>
+          <span class="breadcrumb-current" id="topbar-title">Overview &amp; Rules</span>
+        </div>
+        <div class="topbar-right">
+          <button type="button" id="btn-topbar-selftest" class="btn-primary">Run Self-Test</button>
+        </div>
+      </header>
+
+      <nav class="mobile-nav" aria-label="Mobile sections">
+        <button type="button" class="mobile-tab is-active" data-view="overview">Overview</button>
+        <button type="button" class="mobile-tab" data-view="simulator">Hooks</button>
+        <button type="button" class="mobile-tab" data-view="validator">Validator</button>
+        <button type="button" class="mobile-tab" data-view="diagnostics">Report &amp; CLI</button>
+      </nav>
+
+      <div class="mobile-session-bar" aria-label="Mobile session controls">
+        <label class="sr-only" for="mobile-session-select">Session</label>
+        <select id="mobile-session-select" class="select-compact" aria-label="Mobile session selector"></select>
+        <button type="button" id="btn-mobile-new-session" class="btn-secondary">New</button>
+        <button type="button" id="btn-mobile-reset-demo" class="btn-ghost">Reset</button>
+      </div>
+
+      <main class="main-content" id="main-content">
+        <div id="feedback-banner" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+
+        <!-- VIEW 1: OVERVIEW & RULES -->
+        <section id="view-overview" class="view-panel" aria-labelledby="overview-heading">
+          <div class="section-header-row">
+            <div>
+              <h1 id="overview-heading" class="page-heading">Session Overview</h1>
+              <p class="page-subtitle" id="session-meta-line">Loading session state...</p>
+            </div>
+            <div class="toolbar-controls" aria-label="Session settings">
+              <label class="inline-field">
+                <span>Mode</span>
+                <select id="setting-mode" class="select-compact" aria-label="Rule generation mode">
+                  <option value="auto">auto</option>
+                  <option value="confirm">confirm</option>
+                  <option value="off">off</option>
+                </select>
+              </label>
+              <label class="inline-field">
+                <span>Threshold</span>
+                <select id="setting-threshold" class="select-compact" aria-label="Mistake threshold">
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+              <label class="inline-field">
+                <span>Preflight</span>
+                <select id="setting-preflight" class="select-compact" aria-label="Preflight check behavior">
+                  <option value="warn">warn</option>
+                  <option value="block">block</option>
+                  <option value="off">off</option>
+                </select>
+              </label>
+              <button type="button" id="btn-clear-session" class="btn-ghost-danger">Clear Session</button>
+            </div>
+          </div>
+
+          <div class="kpi-strip" aria-label="Session metrics">
+            <div class="kpi-cell">
+              <span class="kpi-label">Turns</span>
+              <span class="kpi-value mono" id="kpi-turns">0</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Tool Calls</span>
+              <span class="kpi-value mono" id="kpi-calls">0</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Mistakes Logged</span>
+              <span class="kpi-value mono" id="kpi-mistakes">0</span>
+              <span class="kpi-detail" id="kpi-mistakes-breakdown">tool_usage 0 · code 0</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Active Rules</span>
+              <span class="kpi-value mono" id="kpi-rules">0</span>
+              <span class="kpi-detail" id="kpi-rules-detail">0 proposed · 0 patterns tracking</span>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Session Rules</h2>
+                <p class="block-subtitle">Validated rules injected before matching tool calls and prompts.</p>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="toggle-all-rules" />
+                <span>Show removed &amp; retired</span>
+              </label>
+            </div>
+            <div id="rules-container"></div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Add Rule Manually</h2>
+                <p class="block-subtitle">Format: <code class="inline-code">When &lt;situation&gt;, always|never &lt;guidance&gt; because &lt;rationale&gt;.</code></p>
+              </div>
+            </div>
+            <form id="form-add-rule" class="rule-form" novalidate>
+              <label class="sr-only" for="input-new-rule">New rule text</label>
+              <input
+                id="input-new-rule"
+                type="text"
+                class="text-input"
+                placeholder='When editing a file with Edit, always Read the file first because stale edits fail with String to replace not found.'
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-primary">Add Rule</button>
+            </form>
+            <div id="add-rule-feedback" class="inline-feedback" aria-live="polite"></div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Tracked Mistake Patterns</h2>
+                <p class="block-subtitle">Repeated failures and corrections grouped by fingerprint. Reaching threshold requests a rule.</p>
+              </div>
+            </div>
+            <div id="patterns-container"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: HOOK SIMULATOR -->
+        <section id="view-simulator" class="view-panel" aria-labelledby="simulator-heading" hidden>
+          <div class="section-header-row">
+            <div>
+              <h1 id="simulator-heading" class="page-heading">Hook Simulator</h1>
+              <p class="page-subtitle">Dispatch real Claude Code or Codex hook payloads into <code class="inline-code">runHook()</code> and inspect the exact injected context.</p>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Quick Scenarios</h2>
+                <p class="block-subtitle">Run common agent events against the current session to observe warnings, rule requests, and preflight checks.</p>
+              </div>
+            </div>
+            <div class="preset-grid">
+              <button type="button" class="preset-btn" data-preset="edit-fail">
+                <span class="preset-title">Trigger Edit tool failure</span>
+                <span class="preset-desc">Fires PreToolUse + PostToolUseFailure for Edit on src/routes.ts</span>
+              </button>
+              <button type="button" class="preset-btn" data-preset="save-edit-rule">
+                <span class="preset-title">Save rule via Stop reply</span>
+                <span class="preset-desc">Parses Adding rule [p2] from last_assistant_message</span>
+              </button>
+              <button type="button" class="preset-btn" data-preset="user-correction">
+                <span class="preset-title">Send user correction</span>
+                <span class="preset-desc">Submits "No, I already told you to use tabs instead of spaces"</span>
+              </button>
+              <button type="button" class="preset-btn" data-preset="preflight-retry">
+                <span class="preset-title">Blind retry preflight check</span>
+                <span class="preset-desc">Re-runs the exact failing Edit call in PreToolUse to trigger warning</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="two-col-split">
+            <div class="content-block">
+              <div class="block-header">
+                <h2 class="block-title">Dispatch Custom Hook</h2>
+              </div>
+              <form id="form-hook-dispatch" class="stack-form">
+                <div class="form-row-2">
+                  <div class="form-field">
+                    <label class="field-label" for="hook-name">Hook Event</label>
+                    <select id="hook-name" class="select-input">
+                      <option value="post-tool">post-tool (Failure / Output)</option>
+                      <option value="pre-tool">pre-tool (PreToolUse)</option>
+                      <option value="user-prompt">user-prompt (Prompt)</option>
+                      <option value="stop">stop (Agent Reply)</option>
+                      <option value="session-start">session-start (Start / Compact)</option>
+                      <option value="subagent-start">subagent-start (Subagent)</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label class="field-label" for="hook-platform">Platform</label>
+                    <select id="hook-platform" class="select-input">
+                      <option value="claude">claude</option>
+                      <option value="codex">codex</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-field">
+                  <label class="field-label" for="hook-payload">Payload JSON</label>
+                  <textarea id="hook-payload" class="code-textarea mono" rows="10" spellcheck="false"></textarea>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Dispatch Hook</button>
+                  <button type="button" id="btn-format-payload" class="btn-secondary">Reset Template</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="content-block">
+              <div class="block-header">
+                <h2 class="block-title">Hook Output</h2>
+                <span class="muted-meta" id="hook-output-meta">No hook dispatched yet</span>
+              </div>
+              <div id="hook-context-preview" class="output-summary" hidden></div>
+              <pre id="hook-output-json" class="code-block mono">Select a quick scenario or dispatch a custom hook payload to view Reflector's stdout JSON response.</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: VALIDATOR & MEMORY -->
+        <section id="view-validator" class="view-panel" aria-labelledby="validator-heading" hidden>
+          <div class="section-header-row">
+            <div>
+              <h1 id="validator-heading" class="page-heading">Rule Validator &amp; Project Memory</h1>
+              <p class="page-subtitle">Test candidate rules against <code class="inline-code">validateRule()</code> and manage opt-in cross-session memory.</p>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Live Rule Validator</h2>
+                <p class="block-subtitle">Checks format, length, specificity, safety guardrails, duplicates, contradictions, and derived triggers.</p>
+              </div>
+            </div>
+            <form id="form-validate-rule" class="stack-form">
+              <div class="form-field">
+                <label class="field-label" for="input-validate-rule">Candidate Rule</label>
+                <textarea
+                  id="input-validate-rule"
+                  class="code-textarea"
+                  rows="3"
+                  placeholder='When editing TypeScript files in `src/api/`, always run `npm run check` before committing because type mismatches break production builds.'
+                ></textarea>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary">Validate Rule</button>
+                <button type="button" id="btn-sample-valid" class="btn-secondary">Load Valid Example</button>
+                <button type="button" id="btn-sample-invalid" class="btn-ghost">Load Vague Example</button>
+              </div>
+            </form>
+            <div id="validator-results" class="validator-results" hidden></div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Project Memory</h2>
+                <p class="block-subtitle" id="memory-meta-line">Off by default. Proven rules carry over to new sessions in this repository.</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-toggle-memory" class="btn-secondary">Enable Memory</button>
+                <button type="button" id="btn-forget-all" class="btn-ghost-danger">Forget All</button>
+              </div>
+            </div>
+            <div id="memory-container"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: LOG, REPORT & CLI -->
+        <section id="view-diagnostics" class="view-panel" aria-labelledby="diagnostics-heading" hidden>
+          <div class="section-header-row">
+            <div>
+              <h1 id="diagnostics-heading" class="page-heading">Mistake Log, Report &amp; Diagnostics</h1>
+              <p class="page-subtitle">Inspect recorded mistakes, export Markdown rules for <code class="inline-code">CLAUDE.md</code> / <code class="inline-code">AGENTS.md</code>, or run CLI commands.</p>
+            </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Session Mistake Log</h2>
+              </div>
+              <div class="segmented-control" role="group" aria-label="Filter mistakes by type">
+                <button type="button" class="seg-btn is-active" data-mistake-filter="all">All</button>
+                <button type="button" class="seg-btn" data-mistake-filter="tool_usage">tool_usage</button>
+                <button type="button" class="seg-btn" data-mistake-filter="code">code</button>
+                <button type="button" class="seg-btn" data-mistake-filter="reasoning">reasoning</button>
+                <button type="button" class="seg-btn" data-mistake-filter="recall">recall</button>
+              </div>
+            </div>
+            <div id="mistakes-container"></div>
+          </div>
+
+          <div class="two-col-split">
+            <div class="content-block">
+              <div class="block-header">
+                <h2 class="block-title">Report &amp; Markdown Export</h2>
+                <button type="button" id="btn-copy-markdown" class="btn-secondary">Copy Markdown</button>
+              </div>
+              <div class="segmented-control" role="tablist" aria-label="Export format">
+                <button type="button" role="tab" aria-selected="true" class="seg-btn is-active" data-export-tab="report">Session Report</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-btn" data-export-tab="export_all">Export Active</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-btn" data-export-tab="export_proven">Export Proven</button>
+              </div>
+              <pre id="markdown-output" class="code-block mono"></pre>
+            </div>
+
+            <div class="content-block">
+              <div class="block-header">
+                <h2 class="block-title">CLI &amp; Self-Test Runner</h2>
+              </div>
+              <div class="inline-actions block-actions-gap">
+                <button type="button" id="btn-selftest-claude" class="btn-primary">Run Claude Self-Test</button>
+                <button type="button" id="btn-selftest-codex" class="btn-secondary">Run Codex Self-Test</button>
+                <button type="button" id="btn-run-doctor" class="btn-ghost">Run Doctor</button>
+              </div>
+              <form id="form-cli" class="cli-form">
+                <label class="sr-only" for="input-cli">Reflector CLI command</label>
+                <span class="cli-prefix mono" aria-hidden="true">/reflector</span>
+                <input
+                  id="input-cli"
+                  type="text"
+                  class="text-input mono"
+                  placeholder="status | stats | list --all | config | help"
+                  value="status"
+                />
+                <button type="submit" class="btn-secondary">Run</button>
+              </form>
+              <div id="selftest-summary" class="selftest-summary" hidden></div>
+              <pre id="cli-output" class="code-block mono">Run a Reflector CLI command or self-test suite to view live output.</pre>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Revise Rule Modal -->
+  <dialog id="revise-dialog" class="modal-dialog" aria-labelledby="revise-dialog-title">
+    <form id="form-revise-rule" method="dialog" class="modal-form">
+      <div class="modal-header">
+        <h2 id="revise-dialog-title" class="block-title">Revise Rule</h2>
+        <button type="button" id="btn-close-revise" class="btn-ghost" aria-label="Close revise dialog">Close</button>
+      </div>
+      <div class="form-field">
+        <label class="field-label" for="input-revise-text">Updated Rule Text</label>
+        <textarea id="input-revise-text" class="code-textarea" rows="3" required></textarea>
+      </div>
+      <div id="revise-feedback" class="inline-feedback" aria-live="polite"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-cancel-revise" class="btn-secondary">Cancel</button>
+        <button type="submit" class="btn-primary">Save Revision</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

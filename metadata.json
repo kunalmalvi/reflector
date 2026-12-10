@@ -1,0 +1,5 @@
+{
+  "name": "Reflector",
+  "description": "Interactive workbench and hook simulator for the Reflector Claude Code and Codex self-reflecting agent plugin.",
+  "requestFramePermissions": []
+}
