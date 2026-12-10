@@ -39,7 +39,9 @@ import { runHook } from '../../scripts/lib/hooks.mjs';
 import { VERSION, runCli } from '../../scripts/lib/cli.mjs';
 import { ruleTriggers, validateRule } from '../../scripts/lib/rules.mjs';
 import { loadMemory, projectRoot, rememberRule } from '../../scripts/lib/memory.mjs';
-import { auditWorkspace, extractRulesFromText, syncRulesToMarkdown } from '../../scripts/lib/sync.mjs';
+import { auditWorkspace, extractRulesFromText, syncRulesToMarkdown, verifyWorkspaceRules } from '../../scripts/lib/sync.mjs';
+import { detectRepoStack, installPack } from '../../scripts/lib/packs.mjs';
+import { computeWorkspaceAnalytics } from '../../scripts/lib/analytics.mjs';
 import { selftest } from '../../scripts/lib/selftest.mjs';
 import { splitArgs } from '../../scripts/lib/util.mjs';
 
@@ -304,6 +306,8 @@ export function buildSnapshot(sessionId, cwd = process.cwd()) {
       rules: mem.rules || [],
     },
     workspace_audit: workspaceAudit,
+    packs: detectRepoStack(cwd),
+    analytics: computeWorkspaceAnalytics(cwd),
     report,
     export_all: exportAll,
     export_proven: exportProven,
@@ -649,6 +653,10 @@ export function handleCli({ command = 'status', sessionId, cwd = process.cwd() }
   }
   if (!argv.length) argv = ['status'];
 
+  if (argv.some((arg) => arg === '--cwd' || arg.startsWith('--cwd='))) {
+    return { status: 400, body: { error: 'The --cwd flag is not permitted through the HTTP API.' } };
+  }
+
   const sid = sessionId && sessionExists(sessionId) ? sessionId : listSessions()[0]?.session_id || DEMO_SESSION_ID;
   const needsSession = ![
     'help',
@@ -667,6 +675,9 @@ export function handleCli({ command = 'status', sessionId, cwd = process.cwd() }
     'stale-guard',
     'thrash',
     'audit',
+    'verify',
+    'packs',
+    'analytics',
   ].includes(argv[0].toLowerCase());
   const fullArgv = needsSession && !argv.includes('--session') && !argv.includes('-s') ? [...argv, '--session', sid] : argv;
   const res = runCli(fullArgv, { cwd, sessionId: sid, platform: 'claude' });
@@ -777,4 +788,35 @@ export function handleImportRules({ sessionId, text = '', target = 'session', cw
     },
   };
 }
+
+export function handleInstallPack({ sessionId, packId = 'detected', target = 'session', cwd = process.cwd() } = {}) {
+  const sid = sessionId && sessionExists(sessionId) ? sessionId : listSessions()[0]?.session_id || DEMO_SESSION_ID;
+  let result;
+  if (target === 'memory') {
+    result = installPack({ packId, target: 'memory', cwd });
+  } else {
+    updateState(sid, { cwd }, (state) => {
+      const settings = effectiveSettings(state);
+      result = installPack({ packId, target: 'session', state, settings, cwd });
+    });
+  }
+  if (!result?.ok) {
+    return { status: 400, body: { error: result?.error || 'Could not install rule pack.' } };
+  }
+  return {
+    status: 200,
+    body: {
+      ...result,
+      snapshot: buildSnapshot(sid, cwd),
+    },
+  };
+}
+
+export function handleVerifyRules({ cwd = process.cwd() } = {}) {
+  return {
+    status: 200,
+    body: verifyWorkspaceRules(cwd),
+  };
+}
+
 

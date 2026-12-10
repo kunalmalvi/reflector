@@ -15,10 +15,12 @@ import {
   handleDoctor,
   handleImportRules,
   handleInspect,
+  handleInstallPack,
   handleSelfTest,
   handleSyncMarkdown,
   handleUpdateConfig,
   handleValidate,
+  handleVerifyRules,
   runPlaybook,
   seedDemoSession,
 } from './web/lib/api-handlers.mjs';
@@ -77,9 +79,22 @@ function readJsonBody(req) {
 }
 
 function serveStatic(res, baseDir, relPath) {
-  const clean = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-  const fullPath = path.resolve(baseDir, clean);
-  if (!fullPath.startsWith(path.resolve(baseDir))) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(relPath);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+  if (decoded.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+  const resolvedBase = path.resolve(baseDir);
+  const fullPath = path.resolve(resolvedBase, decoded);
+  if (!fullPath.startsWith(resolvedBase + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
@@ -176,6 +191,17 @@ export function createAppServer({ cwd = ROOT } = {}) {
       if (pathname === '/api/import' && method === 'POST') {
         const body = await readJsonBody(req);
         const result = handleImportRules({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/packs/install' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = handleInstallPack({ ...body, cwd });
+        return sendJson(res, result.status, result.body);
+      }
+
+      if (pathname === '/api/verify' && method === 'POST') {
+        const result = handleVerifyRules({ cwd });
         return sendJson(res, result.status, result.body);
       }
 

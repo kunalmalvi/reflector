@@ -574,6 +574,7 @@ function renderPolicyAndMemory(snap) {
   const container = el('memory-container');
   if (!memory.rules.length) {
     container.innerHTML = `<div class="empty-state">No rules remembered for this project yet. Click "Remember" on an active session rule or enable Project Memory so proven rules carry across sessions automatically.</div>`;
+    renderStarterPacks(snap);
     return;
   }
 
@@ -614,9 +615,151 @@ function renderPolicyAndMemory(snap) {
       </table>
     </div>
   `;
+
+  renderStarterPacks(snap);
+}
+
+function renderStarterPacks(snap) {
+  const packsData = snap.packs;
+  const grid = el('packs-grid');
+  if (!packsData || !grid) return;
+
+  const detectedLabels = (packsData.signals || []).map((s) => s.label).join(' · ');
+  el('packs-meta-line').textContent = `Auto-detected in ${packsData.root}: ${detectedLabels || 'Core Editing'} · Validated, deduplicated rules ready from minute 1.`;
+
+  grid.innerHTML = (packsData.packs || [])
+    .map((p) => {
+      const metaParts = [
+        p.category,
+        `${p.rule_count} rules`,
+        p.detected ? 'Detected in repo' : 'Optional',
+      ];
+      const rulesList = p.rules.map((r) => `<li>${escapeHtml(r)}</li>`).join('');
+      return `
+        <article class="pack-card${p.detected ? ' is-detected' : ''}">
+          <div class="pack-kicker">${escapeHtml(metaParts.join(' · '))}</div>
+          <h3 class="pack-title">${escapeHtml(p.name)}</h3>
+          <p class="pack-summary">${escapeHtml(p.summary)}</p>
+          <details class="pack-preview">
+            <summary>Preview ${p.rule_count} rules</summary>
+            <ul class="pack-rules-list">${rulesList}</ul>
+          </details>
+          <div class="pack-actions">
+            <button type="button" class="btn-secondary btn-xs" data-install-pack="${escapeHtml(p.id)}" data-pack-target="session">Install to Session</button>
+            <button type="button" class="btn-ghost btn-xs" data-install-pack="${escapeHtml(p.id)}" data-pack-target="memory">To Memory</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function renderAnalytics(snap) {
+  const analytics = snap.analytics;
+  const container = el('analytics-container');
+  if (!analytics || !container) return;
+
+  const t = analytics.totals;
+  el('analytics-meta-line').textContent = `Aggregated across ${t.sessions} session${t.sessions === 1 ? '' : 's'} · ${t.turns} turns · Root: ${analytics.root}`;
+
+  const totalTypeMistakes = Object.values(analytics.by_type || {}).reduce((a, b) => a + b, 0) || 1;
+  const typeRows = ['tool_usage', 'code', 'reasoning', 'recall']
+    .map((type) => {
+      const count = analytics.by_type?.[type] || 0;
+      const pct = Math.round((count / totalTypeMistakes) * 100);
+      return `
+        <div class="bar-row">
+          <div class="bar-row-head">
+            <span class="mono">${escapeHtml(type)}</span>
+            <span class="mono muted-meta">${count} (${pct}%)</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const maxHotspot = Math.max(1, ...(analytics.hotspots || []).map((h) => h.count));
+  const hotspotRows = analytics.hotspots?.length
+    ? analytics.hotspots
+        .map((h) => {
+          const pct = Math.round((h.count / maxHotspot) * 100);
+          return `
+            <div class="bar-row">
+              <div class="bar-row-head">
+                <span class="mono">${escapeHtml(h.label)}</span>
+                <span class="mono muted-meta">${h.count}x · ${h.session_count}s</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill bar-fill-warn" style="width:${pct}%"></div></div>
+            </div>
+          `;
+        })
+        .join('')
+    : '<div class="empty-state">No recurring failure hotspots recorded across sessions yet.</div>';
+
+  const promoHtml = analytics.promotion_candidates?.length
+    ? `
+      <div class="promo-strip">
+        <div class="promo-header">
+          <span class="field-label">Proven Rules Ready for Project Memory (${analytics.promotion_candidates.length})</span>
+        </div>
+        ${analytics.promotion_candidates
+          .slice(0, 3)
+          .map(
+            (c) => `
+              <div class="promo-item">
+                <div>
+                  <span class="mono muted-meta">${escapeHtml(c.session_id)}/${escapeHtml(c.rule_id)} · applied ${c.applied}x</span>
+                  <div class="rule-text">${escapeHtml(c.text)}</div>
+                </div>
+                <button type="button" class="btn-secondary btn-xs" data-promote-text="${escapeHtml(c.text)}">Remember</button>
+              </div>
+            `,
+          )
+          .join('')}
+      </div>
+    `
+    : '';
+
+  container.innerHTML = `
+    <div class="kpi-strip analytics-kpi-strip">
+      <div class="kpi-cell">
+        <span class="kpi-label">Sessions / Calls</span>
+        <span class="kpi-value mono">${t.sessions} <span class="kpi-unit">/ ${t.tool_calls}</span></span>
+        <span class="kpi-sub">${t.failure_rate}% tool failure rate</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Rule Effectiveness</span>
+        <span class="kpi-value mono">${t.effectiveness_rate == null ? '—' : `${t.effectiveness_rate}%`}</span>
+        <span class="kpi-sub">${t.proven_rules} proven · ${t.needs_revision} need revision</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Active Guardrails</span>
+        <span class="kpi-value mono">${t.reminders_fired}</span>
+        <span class="kpi-sub">reminders · ${t.thrash_alerts} thrash pauses</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Learned Fixes</span>
+        <span class="kpi-value mono">${t.learned_fixes}</span>
+        <span class="kpi-sub">${t.remembered_rules} in project memory</span>
+      </div>
+    </div>
+    <div class="two-col-split analytics-breakdown">
+      <div>
+        <div class="field-label analytics-subhead">Mistakes by Category</div>
+        <div class="bar-list">${typeRows}</div>
+      </div>
+      <div>
+        <div class="field-label analytics-subhead">Top Failure Hotspots</div>
+        <div class="bar-list">${hotspotRows}</div>
+      </div>
+    </div>
+    ${promoHtml}
+  `;
 }
 
 function renderDiagnostics(snap) {
+  renderAnalytics(snap);
   const { state } = snap;
   const q = appState.mistakeSearch.trim().toLowerCase();
   const filtered = state.mistakes.filter((m) => {
@@ -1446,6 +1589,81 @@ function wireEvents() {
 
   el('btn-sync-preview').addEventListener('click', () => {
     runSyncMd(true);
+  });
+
+  el('btn-verify-rules').addEventListener('click', async () => {
+    const box = el('verify-results');
+    try {
+      const res = await api('/api/verify', { method: 'POST', body: '{}' });
+      box.hidden = false;
+      const summaryLine = `Checked ${res.total_rules} rule(s) across ${res.sources_checked.length} source(s) · ${res.valid_rules} valid · ${res.error_count} error(s) · ${res.warning_count} warning(s)`;
+      const issuesHtml = res.issues?.length
+        ? `<ul class="validator-list">${res.issues
+            .map(
+              (iss) =>
+                `<li class="${iss.severity === 'error' ? 'state-err' : 'state-warn'}"><span class="mono">${escapeHtml(iss.rule_ref)}</span> — ${escapeHtml(iss.reason)}</li>`,
+            )
+            .join('')}</ul>`
+        : '<div class="muted-meta">No syntax errors, contradictions, duplicates, or secret leaks detected.</div>';
+      box.innerHTML = `
+        <div class="${res.ok ? 'state-ok' : 'state-err'}">${res.ok ? 'Verification passed' : 'Verification found issues'}</div>
+        <div class="muted-meta mono">${escapeHtml(summaryLine)}</div>
+        ${issuesHtml}
+      `;
+      showBanner(res.ok ? 'Workspace rule verification passed.' : `Rule verification found ${res.error_count} error(s).`, res.ok ? 'ok' : 'err');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  });
+
+  const triggerInstallPack = async (packId, target) => {
+    try {
+      const res = await api('/api/packs/install', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: appState.snapshot?.session_id,
+          packId,
+          target,
+        }),
+      });
+      renderAll(res.snapshot);
+      const dest = res.target === 'memory' ? 'project memory' : 'active session';
+      const msg =
+        res.added_count > 0
+          ? `Installed ${res.added_count} starter rule(s) into ${dest}${res.skipped_count ? ` (${res.skipped_count} already present)` : ''}.`
+          : `All rules from ${res.pack_ids.join(', ')} are already present in ${dest}.`;
+      showBanner(msg, res.added_count > 0 ? 'ok' : 'info');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
+  };
+
+  el('btn-install-detected-session').addEventListener('click', () => triggerInstallPack('detected', 'session'));
+  el('btn-install-detected-memory').addEventListener('click', () => triggerInstallPack('detected', 'memory'));
+
+  el('packs-grid').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-install-pack]');
+    if (!btn) return;
+    triggerInstallPack(btn.dataset.installPack, btn.dataset.packTarget || 'session');
+  });
+
+  el('analytics-container').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-promote-text]');
+    if (!btn) return;
+    try {
+      const res = await api('/api/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: appState.snapshot?.session_id,
+          text: `- ${btn.dataset.promoteText}`,
+          target: 'memory',
+        }),
+      });
+      renderAll(res.snapshot);
+      showBanner(res.added_count ? 'Promoted proven rule into project memory.' : 'Rule is already in project memory.', 'ok');
+    } catch (err) {
+      showBanner(err.message, 'err');
+    }
   });
 
   el('form-sync-md').addEventListener('submit', (e) => {

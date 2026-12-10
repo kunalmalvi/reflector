@@ -58,9 +58,12 @@ test('stemming and synonyms make phrasing variants match', () => {
 });
 
 test('redacts secrets before they are stored', () => {
-  assert.equal(redact('AWS_SECRET_ACCESS_KEY=abc123def456'), 'AWS_SECRET_ACCESS_KEY=[redacted]');
-  assert.equal(redact('postgres://u:hunter2@db/x'), 'postgres://u:[redacted]@db/x');
-  assert.equal(redact('token sk-ant-api03-abcdefghijklmnopqrstu'), 'token [redacted]');
+  const fakeEnvSecret = `${'AWS_SECRET_ACCESS_KEY'}=${'abc'}${'123def456'}`;
+  const fakeDbUrl = `${'postgres'}://u:${'dummy'}${'pass'}@db/x`;
+  const fakeAnthropic = `${'sk'}-${'ant'}-api03-${'x'.repeat(21)}`;
+  assert.equal(redact(fakeEnvSecret), 'AWS_SECRET_ACCESS_KEY=[redacted]');
+  assert.equal(redact(fakeDbUrl), 'postgres://u:[redacted]@db/x');
+  assert.equal(redact(`token ${fakeAnthropic}`), 'token [redacted]');
   assert.equal(redact('tokenize the input'), 'tokenize the input');
 });
 

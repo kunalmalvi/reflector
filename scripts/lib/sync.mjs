@@ -12,14 +12,17 @@ export const MARKER_END = '<!-- reflector:end -->';
 
 // Resolve target Markdown file safely inside the project root (no path traversal outside project).
 export function resolveTargetFile(cwd, requestedFile = 'CLAUDE.md') {
-  const root = projectRoot(cwd);
+  const root = path.resolve(projectRoot(cwd));
   const raw = String(requestedFile || 'CLAUDE.md').trim() || 'CLAUDE.md';
+  if (raw.includes('\0')) {
+    throw new Error('Target file path contains an invalid null byte.');
+  }
   const resolved = path.resolve(root, raw);
   const rel = path.relative(root, resolved);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !resolved.startsWith(root + path.sep)) {
     throw new Error(`Target file must be inside the project root (${root}).`);
   }
-  return { root, filePath: resolved, relativePath: rel || path.basename(resolved) };
+  return { root, filePath: resolved, relativePath: rel };
 }
 
 // Parse valid Reflector rules from Markdown bullet lines or JSON arrays / exports.
@@ -191,3 +194,70 @@ export function auditWorkspace(cwd, state, cfg) {
     checks,
   };
 }
+
+// Verify all Reflector rules across CLAUDE.md, AGENTS.md, and Project Memory for CI or pre-commit checks.
+// Flags invalid syntax, contradictions, cross-file duplicates, and unredacted secret-like strings.
+export function verifyWorkspaceRules(cwd) {
+  const root = path.resolve(projectRoot(cwd));
+  const sources = [];
+  for (const rel of ['CLAUDE.md', 'AGENTS.md']) {
+    const p = path.join(root, rel);
+    if (!fs.existsSync(p)) continue;
+    const raw = fs.readFileSync(p, 'utf8');
+    const rules = extractRulesFromText(raw);
+    sources.push({ name: rel, kind: 'markdown', rules });
+  }
+  const memory = loadMemory(cwd);
+  if (memory.rules.length) {
+    sources.push({ name: 'Project Memory', kind: 'memory', rules: memory.rules.map((k) => k.text) });
+  }
+
+  const issues = [];
+  const accepted = [];
+  let totalChecked = 0;
+
+  for (const src of sources) {
+    src.rules.forEach((rawText, idx) => {
+      totalChecked++;
+      const ruleRef = `${src.name} #${idx + 1}`;
+      if (redact(rawText) !== rawText) {
+        issues.push({
+          severity: 'error',
+          source: src.name,
+          rule_ref: ruleRef,
+          reason: 'Rule contains a secret-like credential or token; redact before committing.',
+          text: redact(rawText),
+        });
+        return;
+      }
+      const check = validateRule(rawText, { existing: accepted });
+      if (!check.ok) {
+        const isDup = check.conflict?.kind === 'duplicate';
+        issues.push({
+          severity: isDup ? 'warn' : 'error',
+          source: src.name,
+          rule_ref: ruleRef,
+          reason: check.errors.join('; '),
+          text: rawText,
+        });
+        return;
+      }
+      accepted.push({ id: ruleRef, status: 'active', text: check.parsed.text });
+    });
+  }
+
+  const errors = issues.filter((i) => i.severity === 'error');
+  const warnings = issues.filter((i) => i.severity === 'warn');
+
+  return {
+    ok: errors.length === 0,
+    root,
+    sources_checked: sources.map((s) => ({ name: s.name, count: s.rules.length })),
+    total_rules: totalChecked,
+    valid_rules: accepted.length,
+    error_count: errors.length,
+    warning_count: warnings.length,
+    issues,
+  };
+}
+

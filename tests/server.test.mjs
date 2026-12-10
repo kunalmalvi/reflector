@@ -178,6 +178,21 @@ test('handleSelfTest executes claude hook suite and HTTP server serves upgraded 
     assert.equal(inspectRes.status, 200);
     const inspectJson = await inspectRes.json();
     assert.equal(inspectJson.correction.type, 'reasoning');
+
+    const blockedCwd = handleCli({ command: 'audit --cwd /etc', sessionId: DEMO_SESSION_ID, cwd: dir });
+    assert.equal(blockedCwd.status, 400);
+    assert.match(blockedCwd.body.error, /--cwd/);
+
+    const { default: http } = await import('node:http');
+    const traversalStatus = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/assets/..%2fpackage.json', method: 'GET' }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(traversalStatus, 403);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });

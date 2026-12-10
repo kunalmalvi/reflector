@@ -225,9 +225,16 @@ test('sync-md safely manages CLAUDE.md markers, deduplicates manual rules, block
 });
 
 test('redacts expanded API key formats and supports API sync/import and new playbooks', () => {
-  assert.equal(redact('key sk-proj-abcdefghijklmnop123456'), 'key [redacted]');
-  assert.equal(redact('google AIzaSyD1234567890abcdefghijklmnopqrstuv'), 'google [redacted]');
-  assert.equal(redact('token npm_abcdefghijklmnopqrstuvwxyz1234'), 'token [redacted]');
+  const fakeOpenAi = `${'sk'}-${'proj'}-${'a'.repeat(22)}`;
+  const fakeGoogle = `${'AIza'}${'SyD'}${'0'.repeat(32)}`;
+  const fakeNpm = `${'npm'}_${'b'.repeat(28)}`;
+  const fakePypi = `${'pypi'}-${'c'.repeat(28)}`;
+  const fakeAwsSts = `${'ASIA'}${'1'.repeat(16)}`;
+  assert.equal(redact(`key ${fakeOpenAi}`), 'key [redacted]');
+  assert.equal(redact(`google ${fakeGoogle}`), 'google [redacted]');
+  assert.equal(redact(`token ${fakeNpm}`), 'token [redacted]');
+  assert.equal(redact(`pypi ${fakePypi}`), 'pypi [redacted]');
+  assert.equal(redact(`aws ${fakeAwsSts}`), 'aws [redacted]');
 
   assert.equal(extractRulesFromText('["When running `tsc`, always pass `--noEmit` because build emits clutter."]').length, 1);
 

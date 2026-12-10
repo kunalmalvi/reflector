@@ -567,10 +567,12 @@
                 <div class="form-actions">
                   <button type="button" id="btn-sync-preview" class="btn-secondary">Preview Sync (Dry Run)</button>
                   <button type="submit" class="btn-primary">Write Managed Block</button>
+                  <button type="button" id="btn-verify-rules" class="btn-ghost">Verify Repo Rules</button>
                 </div>
               </form>
               <div id="sync-preview-status" class="inline-feedback" aria-live="polite"></div>
               <pre id="sync-preview-block" class="code-block mono" hidden></pre>
+              <div id="verify-results" class="validator-results" hidden></div>
             </div>
 
             <div class="content-block">
@@ -605,6 +607,20 @@
               <div id="import-feedback" class="inline-feedback" aria-live="polite"></div>
             </div>
           </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Starter Rule Packs</h2>
+                <p id="packs-meta-line" class="block-subtitle">Inspecting workspace manifests for recommended starter packs...</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-install-detected-session" class="btn-primary">Install Detected to Session</button>
+                <button type="button" id="btn-install-detected-memory" class="btn-secondary">Save Detected to Memory</button>
+              </div>
+            </div>
+            <div id="packs-grid" class="packs-grid"></div>
+          </div>
         </section>
 
         <!-- VIEW 5: LOG, REPORT & CLI -->
@@ -614,6 +630,16 @@
               <h1 id="diagnostics-heading" class="page-heading">Mistake Log, Report &amp; CLI</h1>
               <p class="page-subtitle">Audit every logged mistake, export Markdown rules for <code class="inline-code">CLAUDE.md</code> / <code class="inline-code">AGENTS.md</code>, and run Reflector CLI commands.</p>
             </div>
+          </div>
+
+          <div class="content-block">
+            <div class="block-header">
+              <div>
+                <h2 class="block-title">Cross-Session Analytics &amp; Hotspots</h2>
+                <p id="analytics-meta-line" class="block-subtitle">Aggregate effectiveness and recurring failure hotspots across all stored sessions.</p>
+              </div>
+            </div>
+            <div id="analytics-container"></div>
           </div>
 
           <div class="content-block">
@@ -669,6 +695,9 @@
                 <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="config">config</button>
                 <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="memory">memory</button>
                 <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="audit">audit</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="verify">verify</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="packs">packs</button>
+                <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="analytics">analytics</button>
                 <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="sync-md --dry-run">sync-md --dry-run</button>
                 <button type="button" class="btn-ghost btn-xs mono" data-quick-cmd="help">help</button>
               </div>

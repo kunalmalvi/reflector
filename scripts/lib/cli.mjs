@@ -36,7 +36,9 @@ import { redact, tokenize, truncate } from './util.mjs';
 import { fileURLToPath } from 'node:url';
 import { selftest } from './selftest.mjs';
 import { forgetRule, loadMemory, projectRoot, rememberRule } from './memory.mjs';
-import { auditWorkspace, extractRulesFromText, resolveTargetFile, syncRulesToMarkdown } from './sync.mjs';
+import { auditWorkspace, extractRulesFromText, resolveTargetFile, syncRulesToMarkdown, verifyWorkspaceRules } from './sync.mjs';
+import { detectRepoStack, installPack } from './packs.mjs';
+import { computeWorkspaceAnalytics } from './analytics.mjs';
 
 export const VERSION = '0.5.0';
 
@@ -87,6 +89,11 @@ Project memory (opt-in; rules that worked are kept for the project and loaded in
   remember <rN>               Keep a session rule for this project now, without waiting for it to prove itself
   forget <kN|all>             Delete remembered rules for this project
   audit                       Inspect project CLAUDE.md/AGENTS.md sync state, guardrails, and rule health
+  verify                      Verify all rules in CLAUDE.md, AGENTS.md, and Project Memory for CI/pre-commit safety
+  packs                       List curated starter rule packs and show stacks auto-detected for this repo
+  pack install <id|detected> [--memory]
+                              Install a starter rule pack (or all detected packs) into session or project memory
+  analytics                   Cross-session effectiveness rollup, top failure hotspots, and promotion candidates
   doctor                      Check the installation, state directory and session lookup
   selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
@@ -376,6 +383,68 @@ export function runCli(argv, ctx = {}) {
     ];
     return { code: 0, out: lines.join('\n') };
   }
+  if (cmd === 'verify') {
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const res = verifyWorkspaceRules(cwd);
+    if (flags.json) return { code: res.ok ? 0 : 1, out: JSON.stringify(res, null, 2) };
+    const lines = [
+      `Reflector rule verification (${res.root}): ${res.ok ? 'PASS' : 'FAIL'}`,
+      `  checked ${res.total_rules} rule(s) across ${res.sources_checked.length || 0} source(s) · ${res.valid_rules} valid · ${res.error_count} error(s) · ${res.warning_count} warning(s)`,
+    ];
+    for (const iss of res.issues) {
+      lines.push(`  [${iss.severity.toUpperCase()}] ${iss.rule_ref}: ${iss.reason}`);
+    }
+    if (!res.total_rules) lines.push('  No rules found in CLAUDE.md, AGENTS.md, or Project Memory yet.');
+    return { code: res.ok ? 0 : 1, out: lines.join('\n') };
+  }
+  if (cmd === 'packs') {
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const det = detectRepoStack(cwd);
+    if (flags.json) return { code: 0, out: JSON.stringify(det, null, 2) };
+    const lines = [
+      `Starter rule packs (${det.root}):`,
+      `  auto-detected: ${det.recommended_ids.join(', ')}`,
+      '',
+      ...det.packs.map(
+        (p) => `  ${p.id.padEnd(14)} ${String(p.rule_count).padStart(2)} rules  ${p.detected ? '[detected]' : '          '}  ${p.name} — ${p.summary}`,
+      ),
+      '',
+      'Install with: /reflector pack install <id|detected> [--memory]',
+    ];
+    return { code: 0, out: lines.join('\n') };
+  }
+  if (cmd === 'analytics') {
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const data = computeWorkspaceAnalytics(cwd);
+    if (flags.json) return { code: 0, out: JSON.stringify(data, null, 2) };
+    const t = data.totals;
+    const lines = [
+      `Reflector cross-session analytics (${data.root}):`,
+      `  sessions ${t.sessions} · turns ${t.turns} · tool calls ${t.tool_calls} (${t.failure_rate}% failed) · mistakes ${t.mistakes}`,
+      `  active rules ${t.active_rules} · proven ${t.proven_rules} · reminders ${t.reminders_fired} · thrash pauses ${t.thrash_alerts} · learned fixes ${t.learned_fixes}`,
+      `  effectiveness: ${t.effectiveness_rate == null ? 'not enough evaluated rules yet' : `${t.effectiveness_rate}%`} · project memory: ${t.remembered_rules} rule(s)`,
+    ];
+    if (data.hotspots.length) {
+      lines.push('', 'Top failure hotspots:');
+      for (const h of data.hotspots) lines.push(`  ${String(h.count).padStart(3)}x  ${h.label} (${h.session_count} session${h.session_count === 1 ? '' : 's'})`);
+    }
+    if (data.promotion_candidates.length) {
+      lines.push('', `Promotion candidates (${data.promotion_candidates.length} proven rule(s) not yet in Project Memory):`);
+      for (const c of data.promotion_candidates.slice(0, 5)) lines.push(`  [${c.session_id}/${c.rule_id}] ${c.text}`);
+    }
+    return { code: 0, out: lines.join('\n') };
+  }
+  if (cmd === 'pack' && args[0] === 'install' && flags.memory) {
+    const packId = args[1];
+    if (!packId) return { code: 2, out: 'Usage: pack install <id|detected> [--memory]' };
+    const cwd = flags.cwd || ctx.cwd || process.cwd();
+    const res = installPack({ packId, target: 'memory', cwd });
+    if (!res.ok) return { code: 2, out: res.error };
+    return {
+      code: 0,
+      out: `Installed ${res.added_count} rule(s) from ${res.pack_ids.join(', ')} into project memory${res.skipped_count ? ` (${res.skipped_count} skipped as duplicates)` : ''}.`,
+    };
+  }
 
   const sessionId = resolveSessionId(flags.session || ctx.sessionId, flags.cwd || ctx.cwd);
   if (!sessionId) {
@@ -565,6 +634,17 @@ export function runCli(argv, ctx = {}) {
           }
         }
         return { code: 0, out: `Imported ${added} rule(s) from ${fileArg} into ${flags.memory ? 'project memory' : 'session'}${skipped ? ` (${skipped} skipped as duplicates/invalid)` : ''}.` };
+      }
+      case 'pack': {
+        const [sub, packId] = args;
+        if (sub !== 'install' || !packId) return { code: 2, out: 'Usage: pack install <id|detected> [--memory]' };
+        const cwd = flags.cwd || state.cwd || ctx.cwd || process.cwd();
+        const res = installPack({ packId, target: flags.memory ? 'memory' : 'session', state, settings, cwd });
+        if (!res.ok) return { code: 2, out: res.error };
+        return {
+          code: 0,
+          out: `Installed ${res.added_count} rule(s) from ${res.pack_ids.join(', ')} into ${res.target}${res.skipped_count ? ` (${res.skipped_count} skipped as duplicates)` : ''}.`,
+        };
       }
       case 'threshold': {
         if (!args[0]) return { code: 0, out: `Threshold: ${settings.threshold}` };
