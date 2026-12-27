@@ -111,17 +111,28 @@ jobs:
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
     needs: build
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: reflector-linux-x86_64 }
+          - { os: macos-latest, name: reflector-darwin-aarch64 }
+          - { os: windows-latest, name: reflector-windows-x86_64.exe }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: reflector-linux-x86_64
+          name: ${{ matrix.name }}
           path: dist
-      - run: chmod +x dist/reflector-linux-x86_64
+      - if: runner.os != 'Windows'
+        run: chmod +x dist/${{ matrix.name }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --global @anthropic-ai/claude-code @openai/codex
-      - run: python3 tests/e2e/agents.py claude
-      - run: python3 tests/e2e/agents.py codex
+      - run: claude --version && codex --version
+        shell: bash
+      - run: python tests/e2e/agents.py claude
+      - if: success() || failure()
+        run: python tests/e2e/agents.py codex

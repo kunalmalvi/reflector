@@ -8,6 +8,7 @@ run a command the rule applies to. The test checks what the agent actually sent 
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -188,8 +189,9 @@ class Model(BaseHTTPRequestHandler):
 
 def run(command, env, cwd):
     print("$", " ".join(command), flush=True)
-    done = subprocess.run(command, env=env, cwd=cwd, capture_output=True, text=True, timeout=240,
-                          stdin=subprocess.DEVNULL)
+    program = shutil.which(command[0]) or command[0]  # npm installs `.cmd` shims on Windows
+    done = subprocess.run([program, *command[1:]], env=env, cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=240, stdin=subprocess.DEVNULL)
     print(done.stdout[-3000:])
     if done.returncode != 0:
         print(done.stderr[-3000:])
