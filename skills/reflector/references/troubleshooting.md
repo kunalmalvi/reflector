@@ -1,13 +1,14 @@
 # Troubleshooting
 
-Start with `/reflector doctor`. It checks the Node version, the state directory and the session lookup. Then run `/reflector selftest`, or `/reflector selftest codex`. It sends a scripted session through the installed hooks in a temporary directory and reports each step: warning, request, saving, injection, reminder, validation and compaction. On Codex, or from a terminal, run `node <plugin-root>/scripts/reflector.mjs doctor` or `node <plugin-root>/scripts/reflector.mjs selftest`.
+Start with `/reflector doctor`. It shows the version and binary in use, and checks the state directory, the config file and the session lookup. Then run `/reflector selftest`, or `/reflector selftest codex`. It sends a scripted session through the installed hooks in a temporary directory and reports each step: warning, request, saving, injection, reminder, validation and compaction. On Codex, or from a terminal, run `<plugin-root>/dist/reflector doctor` or `<plugin-root>/dist/reflector selftest`.
 
 ## Nothing happens
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `doctor` says "no session found" | Hooks are not running | Claude Code: check `/plugin` shows the plugin enabled, then restart. Codex: open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks silently. |
-| Hooks run but nothing is logged | `node` is not on the PATH the agent uses | Install Node.js 18 or newer, or put it on that PATH. Hooks exit quietly when Node is missing. |
+| Hooks fail or nothing is logged on Windows | Claude Code runs hooks in Git Bash | Install Git for Windows and restart. |
+| "no binary for ..." | There is no prebuilt binary for this system | Run `cargo build --release` in the plugin directory. |
 | Mistakes are logged but no rule is requested | Mode is `off`, the type is not tracked, or the count is below the threshold | Run `/reflector status`, then `/reflector enable`, `/reflector track <type> on`, or `/reflector threshold 2` |
 | Hook errors needed for debugging | Errors are hidden so the agent is never blocked | Set `REFLECTOR_DEBUG=1` before starting the agent. Errors then go to stderr, which shows in the hook log (`claude --debug`, or the Codex hook output). |
 
@@ -47,14 +48,6 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 | Rules did not carry over | Memory is off (the default), or the rule never proved itself | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
 | A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule that fails twice without a revision is dropped automatically. |
 | Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
-
-## Web console
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| "Missing or wrong access token" | The tab was opened without the `#token=` part, or the console restarted | Open the URL printed by the running console. |
-| The console is empty | No agent session recorded for this project | Start the console from the project directory (or pass `--project DIR`) and run the agent there with the plugin enabled. It must use the same `REFLECTOR_DATA_DIR`. |
-| "port 3000 is in use" | Another server owns the port | `console --port 3001` |
 
 ## Files
 

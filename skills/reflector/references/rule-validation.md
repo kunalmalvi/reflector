@@ -1,6 +1,6 @@
 # Rule validation
 
-Every rule passes through `validateRule()` in `scripts/lib/rules.mjs` before it is saved. This applies to rules the agent writes, rules the user adds, and revisions. A rule that fails is not saved. The agent gets the reasons, and when the rule came from its reply, its turn continues once so it can fix the rule.
+Every rule passes through `validate_rule()` in `src/rules.rs` before it is saved. This applies to rules the agent writes, rules the user adds, and revisions. A rule that fails is not saved. The agent gets the reasons, and when the rule came from its reply, its turn continues once so it can fix the rule.
 
 ## Format
 

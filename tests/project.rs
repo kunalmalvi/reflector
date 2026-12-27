@@ -255,7 +255,12 @@ fn damaged_config_and_memory_files_are_set_aside() {
     };
     keep(PYTEST);
     let projects = env.data.join("projects");
-    let file = fs::read_dir(&projects).unwrap().flatten().next().unwrap().path();
+    let file = fs::read_dir(&projects)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "json"))
+        .unwrap();
     fs::write(&file, "{\"rules\": [").unwrap();
     keep(PUSH);
     assert!(has(
