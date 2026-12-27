@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataDir, withLock } from './state.mjs';
+import { dataDir, quarantineIfCorrupt, withLock, writeJsonAtomic } from './state.mjs';
 import { parseRule, ruleTriggers, validateRule } from './rules.mjs';
 import { redact } from './util.mjs';
 
@@ -54,13 +54,6 @@ function read(file, root) {
   return { version: 1, root, next_id: 1, rules: [] };
 }
 
-function write(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
 export function loadMemory(cwd) {
   const root = projectRoot(cwd);
   return read(memoryFile(root), root);
@@ -70,9 +63,10 @@ export function updateMemory(cwd, fn) {
   const root = projectRoot(cwd);
   const file = memoryFile(root);
   return withLock(file, () => {
+    quarantineIfCorrupt(file, (value) => Array.isArray(value?.rules));
     const data = read(file, root);
     const result = fn(data);
-    write(file, data);
+    writeJsonAtomic(file, data);
     return result;
   });
 }

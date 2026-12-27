@@ -26,7 +26,12 @@ export function oneLine(text) {
 
 const SECRET_PATTERNS = [
   /\b(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,})\b/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, // Stripe
+  /\bwhsec_[A-Za-z0-9]{16,}\b/g,
   /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
+  /\bglpat-[A-Za-z0-9_-]{16,}/g,
+  /\bhf_[A-Za-z0-9]{30,}\b/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, // SendGrid
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bAIza[0-9A-Za-z_-]{35}\b/g,
   /\b(?:npm_|pypi[_-])[A-Za-z0-9_-]{20,}\b/g,
@@ -34,15 +39,31 @@ const SECRET_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
 ];
 
+// Rules for secrets recognised by what surrounds them. Every repetition that can backtrack is
+// bounded, so a long log line cannot stall a hook.
+const CONTEXT_PATTERNS = [
+  [/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]{0,40}PRIVATE KEY-----|$)/g, '[redacted private key]'],
+  [/(hooks\.slack\.com\/services\/|discord(?:app)?\.com\/api\/webhooks\/)[A-Za-z0-9_\/-]{10,}/gi, '$1[redacted]'],
+  [/\b((?:set-)?cookie:[ \t]*[\w.-]{1,60}=)[^\s;"']{8,}/gi, '$1[redacted]'],
+  [/\b(authorization["']?[ \t]*[:=][ \t]*["']?(?:(?:bearer|basic|token|apikey|bot)[ \t]+)?)(?=[^\s"',;]{0,200}\d)[^\s"',;]{8,}/gi, '$1[redacted]'],
+  [/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{12,}/gi, '$1 [redacted]'],
+  [/(--(?:password|passwd|token|secret|api-?key|access-?key|client-secret|auth-token)[ \t]+)("[^"]*"|'[^']*'|(?=[^\s"']{0,200}[\d!@#$%^&*])[^\s"'$<-][^\s"']{3,})/gi, '$1[redacted]'],
+  [/\b([\w-]{0,60}?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?!ors?\b|ori[sz]ation\b))[\w-]{0,60})(["']?\s*[=:]\s*)(?!(?:(?:bearer|basic|token|apikey|bot)[ \t]+)?\[redacted\])("[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1$2[redacted]'],
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:\/@]{0,200}:)[^\s@\/]{1,500}@/gi, '$1[redacted]@'],
+];
+
 // Mistake logs quote prompts and error output, so strip obvious credentials before anything touches disk.
 export function redact(text) {
   let s = String(text ?? '');
   for (const re of SECRET_PATTERNS) s = s.replace(re, '[redacted]');
-  s = s.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[redacted private key]');
-  s = s.replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 [redacted]');
-  s = s.replace(/\b(\w*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth)\w*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1$2[redacted]');
-  s = s.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1[redacted]@');
+  for (const [re, replacement] of CONTEXT_PATTERNS) s = s.replace(re, replacement);
   return s;
+}
+
+// Keep the start and end of very large tool output; that is where errors are reported.
+export function clip(text, max = 40000) {
+  const s = String(text ?? '');
+  return s.length > max ? `${s.slice(0, max / 2)}\n${s.slice(-max / 2)}` : s;
 }
 
 const SYNONYMS = {
@@ -111,6 +132,7 @@ export function fingerprintError(text) {
     .filter((l) => l && !/^exit (code|status):?\s*\d+$/i.test(l));
   const line = lines.find((l) => ERROR_LINE.test(l)) || lines[0] || '';
   return line
+    .slice(0, 600)
     .toLowerCase()
     .replace(/(["'`]).*?\1/g, '<v>')
     .replace(/(?:[a-z]:)?[~.]?[\\/][^\s:,)]+/g, '<path>')

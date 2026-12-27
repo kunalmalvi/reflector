@@ -100,6 +100,11 @@ Project memory (opt-in; rules that worked are kept for the project and loaded in
 
 Rule format: When <situation>, always|never <guidance> because <rationale>.`;
 
+// "3abc" is a typo, not 3.
+function toInt(value) {
+  return /^\d+$/.test(String(value ?? '')) ? Number(value) : Number.NaN;
+}
+
 function parseArgs(argv) {
   const flags = { json: false, all: false, global: false, proven: false, memory: false, dryRun: false, session: null, limit: 30, key: null };
   const args = [];
@@ -113,7 +118,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--session' || a === '-s') flags.session = argv[++i] ?? null;
     else if (a.startsWith('--session=')) flags.session = a.slice(10);
-    else if (a === '--limit') flags.limit = Number.parseInt(argv[++i], 10) || 30;
+    else if (a === '--limit') flags.limit = toInt(argv[++i]) || 30;
     else if (a === '--key') flags.key = argv[++i] ?? null;
     else if (a === '--cwd') flags.cwd = argv[++i];
     else args.push(a);
@@ -277,6 +282,13 @@ function doctor(flags) {
   }
   const sid = resolveSessionId(flags.session, flags.cwd);
   lines.push(sid ? `ok   session: ${sid}${sessionExists(sid) ? '' : ' (no state yet)'}` : 'warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).');
+  if (fs.existsSync(configPath())) {
+    try {
+      JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    } catch {
+      lines.push(`FAIL config is not valid JSON, so defaults are in use: ${configPath()}`);
+    }
+  }
   const cfg = loadConfig();
   lines.push(`ok   config: mode ${cfg.mode}, threshold ${cfg.threshold} (${fs.existsSync(configPath()) ? configPath() : 'defaults'})`);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -341,7 +353,7 @@ export function runCli(argv, ctx = {}) {
     const thresholds = { ...cfg.thresholds };
     if (value === 'default') delete thresholds[type];
     else {
-      const n = Number.parseInt(value, 10);
+      const n = toInt(value);
       if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
       thresholds[type] = n;
     }
@@ -369,7 +381,7 @@ export function runCli(argv, ctx = {}) {
       saveConfig({ thrash_threshold: 0 });
       return { code: 0, out: 'Thrash circuit breaker turned off (global).' };
     }
-    const n = Number.parseInt(value, 10);
+    const n = toInt(value);
     if (!Number.isInteger(n) || n < 2 || n > 10) return { code: 2, out: 'Usage: thrash <2..10|off>' };
     saveConfig({ thrash_threshold: n });
     return { code: 0, out: `Thrash circuit breaker threshold set to ${n} consecutive failures (global).` };
@@ -622,7 +634,7 @@ export function runCli(argv, ctx = {}) {
         } catch (err) {
           return { code: 1, out: err.message };
         }
-        if (!fs.existsSync(filePath)) return { code: 1, out: `File not found: ${fileArg}` };
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return { code: 1, out: `File not found: ${fileArg}` };
         const candidates = extractRulesFromText(fs.readFileSync(filePath, 'utf8'));
         if (!candidates.length) return { code: 1, out: `No valid Reflector rules found in ${fileArg}.` };
         let added = 0;
@@ -654,7 +666,7 @@ export function runCli(argv, ctx = {}) {
       }
       case 'threshold': {
         if (!args[0]) return { code: 0, out: `Threshold: ${settings.threshold}` };
-        const n = Number.parseInt(args[0], 10);
+        const n = toInt(args[0]);
         if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
         if (flags.global) {
           state.settings.threshold = null;

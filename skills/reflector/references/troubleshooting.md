@@ -36,7 +36,8 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 |---|---|---|
 | Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
-| A `*.corrupt-<timestamp>` file appeared | A session file could not be parsed, so it was moved aside and a fresh session started | Inspect or delete it. It is pruned after `ttl_hours`. |
+| A `*.corrupt-<timestamp>` file appeared | A session, config or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
+| `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |
 
 ## Project memory

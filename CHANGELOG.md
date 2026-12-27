@@ -19,6 +19,12 @@
 
 ### Fixed
 
+- A damaged `config.json` or project memory file was overwritten, losing the settings or remembered rules. It is now moved aside, and `doctor` reports an invalid config.
+- Large tool output could stall a hook: redacting 200 KB of dotted text took 18 seconds.
+- Stripe, GitLab, Hugging Face, SendGrid and Slack webhook secrets, cookies, `--password` arguments and quoted JSON passwords were written to disk unredacted.
+- `sync-md` deleted user text when the markers were unbalanced or merely quoted in the document, dropped hand-written lines inside the block, and mixed line endings on Windows files.
+- With more than about 100 hooks running at once, some mistakes were not recorded.
+- `threshold 3abc` and similar typos were accepted as numbers.
 - The thrash breaker counted failures separated by successful calls on Claude Code.
 - The stale-edit guard ignored files re-read through the shell, so on Codex it kept warning, or with `preflight block` kept denying. It now denies once per failed edit.
 - A second `sync-md` removed the rules added by the first.

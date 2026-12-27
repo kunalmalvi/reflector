@@ -451,8 +451,10 @@ function renderRuleDrawer(ruleId) {
     </div>
   `;
 
+  const opening = el('rule-drawer').hidden;
   el('inspector-backdrop').hidden = false;
   el('rule-drawer').hidden = false;
+  if (opening) el('btn-close-drawer').focus();
 }
 
 function closeRuleDrawer() {

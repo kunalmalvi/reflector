@@ -113,7 +113,7 @@ Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plug
 | `config` / `doctor` | Show the settings / check the installation |
 | `selftest [claude\|codex]` | Run a scripted session through the hooks in a temporary directory |
 | `stale-guard on\|off` / `thrash <N\|off>` | Turn the stale-edit guard or the thrash breaker on or off |
-| `sync-md [file] [--proven] [--memory] [--dry-run]` | Add rules to a managed block in `CLAUDE.md` or `AGENTS.md`. Text outside the block and rules already in it are kept. Only Markdown files inside the project can be written. |
+| `sync-md [file] [--proven] [--memory] [--dry-run]` | Add rules to a managed block in `CLAUDE.md` or `AGENTS.md`. Existing lines, inside and outside the block, are kept. Only Markdown files inside the project can be written. |
 | `import <file> [--memory]` | Validate and import rules from a Markdown or JSON file in the project |
 | `verify` | Check the rules in `CLAUDE.md`, `AGENTS.md` and project memory. Exits 1 on invalid, contradicting or secret-bearing rules, so it works in CI. |
 | `audit` | Show the project's sync state and guardrail settings |
