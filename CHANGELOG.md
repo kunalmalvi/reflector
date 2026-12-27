@@ -9,6 +9,7 @@
 ### Changed
 
 - The Windows binary is named `reflector.exe`.
+- `/reflector` runs the program with the agent's shell tool, so it works in Bash and PowerShell.
 
 ## 1.0.0
 

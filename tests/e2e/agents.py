@@ -280,14 +280,13 @@ def main(agent):
     if agent == "claude":
         results = [t for r in REQUESTS for m in r.get("messages", []) if isinstance(m.get("content"), list)
                    for block in m["content"] if block.get("type") == "tool_result" for t in texts(block)]
-        checks["/reflector showed the session status"] = "Reflector: session" in sent
         checks["/reflector list ran without a permission prompt"] = any(listed in t for t in results)
     else:
         checks["/reflector list was run by the prompt hook"] = "The user ran a Reflector command" in sent and listed in sent
     for name, passed in checks.items():
         print("ok  " if passed else "FAIL", name)
     if not all(checks.values()):
-        for request in REQUESTS:
+        for request in REQUESTS[-1:]:
             for message in request.get("messages", []):
                 for block in message.get("content", []) if isinstance(message.get("content"), list) else []:
                     if block.get("type") == "tool_result" and block.get("is_error"):
