@@ -159,7 +159,10 @@ test('"reflector console" serves the current project on loopback and prints a to
     const res = await fetch(`${url.base}/api/state`, { headers: { Authorization: `Bearer ${url.token}` } });
     assert.equal((await res.json()).project_root, fs.realpathSync(repo));
   } finally {
+    // Windows cannot remove a directory that is still a process's working directory.
+    const exited = child.exitCode === null ? new Promise((resolve) => child.once('exit', resolve)) : null;
     child.kill('SIGKILL');
+    await exited;
     for (const d of [data, repo]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
