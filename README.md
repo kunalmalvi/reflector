@@ -15,6 +15,8 @@ It also learns from what worked. When a failed call is retried and the retry suc
 It also covers cases the basic loop would miss:
 
 - **Before the call:** a call that already failed identically gets a warning before it runs. A test rerun is only flagged when nothing changed since the failure.
+- **Stale edits:** after an edit fails, editing that file again without reading it first is flagged. Reading it through the shell (`cat`, `sed -n`, `rg`) counts. With `preflight block` the first such attempt is denied.
+- **Thrashing:** 3 tool calls failing in a row, in one turn, ask the agent to change strategy.
 - **Subagents:** they receive the session's rules when they start.
 - **Admissions:** a reply that opens with "You're right" counts as a correction, even when the user's message had no trigger words.
 - **Your own rules:** a mistake that breaks a rule you added counts against that rule.
@@ -63,7 +65,7 @@ Requires Node.js 18 or newer on the `PATH` the agent uses.
 ### Claude Code
 
 ```
-/plugin marketplace add kunalmalvi/reflector-ai-agent
+/plugin marketplace add kunalmalvi/reflector
 /plugin install reflector@reflector
 ```
 
@@ -74,7 +76,7 @@ Saving a rule needs no tool call, because the rule is read from the reply. The s
 ### Codex
 
 ```bash
-codex plugin marketplace add kunalmalvi/reflector-ai-agent
+codex plugin marketplace add kunalmalvi/reflector
 codex plugin add reflector@reflector
 ```
 
@@ -110,8 +112,34 @@ Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plug
 | `forget <kN\|all>` | Delete remembered rules for this project |
 | `config` / `doctor` | Show the settings / check the installation |
 | `selftest [claude\|codex]` | Run a scripted session through the hooks in a temporary directory |
+| `stale-guard on\|off` / `thrash <N\|off>` | Turn the stale-edit guard or the thrash breaker on or off |
+| `sync-md [file] [--proven] [--memory] [--dry-run]` | Add rules to a managed block in `CLAUDE.md` or `AGENTS.md`. Existing lines, inside and outside the block, are kept. Only Markdown files inside the project can be written. |
+| `import <file> [--memory]` | Validate and import rules from a Markdown or JSON file in the project |
+| `verify` | Check the rules in `CLAUDE.md`, `AGENTS.md` and project memory. Exits 1 on invalid, contradicting or secret-bearing rules, so it works in CI. |
+| `audit` | Show the project's sync state and guardrail settings |
+| `packs` / `pack install <id\|detected> [--memory]` | List or install the bundled starter rules for the stacks found in the repository |
+| `analytics` | Totals, rule effectiveness and failure hotspots across this project's sessions |
+| `console [--port N]` | Start the [web console](#web-console) (run in a terminal) |
 
 `mode` and `threshold` apply to the current session. Add `--global` to change the default instead.
+
+## Web console
+
+A browser view of the sessions recorded for one project: rules, mistake patterns, learned fixes, what Reflector told the agent, project memory and settings. Run it in a terminal from your project directory, using the path to your Reflector checkout or plugin install:
+
+```bash
+node /path/to/reflector/scripts/reflector.mjs console            # --port N, --project DIR
+```
+
+Open the printed URL. It contains an access token that changes on every start. The console shows only real sessions, so it is empty until an agent with the plugin has run in that project.
+
+Rules added here are injected into the live agent, so:
+
+- The server listens on `127.0.0.1` only.
+- Every API call except `/api/health` needs the token, sent as a header. A website you visit cannot send it.
+- Traffic is plain HTTP. Do not expose the console to a network. For remote access use an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 host`).
+
+`REFLECTOR_CONSOLE_HOST` changes the listening address and `REFLECTOR_CONSOLE_TOKEN` fixes the token. Both are for containers that sit behind their own TLS and authentication. The console refuses to be embedded in a frame.
 
 ## Project memory (opt-in)
 
@@ -137,6 +165,8 @@ Global defaults live in `config.json` in the state directory. Change them with t
   "thresholds": { "recall": 2 },
   "reminders": true,
   "preflight": "warn",
+  "stale_edit_guard": true,
+  "thrash_threshold": 3,
   "max_rules": 12,
   "ttl_hours": 72,
   "memory": "off",
@@ -155,6 +185,7 @@ Global defaults live in `config.json` in the state directory. Change them with t
 ## Privacy and limits
 
 - **Session-only unless you opt in.** State is one JSON file per conversation. `/clear` deletes it. Other exits keep it so `--resume` restores the rules. Files are pruned after `ttl_hours`. Nothing is sent anywhere.
+- Each session file also keeps the last 50 messages Reflector showed the agent, for the console's activity view.
 - Mistake logs keep truncated prompt and error snippets. Obvious credentials are redacted before they are written: API keys, GitHub and Slack tokens, JWTs, PEM private keys, passwords in URLs, and values of variables such as `AWS_SECRET_ACCESS_KEY=` or `password:`. Files are created with mode `0600`.
 - Unreadable session files are moved aside as `*.corrupt-<timestamp>` rather than overwritten. Files from older versions are migrated on load.
 - Detection is deterministic pattern matching, so it misses corrections phrased without correction language. Use `reflector record` for those, and `dismiss` for false positives.
@@ -182,6 +213,10 @@ scripts/lib/cli.mjs               CLI commands
 scripts/lib/hooks.mjs             Hook handlers
 scripts/lib/memory.mjs            Opt-in project memory
 scripts/lib/selftest.mjs          `reflector selftest`
+scripts/lib/sync.mjs              CLAUDE.md / AGENTS.md sync, import, verify and audit
+scripts/lib/packs.mjs             Starter rule packs
+scripts/lib/analytics.mjs         Per-project totals across sessions
+server.mjs, web/                  Web console
 scripts/check-syntax.mjs          Syntax, manifest and version checks
 tests/                            node:test suite (npm test)
 .github/workflows/ci.yml          CI: Node 18/20/22 on Linux, Node 22 on Windows and macOS

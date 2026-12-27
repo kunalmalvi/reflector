@@ -1,7 +1,7 @@
 // Mistake detection: tool failures (from hook payloads) and user corrections (from prompts).
 // Everything here is deterministic and runs in a few milliseconds inside a hook.
 
-import { fingerprintError, firstErrorLine, oneLine, redact, tokenize, truncate } from './util.mjs';
+import { clip, fingerprintError, firstErrorLine, oneLine, redact, tokenize, truncate } from './util.mjs';
 
 // ---------------------------------------------------------------- tool failures
 
@@ -194,7 +194,7 @@ export function hashInput(tool, toolInput) {
 export function detectToolFailure(input) {
   const failure = extractFailure(input);
   if (!failure) return null;
-  const text = redact(failure.text);
+  const text = redact(clip(failure.text));
   if (USER_DENIAL.test(text)) return null; // the user said no; that is a decision, not an agent mistake
   const tool = String(input.tool_name || 'unknown');
   const targets = callTargets(tool, input.tool_input);

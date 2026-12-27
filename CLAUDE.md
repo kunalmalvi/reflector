@@ -20,6 +20,16 @@ One repository serves as both a Claude Code plugin and a Codex plugin. Both shar
 | `lib/state.mjs` | State directory, `updateState()` (lock, then read-modify-write, then atomic rename), migration of older files, corrupt-file recovery, config, latest-session pointer, pruning |
 | `lib/hooks.mjs` | One handler per event. Each returns the output object or `null`. |
 | `lib/cli.mjs` | `runCli(argv)` returns `{ code, out }` and never prints. Codex's prompt hook reuses it. |
+| `lib/sync.mjs` | Managed block in `CLAUDE.md` / `AGENTS.md`, rule import, `verify` and `audit` |
+| `lib/packs.mjs`, `lib/analytics.mjs` | Starter rule packs; per-project rollup |
+
+### Web console
+
+`server.mjs` (auth, routing, static files) calls `web/lib/api-handlers.mjs`, which reads and changes the same state files as the hooks. `web/app.js` is the client. Keep these properties, which `tests/server.test.mjs` covers:
+
+- Every `/api/` route except `/api/health` requires the bearer token, and POSTs require `application/json`.
+- Handlers only touch sessions whose `cwd` belongs to the console's project.
+- No sample or simulated data. An empty project shows an empty console.
 
 ### Hook events
 
@@ -80,6 +90,7 @@ To try the plugin itself:
 
 - Zero dependencies and Node 18+ only. Hooks must stay fast (about 60 ms) and synchronous.
 - Every state mutation goes through `updateState()`. Parallel tool calls run their hooks concurrently.
+- `runHook()` appends every non-empty hook output to `state.activity` (redacted, last 50).
 - Redact before writing anything that came from a prompt or tool output (`redact()` in `util.mjs`).
 - New detection phrases go in `SIGNALS` / `TEXT_FAILURE_SIGNALS` in `detect.mjs`. Document them in `skills/reflector/references/mistake-classification.md`.
 - New validation checks go in `rules.mjs` and `references/rule-validation.md`.

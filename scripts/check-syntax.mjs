@@ -5,8 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const files = ['scripts/reflector.mjs', ...fs.readdirSync(path.join(root, 'scripts/lib')).map((f) => `scripts/lib/${f}`)];
-for (const f of files.filter((f) => f.endsWith('.mjs'))) execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'inherit' });
+const files = ['scripts/reflector.mjs', ...fs.readdirSync(path.join(root, 'scripts/lib')).map((f) => `scripts/lib/${f}`), 'server.mjs', 'web/lib/api-handlers.mjs', 'web/app.js'];
+for (const f of files.filter((f) => /\.m?js$/.test(f))) execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'inherit' });
 for (const f of ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', '.codex-plugin/plugin.json', 'hooks/hooks.json', 'hooks/codex-hooks.json', 'package.json']) {
   JSON.parse(fs.readFileSync(path.join(root, f), 'utf8'));
 }

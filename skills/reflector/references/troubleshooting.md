@@ -36,7 +36,8 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 |---|---|---|
 | Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
-| A `*.corrupt-<timestamp>` file appeared | A session file could not be parsed, so it was moved aside and a fresh session started | Inspect or delete it. It is pruned after `ttl_hours`. |
+| A `*.corrupt-<timestamp>` file appeared | A session, config or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
+| `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |
 
 ## Project memory
@@ -46,6 +47,14 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 | Rules did not carry over | Memory is off (the default), or the rule never proved itself | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
 | A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule that fails twice without a revision is dropped automatically. |
 | Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
+
+## Web console
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Missing or wrong access token" | The tab was opened without the `#token=` part, or the console restarted | Open the URL printed by the running console. |
+| The console is empty | No agent session recorded for this project | Start the console from the project directory (or pass `--project DIR`) and run the agent there with the plugin enabled. It must use the same `REFLECTOR_DATA_DIR`. |
+| "port 3000 is in use" | Another server owns the port | `console --port 3001` |
 
 ## Files
 

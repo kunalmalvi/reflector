@@ -3,6 +3,8 @@
 //
 //   node reflector.mjs hook <session-start|user-prompt|pre-tool|post-tool|stop|session-end> [--platform claude|codex]
 //       Reads the hook payload as JSON on stdin and prints the hook's JSON response (if any).
+//   node reflector.mjs console [--port N] [--project DIR]
+//       Starts the local web console.
 //   node reflector.mjs <command> [args]
 //       CLI for viewing and managing rules. Run "node reflector.mjs help".
 
@@ -39,6 +41,9 @@ async function hookMain(argv) {
 const argv = process.argv.slice(2);
 if (argv[0] === 'hook') {
   await hookMain(argv.slice(1));
+} else if (argv[0] === 'console') {
+  const { startConsole } = await import('../server.mjs');
+  startConsole(argv.slice(1));
 } else {
   try {
     const res = runCli(argv, { cwd: process.cwd(), platform: detectPlatform(null) });

@@ -63,6 +63,7 @@ export function selftest(platform = 'claude') {
     const guardOut = ctx(runHook('pre-tool', { ...base, tool_name: 'Edit', tool_use_id: 'ed-2', tool_input: { file_path: 'src/app.ts', old_string: 'v2' } }, platform));
     check('stale-edit guard warns before re-editing an unread failed file', /Stale-edit guard/.test(guardOut));
     // Thrash breaker: 3 consecutive varied failures triggers a strategy pause.
+    runHook('user-prompt', { ...base, prompt: 'start the server and push' }, platform);
     const tFail = (id, cmd, err) =>
       platform === 'codex'
         ? { ...base, hook_event_name: failEvent, tool_name: 'Bash', tool_use_id: id, tool_input: { command: cmd }, tool_response: err }
@@ -70,7 +71,9 @@ export function selftest(platform = 'claude') {
     runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'th-1', tool_input: { command: 'node server.mjs' } }, platform);
     runHook('post-tool', tFail('th-1', 'node server.mjs', 'Error: listen EADDRINUSE: address already in use :::3000'), platform);
     runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'th-2', tool_input: { command: 'git push origin main' } }, platform);
-    const thrashOut = ctx(runHook('post-tool', tFail('th-2', 'git push origin main', 'fatal: rejected non-fast-forward'), platform));
+    runHook('post-tool', tFail('th-2', 'git push origin main', 'fatal: rejected non-fast-forward'), platform);
+    runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: 'th-3', tool_input: { command: 'docker ps' } }, platform);
+    const thrashOut = ctx(runHook('post-tool', tFail('th-3', 'docker ps', 'Cannot connect to the Docker daemon'), platform));
     check('thrash breaker intervenes on consecutive tool failures', /Thrash breaker/.test(thrashOut));
     process.env.REFLECTOR_MEMORY = 'project';
     const kept = runHook('stop', { ...base, stop_hook_active: true, last_assistant_message: 'Done.' }, platform);

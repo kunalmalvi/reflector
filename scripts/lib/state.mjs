@@ -88,42 +88,82 @@ function readJson(file, fallback) {
   }
 }
 
-function writeJsonAtomic(file, value) {
-  ensureDir(path.dirname(file));
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
 const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
 function sleep(ms) {
   Atomics.wait(sleepBuf, 0, 0, ms);
 }
 
+// Windows refuses to replace a file that another process has open for a moment, so retry.
+function replaceFile(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      sleep(10);
+    }
+  }
+}
+
+export function writeJsonAtomic(file, value) {
+  ensureDir(path.dirname(file));
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  replaceFile(tmp, file);
+}
+
+// Move an unparsable file aside before it is written again, so its contents can be recovered.
+export function quarantineIfCorrupt(file, isValid = (value) => value && typeof value === 'object') {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    return false;
+  }
+  try {
+    if (isValid(JSON.parse(raw))) return false;
+  } catch {
+    /* not JSON */
+  }
+  try {
+    fs.renameSync(file, `${file}.corrupt-${Date.now()}`);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+const STALE_LOCK_MS = 3000;
+const LOCK_WAIT_MS = 4000;
+
 // Hooks for parallel tool calls can run concurrently, so every read-modify-write holds a lock.
 export function withLock(file, fn) {
   const lock = `${file}.lock`;
   ensureDir(path.dirname(file));
-  const deadline = Date.now() + 2000;
+  // A lock is held for milliseconds. One older than STALE_LOCK_MS was left by a killed process, and
+  // waiters outlast it, so its removal costs no update.
+  const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
       fs.mkdirSync(lock);
       break;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+      // Windows reports EPERM while another process is still removing the lock directory.
+      if (err.code !== 'EEXIST' && !(process.platform === 'win32' && err.code === 'EPERM')) throw err;
       try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmSync(lock, { recursive: true, force: true });
+        if (Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS) fs.rmSync(lock, { recursive: true, force: true });
       } catch {
         /* lock vanished between checks */
       }
       if (Date.now() > deadline) throw new Error(`timed out waiting for lock ${lock}`);
-      sleep(20);
+      sleep(5 + Math.floor(Math.random() * 20));
     }
   }
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    fs.rmSync(lock, { recursive: true, force: true, maxRetries: 5, retryDelay: 10 });
   }
 }
 
@@ -155,6 +195,7 @@ export function loadConfig() {
 export function saveConfig(patch) {
   const file = configPath();
   return withLock(file, () => {
+    quarantineIfCorrupt(file);
     const next = { ...readJson(file, {}), ...patch };
     writeJsonAtomic(file, next);
     return next;
@@ -203,13 +244,13 @@ export function newState(sessionId, meta = {}) {
     failed_calls: {}, // input hash -> { count, call, turn, type, pattern_id, error, summary }
     files_read: {}, // normalized file path -> tool_call index of last Read
     edit_failures: {}, // normalized file path -> { call, turn, count, subtype, error }
-    failure_streak: 0, // consecutive tool failures in current turn
     thrash_alerts: 0, // total circuit-breaker strategy pauses fired
     last_thrash_call: -99,
     last_write_call: 0, // tool-call index of the last file write, to spot reruns with nothing changed
     last_prompt: { turn: -1, text: '', detected: false },
     attempts: [], // retries of a failed call, confirmed as fixes when they do not fail
     last_reply: { turn: -1, excerpt: '' },
+    activity: [], // hook outputs shown to the agent, newest last
   };
 }
 

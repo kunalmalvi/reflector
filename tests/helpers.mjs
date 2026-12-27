@@ -57,3 +57,25 @@ export function session(id = 's1', platform = 'claude', cwd = '/tmp/project') {
 
 export const EDIT_ERROR = '<tool_use_error>String to replace not found in file.\nString: const x = 1</tool_use_error>';
 export const EDIT_RULE = 'When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with "String to replace not found".';
+
+export const PYTEST_RULE = 'When running `pytest` in this repo, always run it from the backend directory because running it from the root fails with ModuleNotFoundError.';
+
+// A session history built through the real hooks: one rule that stopped its mistake and five failed calls.
+export function recordedSession(cwd, id = 'recorded') {
+  const s = session(id, 'claude', cwd);
+  const pytest = { command: 'pytest -q' };
+  const missing = "Exit code 2\nModuleNotFoundError: No module named 'app'";
+  const edit = { file_path: 'src/routes.ts', old_string: 'app.get("/health")' };
+  s.prompt('Run the backend tests.');
+  for (let i = 0; i < 3; i++) s.failCall('Bash', pytest, missing);
+  s.stop(`Adding rule [p1]: "${PYTEST_RULE}"`);
+  s.prompt('Now update the routes and run pytest again.');
+  s.pre('Bash', { command: 'pytest -q tests' });
+  s.failCall('Edit', edit, 'String to replace not found in file src/routes.ts');
+  s.pre('Read', { file_path: 'src/routes.ts' });
+  s.pre('Edit', { file_path: 'src/routes.ts', old_string: 'router.get("/health")' });
+  s.prompt('No, I already told you to keep JSON responses camelCase.');
+  s.failCall('Edit', edit, 'String to replace not found in file src/routes.ts');
+  s.pre('Bash', { command: 'git status' });
+  return id;
+}

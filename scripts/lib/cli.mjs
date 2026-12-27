@@ -40,7 +40,7 @@ import { auditWorkspace, extractRulesFromText, resolveTargetFile, syncRulesToMar
 import { detectRepoStack, installPack } from './packs.mjs';
 import { computeWorkspaceAnalytics } from './analytics.mjs';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 
 const HELP = `Reflector ${VERSION}: learns from repeated mistakes within a session.
 
@@ -54,7 +54,7 @@ Viewing
   report                      Session report: what went wrong, which rules worked, fixes learned, rules worth keeping
   export [--proven]           Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md (--proven: only rules that worked)
   sync-md [file] [--proven] [--memory] [--dry-run]
-                              Sync rules into CLAUDE.md or AGENTS.md inside managed markers (preserves manual content)
+                              Add rules to the managed block in CLAUDE.md or AGENTS.md (keeps existing and manual content)
   import <file> [--memory]    Import and validate rules from Markdown (CLAUDE.md/AGENTS.md) or JSON into session/memory
 
 Managing rules
@@ -94,10 +94,16 @@ Project memory (opt-in; rules that worked are kept for the project and loaded in
   pack install <id|detected> [--memory]
                               Install a starter rule pack (or all detected packs) into session or project memory
   analytics                   Cross-session effectiveness rollup, top failure hotspots, and promotion candidates
+  console [--port N]          Start the web console for the current project (run in a terminal)
   doctor                      Check the installation, state directory and session lookup
   selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
 Rule format: When <situation>, always|never <guidance> because <rationale>.`;
+
+// "3abc" is a typo, not 3.
+function toInt(value) {
+  return /^\d+$/.test(String(value ?? '')) ? Number(value) : Number.NaN;
+}
 
 function parseArgs(argv) {
   const flags = { json: false, all: false, global: false, proven: false, memory: false, dryRun: false, session: null, limit: 30, key: null };
@@ -112,7 +118,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') flags.dryRun = true;
     else if (a === '--session' || a === '-s') flags.session = argv[++i] ?? null;
     else if (a.startsWith('--session=')) flags.session = a.slice(10);
-    else if (a === '--limit') flags.limit = Number.parseInt(argv[++i], 10) || 30;
+    else if (a === '--limit') flags.limit = toInt(argv[++i]) || 30;
     else if (a === '--key') flags.key = argv[++i] ?? null;
     else if (a === '--cwd') flags.cwd = argv[++i];
     else args.push(a);
@@ -276,6 +282,13 @@ function doctor(flags) {
   }
   const sid = resolveSessionId(flags.session, flags.cwd);
   lines.push(sid ? `ok   session: ${sid}${sessionExists(sid) ? '' : ' (no state yet)'}` : 'warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).');
+  if (fs.existsSync(configPath())) {
+    try {
+      JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    } catch {
+      lines.push(`FAIL config is not valid JSON, so defaults are in use: ${configPath()}`);
+    }
+  }
   const cfg = loadConfig();
   lines.push(`ok   config: mode ${cfg.mode}, threshold ${cfg.threshold} (${fs.existsSync(configPath()) ? configPath() : 'defaults'})`);
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -289,6 +302,10 @@ export function runCli(argv, ctx = {}) {
   if (['help', '-h', '--help'].includes(cmd)) return { code: 0, out: HELP };
   if (cmd === 'version' || cmd === '--version') return { code: 0, out: VERSION };
   if (cmd === 'doctor') return doctor(flags);
+  if (cmd === 'console') {
+    const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'reflector.mjs');
+    return { code: 0, out: `The web console runs until you stop it. Start it from your project directory in a terminal:\n  node "${entry}" console [--port N]` };
+  }
   if (cmd === 'selftest') return selftest(args[0] === 'codex' ? 'codex' : 'claude');
   if (cmd === 'config') {
     const cfg = loadConfig();
@@ -336,7 +353,7 @@ export function runCli(argv, ctx = {}) {
     const thresholds = { ...cfg.thresholds };
     if (value === 'default') delete thresholds[type];
     else {
-      const n = Number.parseInt(value, 10);
+      const n = toInt(value);
       if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
       thresholds[type] = n;
     }
@@ -364,7 +381,7 @@ export function runCli(argv, ctx = {}) {
       saveConfig({ thrash_threshold: 0 });
       return { code: 0, out: 'Thrash circuit breaker turned off (global).' };
     }
-    const n = Number.parseInt(value, 10);
+    const n = toInt(value);
     if (!Number.isInteger(n) || n < 2 || n > 10) return { code: 2, out: 'Usage: thrash <2..10|off>' };
     saveConfig({ thrash_threshold: n });
     return { code: 0, out: `Thrash circuit breaker threshold set to ${n} consecutive failures (global).` };
@@ -450,7 +467,8 @@ export function runCli(argv, ctx = {}) {
   if (!sessionId) {
     return { code: 1, out: 'No Reflector session found. Hooks record a session on the first prompt; check that the plugin is enabled, or pass --session <id>. Run "reflector doctor" for details.' };
   }
-  const meta = { cwd: ctx.cwd, platform: ctx.platform };
+  // An existing session keeps the directory its hooks recorded, wherever the CLI is run from.
+  const meta = { cwd: sessionExists(sessionId) ? undefined : ctx.cwd, platform: ctx.platform };
 
   const readOnly = ['status', 'list', 'stats', 'log', 'export', 'report', 'validate', 'sync-md'];
   if (readOnly.includes(cmd)) {
@@ -486,7 +504,7 @@ export function runCli(argv, ctx = {}) {
           return { code: 1, out: flags.proven ? 'No proven rules to sync yet.' : 'No active rules to sync.' };
         }
         try {
-          const res = syncRulesToMarkdown({ cwd, file: targetFile, rules: combined, dryRun: flags.dryRun });
+          const res = syncRulesToMarkdown({ cwd, file: targetFile, rules: combined, superseded: state.rules.flatMap((r) => r.history.map((h) => h.text)), dryRun: flags.dryRun });
           if (flags.json) return { code: 0, out: JSON.stringify(res, null, 2) };
           const header = res.dryRun
             ? `Dry run — ${res.syncedCount} rule(s) ready for ${res.relativePath}${res.skipped.length ? ` (${res.skipped.length} skipped as duplicates/invalid)` : ''}:`
@@ -616,7 +634,7 @@ export function runCli(argv, ctx = {}) {
         } catch (err) {
           return { code: 1, out: err.message };
         }
-        if (!fs.existsSync(filePath)) return { code: 1, out: `File not found: ${fileArg}` };
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return { code: 1, out: `File not found: ${fileArg}` };
         const candidates = extractRulesFromText(fs.readFileSync(filePath, 'utf8'));
         if (!candidates.length) return { code: 1, out: `No valid Reflector rules found in ${fileArg}.` };
         let added = 0;
@@ -648,7 +666,7 @@ export function runCli(argv, ctx = {}) {
       }
       case 'threshold': {
         if (!args[0]) return { code: 0, out: `Threshold: ${settings.threshold}` };
-        const n = Number.parseInt(args[0], 10);
+        const n = toInt(args[0]);
         if (!Number.isInteger(n) || n < 2 || n > 20) return { code: 2, out: 'Threshold must be an integer from 2 to 20.' };
         if (flags.global) {
           state.settings.threshold = null;

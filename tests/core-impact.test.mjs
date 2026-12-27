@@ -15,8 +15,8 @@ import { loadState, saveConfig } from '../scripts/lib/state.mjs';
 import { draftRule, rulesForToolCall } from '../scripts/lib/engine.mjs';
 import { MARKER_END, MARKER_START, auditWorkspace, extractRulesFromText, syncRulesToMarkdown } from '../scripts/lib/sync.mjs';
 import { redact } from '../scripts/lib/util.mjs';
-import { handleImportRules, handleSyncMarkdown, runPlaybook } from '../web/lib/api-handlers.mjs';
-import { freshDataDir } from './helpers.mjs';
+import { handleImportRules, handleSyncMarkdown, } from '../web/lib/api-handlers.mjs';
+import { freshDataDir, recordedSession } from './helpers.mjs';
 
 function withTempDir(fn) {
   const dataDir = freshDataDir();
@@ -113,9 +113,14 @@ test('thrash circuit-breaker intervenes on 3 consecutive varied failures and res
     assert.match(third?.hookSpecificOutput?.additionalContext || '', /Thrash breaker: 3 consecutive tool failures/);
     assert.equal(loadState('thrash-s1').thrash_alerts, 1);
 
-    // Success resets streak
-    runHook('post-tool', { ...base, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'ok1', tool_input: { command: 'echo ok' }, tool_response: 'ok' }, 'codex');
-    assert.equal(loadState('thrash-s1').failure_streak, 0);
+    // Claude Code reports no successes: calls without a failure still break the run.
+    const ok = (id) => runHook('pre-tool', { ...base, tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'echo ok' } }, 'claude');
+    for (const [n, cmd] of ['cat one', 'frobnicate', 'git psh', 'make nope'].entries()) {
+      for (let i = 0; i < 4; i++) ok(`ok-${n}-${i}`);
+      const out = fail(`spread-${n}`, cmd, `${cmd}: command not found`);
+      assert.doesNotMatch(out?.hookSpecificOutput?.additionalContext || '', /Thrash breaker/);
+    }
+    assert.equal(loadState('thrash-s1').thrash_alerts, 1);
   });
 });
 
@@ -224,7 +229,7 @@ test('sync-md safely manages CLAUDE.md markers, deduplicates manual rules, block
   });
 });
 
-test('redacts expanded API key formats and supports API sync/import and new playbooks', () => {
+test('redacts expanded API key formats and supports API sync and import', () => {
   const fakeOpenAi = `${'sk'}-${'proj'}-${'a'.repeat(22)}`;
   const fakeGoogle = `${'AIza'}${'SyD'}${'0'.repeat(32)}`;
   const fakeNpm = `${'npm'}_${'b'.repeat(28)}`;
@@ -241,17 +246,10 @@ test('redacts expanded API key formats and supports API sync/import and new play
   withTempDir((tmp) => {
     const repo = path.join(tmp, 'work');
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-    const pb1 = runPlaybook({ playbook: 'stale-edit-and-thrash', sessionId: 'api-core-1', platform: 'claude', cwd: repo });
-    assert.equal(pb1.status, 200);
-    assert.equal(pb1.body.steps.length, 8);
-    assert.ok(pb1.body.snapshot.summary.thrash_alerts >= 1);
-
-    const pb2 = runPlaybook({ playbook: 'env-recovery-draft', sessionId: 'api-core-2', platform: 'claude', cwd: repo });
-    assert.equal(pb2.status, 200);
-    assert.ok(pb2.body.snapshot.state.patterns.some((p) => /NODE_ENV=test/.test(p.draft_rule || '')));
+    const sid = recordedSession(repo, 'api-core');
 
     const impRes = handleImportRules({
-      sessionId: 'api-core-2',
+      sessionId: sid,
       text: '- When running `npm run build`, always run `npm run lint` first because syntax errors fail CI.',
       target: 'session',
       cwd: repo,
@@ -259,9 +257,9 @@ test('redacts expanded API key formats and supports API sync/import and new play
     assert.equal(impRes.status, 200);
     assert.equal(impRes.body.added_count, 1);
 
-    const syncRes = handleSyncMarkdown({ sessionId: 'api-core-2', file: 'AGENTS.md', proven: false, dryRun: false, cwd: repo });
+    const syncRes = handleSyncMarkdown({ sessionId: sid, file: 'AGENTS.md', proven: false, dryRun: false, cwd: repo });
     assert.equal(syncRes.status, 200);
-    assert.equal(syncRes.body.syncedCount, 1);
+    assert.equal(syncRes.body.syncedCount, 2);
     assert.ok(fs.existsSync(path.join(repo, 'AGENTS.md')));
   });
 });
