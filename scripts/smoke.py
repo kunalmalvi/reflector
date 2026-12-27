@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Runs the hook commands of the plugin manifests the way each agent does on this platform.
 
-Claude Code runs the command string in bash (Git Bash on Windows). Codex runs it with `sh`
-elsewhere, and on Windows runs `commandWindows` through cmd or PowerShell.
+Claude Code starts the program named by `command` with `args`, without a shell; on Windows that
+finds the `.exe`. Codex runs the command string with `sh`, and on Windows runs `commandWindows`
+through cmd or PowerShell.
 """
 
 import json
@@ -18,16 +19,15 @@ RULE = "When running `pytest` here, always run it from backend because imports f
 
 
 def shells(platform):
-    """(label, function that turns a command string into a process invocation)."""
+    """(label, function that turns a manifest entry's command into a process invocation)."""
     if platform == "claude":
-        bash = r"C:\Program Files\Git\bin\bash.exe" if WINDOWS else "bash"
-        return [("bash", lambda command: [bash, "-c", command])]
+        return [("direct start", lambda command, args: [command + (".exe" if WINDOWS else ""), *args])]
     if WINDOWS:
         return [
-            ("cmd", lambda command: f'cmd.exe /C "{command}"'),
-            ("powershell", lambda command: ["powershell", "-NoProfile", "-Command", command]),
+            ("cmd", lambda command, args: f'cmd.exe /C "{command}"'),
+            ("powershell", lambda command, args: ["powershell", "-NoProfile", "-Command", command]),
         ]
-    return [("sh", lambda command: ["sh", "-c", command])]
+    return [("sh", lambda command, args: ["sh", "-c", command])]
 
 
 def scenario(platform, label, invoke):
@@ -44,9 +44,8 @@ def scenario(platform, label, invoke):
             command = entry["commandWindows"] if WINDOWS and platform == "codex" else entry["command"]
             command = command.replace("${%s}" % variable, str(ROOT))
             body = {"session_id": "smoke", "cwd": str(project), **payload}
-            done = subprocess.run(
-                invoke(command), input=json.dumps(body), capture_output=True, text=True, env=env, timeout=60
-            )
+            run_as = invoke(command, entry.get("args", []))
+            done = subprocess.run(run_as, input=json.dumps(body), capture_output=True, text=True, env=env, timeout=60)
             if done.returncode != 0 or done.stderr.strip():
                 sys.exit(f"FAIL {platform}/{label} {event}: exit {done.returncode}\n{command}\n{done.stderr}")
             return json.loads(done.stdout) if done.stdout.strip() else {}

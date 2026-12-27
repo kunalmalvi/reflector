@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+
+- Claude Code on Windows no longer needs Git for Windows. Its hooks start the program directly, without a shell (Claude Code 2.1.139 or newer).
+
+### Changed
+
+- The Windows binary is named `reflector.exe`.
+
 ## 1.0.0
 
 Reflector is rewritten in Rust. Behaviour was compared with 0.6.0 by running both on random sessions and random text; the differences that remain are listed under Changed and Fixed.

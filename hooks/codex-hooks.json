@@ -8,7 +8,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook session-start --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook session-start --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook session-start --platform codex"
           }
         ]
       }
@@ -20,7 +20,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook user-prompt --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook user-prompt --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook user-prompt --platform codex"
           }
         ]
       }
@@ -32,7 +32,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook pre-tool --platform codex",
             "timeout": 5,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook pre-tool --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook pre-tool --platform codex"
           }
         ]
       }
@@ -44,7 +44,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook post-tool --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook post-tool --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook post-tool --platform codex"
           }
         ]
       }
@@ -56,7 +56,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook stop --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook stop --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook stop --platform codex"
           }
         ]
       }
@@ -68,7 +68,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook subagent-start --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook subagent-start --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook subagent-start --platform codex"
           }
         ]
       }
@@ -80,7 +80,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook subagent-stop --platform codex",
             "timeout": 10,
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook subagent-stop --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook subagent-stop --platform codex"
           }
         ]
       }
@@ -91,7 +91,7 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/dist/reflector\" hook session-end --platform codex",
-            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector-windows-x86_64.exe\" hook session-end --platform codex"
+            "commandWindows": "cmd /c \"${PLUGIN_ROOT}\\dist\\reflector.exe\" hook session-end --platform codex"
           }
         ]
       }

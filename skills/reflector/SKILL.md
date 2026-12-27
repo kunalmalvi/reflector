@@ -81,7 +81,7 @@ Hooks only see tool results, the user's words and the opening of your reply. Sta
 "<plugin-root>/dist/reflector" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
 ```
 
-Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`. On Windows without a POSIX shell, run `dist\reflector-windows-x86_64.exe` instead.
+Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`. On Windows without a POSIX shell, run `dist\reflector.exe` instead.
 
 ## `/reflector` commands
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """End-to-end test with a real agent CLI: `agents.py claude` or `agents.py codex`.
 
+`--without-git` is for Claude Code on a Windows machine with no Git: it has no Bash tool then and
+runs commands in PowerShell.
+
 The agent, its tools and its hook system are real. Only the model is replaced by a small server
 that answers from a script: fail a command three times, write the rule Reflector asks for, run a
 command the rule applies to, then use `/reflector`. The test checks what the agent actually sent
@@ -19,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+WITHOUT_GIT = "--without-git" in sys.argv
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
 SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
@@ -44,9 +48,10 @@ def decide(conversation, results_since_prompt, phase):
         found = re.search(r'`("[^"`]+/dist/reflector" --session "[^"`]*") <arguments>`', conversation)
         if results_since_prompt or not found:
             return ("say", "Shown.")
-        return ("run", f"{found.group(1)} list")
+        call = "& " if WITHOUT_GIT else ""  # PowerShell needs `&` to run a quoted path
+        return ("run", f"{call}{found.group(1)} list")
     if phase == "apply":
-        return ("run", "ls /tmp") if results_since_prompt == 0 else ("say", "Listed.")
+        return ("run", "ls .") if results_since_prompt == 0 else ("say", "Listed.")
     if results_since_prompt < 3:
         return ("run", f"ls /reflector-e2e-missing-{results_since_prompt}")
     if "Repeated mistake: pattern p1" in conversation:
@@ -66,9 +71,13 @@ def is_new_request(value):
 # ------------------------------------------------------------------ Anthropic Messages API
 
 
-def claude_reply(body):
+def shell_of(body):
     tools = {t.get("name") for t in body.get("tools", [])}
-    if "Bash" not in tools:
+    return next((name for name in ("Bash", "PowerShell") if name in tools), None)
+
+
+def claude_reply(body):
+    if not shell_of(body):
         return ("say", "ok")  # side requests such as titles
     conversation = "\n".join(texts(body["messages"]))
     results = 0
@@ -81,12 +90,12 @@ def claude_reply(body):
     return decide(conversation, results, phase_of(conversation))
 
 
-def claude_events(action, value, model, number):
+def claude_events(action, value, model, number, shell):
     message = {"id": f"msg_{number}", "type": "message", "role": "assistant", "model": model, "content": [],
                "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
     yield "message_start", {"type": "message_start", "message": message}
     if action == "run":
-        block = {"type": "tool_use", "id": f"toolu_{number}", "name": "Bash", "input": {}}
+        block = {"type": "tool_use", "id": f"toolu_{number}", "name": shell, "input": {}}
         delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": value})}
     else:
         block = {"type": "text", "text": ""}
@@ -178,7 +187,7 @@ class Model(BaseHTTPRequestHandler):
         if "/messages" in self.path:
             REQUESTS.append(body)
             action, value = claude_reply(body)
-            events = claude_events(action, value, body.get("model", "model"), len(REQUESTS))
+            events = claude_events(action, value, body.get("model", "model"), len(REQUESTS), shell_of(body))
             if not body.get("stream"):
                 return self.json({"id": "msg_0", "type": "message", "role": "assistant", "model": body.get("model"),
                                   "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
@@ -220,13 +229,20 @@ def main(agent):
     temp = Path(tempfile.mkdtemp())
     project, data = temp / "project", temp / "data"
     project.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    if WITHOUT_GIT:
+        if shutil.which("git") or shutil.which("bash", path=os.environ.get("ProgramFiles", "") + "\\Git\\bin"):
+            sys.exit("FAIL --without-git needs Git to be absent")
+        (project / ".git").mkdir()
+    else:
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
     env = {**os.environ, "REFLECTOR_DATA_DIR": str(data), "REFLECTOR_DEBUG": "1"}
 
     if agent == "claude":
         env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="e2e-key", DISABLE_AUTOUPDATER="1",
                    DISABLE_TELEMETRY="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                    CLAUDE_CONFIG_DIR=str(temp / "claude"))
+        if WITHOUT_GIT:
+            env.pop("CLAUDE_CODE_GIT_BASH_PATH", None)
         base = ["claude", "--plugin-dir", str(ROOT), "--dangerously-skip-permissions", "-p"]
         run(base + [LEARN], env, project)
         run(base + [APPLY, "--continue"], env, project)
@@ -249,14 +265,18 @@ def main(agent):
     sent = "\n".join(t for request in REQUESTS for t in texts(request))
     states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
     rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
+    shell = "PowerShell" if WITHOUT_GIT else "Bash"
     checks = {
         "the failed commands were recorded": any(len(s.get("mistakes", [])) >= 3 for s in states),
         "the agent sent the model Reflector's rule request": "Repeated mistake: pattern p1" in sent,
         "the rule from the reply was saved": any(r.get("text") == RULE for r in rules),
         "the rule was injected into a later turn": f"r1. {RULE}" in sent,
-        "the model was reminded before a matching call": "Rule r1 applies to this Bash call" in sent,
+        "the model was reminded before a matching call": f"Rule r1 applies to this {shell} call" in sent,
     }
     listed = f"r1  {RULE}"
+    if WITHOUT_GIT:
+        offered = {shell_of(r) for r in REQUESTS} - {None}
+        checks["Claude Code offered PowerShell and no Bash tool"] = offered == {"PowerShell"}
     if agent == "claude":
         results = [t for r in REQUESTS for m in r.get("messages", []) if isinstance(m.get("content"), list)
                    for block in m["content"] if block.get("type") == "tool_result" for t in texts(block)]
@@ -267,6 +287,11 @@ def main(agent):
     for name, passed in checks.items():
         print("ok  " if passed else "FAIL", name)
     if not all(checks.values()):
+        for request in REQUESTS:
+            for message in request.get("messages", []):
+                for block in message.get("content", []) if isinstance(message.get("content"), list) else []:
+                    if block.get("type") == "tool_result" and block.get("is_error"):
+                        print("tool error:", json.dumps(block)[:600])
         for state in states:
             print(json.dumps({k: state.get(k) for k in ("platform", "recent_calls", "mistakes", "rules")})[:4000])
         outputs = [item for r in REQUESTS for item in r.get("input", []) if item.get("type") == "function_call_output"]

@@ -15,7 +15,7 @@ case $(uname -sm) in
   "Linux aarch64" | "Linux arm64") name=reflector-linux-aarch64 ;;
   "Darwin x86_64") name=reflector-darwin-x86_64 ;;
   "Darwin arm64") name=reflector-darwin-aarch64 ;;
-  MINGW* | MSYS* | CYGWIN*) name=reflector-windows-x86_64.exe ;;
+  MINGW* | MSYS* | CYGWIN*) name=reflector.exe ;;
   *) name= ;;
 esac
 

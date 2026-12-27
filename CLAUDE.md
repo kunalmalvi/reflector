@@ -9,7 +9,7 @@ One binary, two modes:
 - `reflector hook <event> --platform claude|codex` reads the hook payload as JSON on stdin and prints the hook's JSON response. It always exits 0, so a Reflector bug can never block the agent. Set `REFLECTOR_DEBUG=1` to see errors.
 - `reflector <command>` is the CLI that the slash command, the agent and the user call.
 
-Hooks and the slash command run `dist/reflector`, a small shell script that picks the binary for the platform.
+Codex and the slash command run `dist/reflector`, a small shell script that picks the binary for the platform. Claude Code hooks start `dist/reflector` directly (`command` plus `args`): on macOS and Linux that runs the script, and on Windows it runs `dist/reflector.exe`, so no shell is needed.
 
 | Module | Responsibility |
 |---|---|
@@ -45,7 +45,7 @@ Platform differences to keep in mind:
 - Codex has no `PostToolUseFailure`. Its shell `tool_response` is the raw output text with no exit code, so failures are recognised by error signatures.
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
-- On Windows, Claude Code runs hook commands in Git Bash. Codex uses `commandWindows`, run by cmd or PowerShell.
+- On Windows, Claude Code uses PowerShell when Git is not installed, so hooks must not depend on a shell. Codex uses `commandWindows`, run by cmd or PowerShell.
 - Claude Code caps injected `additionalContext` at 10,000 characters. `cap_text()` keeps every injection under 9,000.
 - Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
 
@@ -93,4 +93,4 @@ $R --session s1 stats
 
 1. Bump `version` in `Cargo.toml`, `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, and add a `CHANGELOG.md` entry. `cargo test` fails if the versions differ.
 2. Push and let CI finish. Run `scripts/vendor.sh <run-id>` to put that run's binaries into `dist/`, then commit. The marketplaces install from the repository, so this commit is what users get.
-3. After merging, create the GitHub release `vX.Y.Z` and attach `dist/reflector-*` and `dist/SHA256SUMS`.
+3. After merging, publish the GitHub release `vX.Y.Z`. `.github/workflows/release.yml` attaches the binaries and checksums from `dist/`.
