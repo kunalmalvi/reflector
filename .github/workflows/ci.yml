@@ -42,7 +42,8 @@ jobs:
         include:
           - { os: ubuntu-latest, targets: "x86_64-unknown-linux-musl=reflector-linux-x86_64" }
           - { os: ubuntu-24.04-arm, targets: "aarch64-unknown-linux-musl=reflector-linux-aarch64" }
-          - os: macos-latest
+          # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
+          - os: macos-15-intel
             targets: "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64"
           - { os: windows-latest, targets: "x86_64-pc-windows-msvc=reflector-windows-x86_64.exe" }
     runs-on: ${{ matrix.os }}
