@@ -1,5 +1,0 @@
-{
-  "name": "Reflector",
-  "description": "Local console for the Reflector Claude Code and Codex self-reflecting agent plugin.",
-  "requestFramePermissions": []
-}

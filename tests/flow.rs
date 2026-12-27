@@ -1,0 +1,325 @@
+//! The main loop: detect, request a rule, save it, inject it, measure it.
+
+mod common;
+
+use common::*;
+use serde_json::json;
+
+#[test]
+fn repeated_failure_warns_requests_saves_injects_and_reminds() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.start("startup");
+    s.prompt("refactor the module");
+    let out = s.three_edit_failures();
+    assert_eq!(out[0], "");
+    assert!(out[1].contains("Same mistake 2 times"), "{}", out[1]);
+    assert!(
+        out[2].contains("Repeated mistake: pattern p1 (tool_usage/edit_mismatch) happened 3 times"),
+        "{}",
+        out[2]
+    );
+    assert!(out[2].contains("Adding rule [p1]"));
+
+    let saved = s.stop(&format!(
+        "Done.\n\n**I noticed I made this mistake 3 times. Adding rule [p1]:** \"{EDIT_RULE}\""
+    ));
+    assert!(system_message(&saved).contains("r1 active"));
+    assert!(saved.unwrap().get("decision").is_none());
+
+    let next = s.prompt("next task");
+    assert!(
+        next.contains("Rules updated") && next.contains("r1. When editing a file with the Edit tool"),
+        "{next}"
+    );
+    let readme = json!({ "file_path": "README.md" });
+    assert!(s
+        .pre("Edit", readme.clone())
+        .1
+        .contains("Rule r1 applies to this Edit call"));
+    assert_eq!(s.pre("Edit", readme).1, "", "reminder has a per-turn cooldown");
+}
+
+#[test]
+fn rule_stays_quiet_when_unrelated_and_survives_compaction() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.save_rule("p1", EDIT_RULE);
+    s.prompt("next");
+    assert_eq!(s.pre("Bash", json!({ "command": "ls" })).1, "");
+    let restored = context(&s.start("compact"));
+    assert!(
+        restored.contains("restored after compaction") && restored.contains("r1."),
+        "{restored}"
+    );
+}
+
+#[test]
+fn stop_nudges_once_when_the_request_is_ignored() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    let nudge = s.stop("Fixed the edits.").unwrap();
+    assert_eq!(nudge["decision"], "block");
+    assert!(nudge["reason"].as_str().unwrap().contains("pattern p1"));
+    assert_eq!(s.stop_again("Still no rule."), None);
+}
+
+#[test]
+fn invalid_rule_is_rejected_with_reasons_and_the_turn_continues_once() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    let res = s
+        .stop("Adding rule [p1]: \"When coding, always be careful because mistakes.\"")
+        .unwrap();
+    assert_eq!(res["decision"], "block");
+    let reason = res["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("could not save") && reason.contains("not actionable"),
+        "{reason}"
+    );
+    assert!(s.state().rules.is_empty());
+}
+
+#[test]
+fn corrections_group_and_count_for_the_third_time() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("write the config parser");
+    s.stop("Here is a Python version of the config parser.");
+    assert_eq!(s.prompt("No, it's Ruby, not Python."), "");
+    let third = s.prompt("For the third time: the config parser is Ruby!");
+    assert!(third.contains("Repeated mistake: pattern p1 (recall/"), "{third}");
+    assert!(
+        third.contains("after your reply: \"Here is a Python version"),
+        "{third}"
+    );
+    let state = s.state();
+    assert_eq!(state.patterns.len(), 1);
+    assert_eq!(state.patterns[0].count, 3);
+}
+
+#[test]
+fn unrelated_corrections_stay_apart_and_dismissed_patterns_stay_silent() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("start");
+    s.prompt("No, wrong branch, use develop");
+    s.prompt("That is wrong, the date format must be ISO 8601");
+    assert_eq!(s.state().patterns.len(), 2);
+
+    let t = env.session("s2");
+    t.prompt("start");
+    t.prompt("no, wrong file, use main.go");
+    t.prompt("no, wrong file, main.go please");
+    assert_eq!(env.cli(&["dismiss", "p1", "--session", "s2"]).code, 0);
+    assert_eq!(t.prompt("no, wrong file again, main.go"), "");
+    assert_eq!(t.state().patterns[0].status.as_str(), "dismissed");
+}
+
+#[test]
+fn a_rule_that_keeps_failing_is_revised() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.learn_edit_rule();
+    let first = s.fail_call("Edit", json!({ "file_path": "b.ts" }), EDIT_ERROR);
+    assert!(first.contains("repeats pattern p1, which rule r1"), "{first}");
+    let second = s.fail_call("Edit", json!({ "file_path": "c.ts" }), EDIT_ERROR);
+    assert!(second.contains("Rule r1 did not prevent the mistake"), "{second}");
+    let revised = s.stop("Revising rule [r1]: \"When editing any file with the Edit tool, always Read the exact lines again immediately before each edit because earlier reads went stale after my own edits.\"");
+    assert!(system_message(&revised).contains("r1 revised"));
+    let rule = &s.state().rules[0];
+    assert_eq!((rule.recurrences, rule.history.len()), (0, 1));
+}
+
+#[test]
+fn learns_what_fixed_a_failure_and_drafts_a_rule() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("run tests");
+    s.fail_call("Bash", json!({ "command": "pytest -q" }), MISSING_MODULE);
+    s.pre("Read", json!({ "file_path": "backend/conftest.py" }));
+    s.pre("Bash", json!({ "command": "cd backend && pytest -q" }));
+    s.stop("Tests pass.");
+    s.prompt("add a test");
+    let call = json!({ "command": "pytest -q tests/test_new.py" });
+    let warn = s.fail_call("Bash", call.clone(), MISSING_MODULE);
+    assert!(
+        warn.contains("Last time this worked: Bash: cd backend && pytest -q"),
+        "{warn}"
+    );
+    let (id, retry) = s.pre("Bash", call.clone());
+    assert!(retry.contains("This exact call already failed once"), "{retry}");
+    assert!(retry.contains("What worked before: Bash: cd backend && pytest -q"));
+    let request = s.fail("Bash", call, MISSING_MODULE, &id);
+    assert!(
+        !request.contains("exact call that just failed"),
+        "preflight already warned"
+    );
+    assert!(request.contains("What worked after an earlier failure: Bash: cd backend && pytest -q"));
+    assert!(
+        request.contains("When running `pytest`, always use `cd backend && pytest -q` instead of `pytest -q`"),
+        "{request}"
+    );
+}
+
+#[test]
+fn confirm_mode_proposes_and_approve_activates() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    env.cli(&["mode", "confirm", "--session", "s1"]);
+    assert!(s.three_edit_failures()[2].contains("Proposing rule [p1]"));
+    let out = s.stop(&format!("Proposing rule [p1]: \"{EDIT_RULE}\""));
+    assert!(system_message(&out).contains("proposed"));
+    assert_eq!(s.state().rules[0].status.as_str(), "proposed");
+    assert!(env
+        .cli(&["approve", "r1", "--session", "s1"])
+        .out
+        .contains("Activated r1"));
+    assert_eq!(s.state().rules[0].status.as_str(), "active");
+}
+
+#[test]
+fn mode_off_tracks_and_a_tool_call_is_counted_once() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    env.cli(&["disable", "--session", "s1"]);
+    assert!(s.three_edit_failures().iter().all(|t| !t.contains("Repeated mistake")));
+    assert_eq!(s.state().mistakes.len(), 3);
+    s.fail("Edit", json!({ "file_path": "a.ts" }), EDIT_ERROR, "same");
+    s.fail("Edit", json!({ "file_path": "a.ts" }), EDIT_ERROR, "same");
+    assert_eq!(s.state().mistakes.len(), 4);
+}
+
+#[test]
+fn clear_deletes_the_session_and_other_exits_keep_it() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.hook("session-end", json!({ "reason": "prompt_input_exit" }));
+    assert!(env.store.session_exists("s1"));
+    s.hook("session-end", json!({ "reason": "clear" }));
+    assert!(!env.store.session_exists("s1"));
+}
+
+#[test]
+fn codex_reads_failures_from_output_runs_commands_and_confirms_fixes() {
+    let env = Env::new();
+    let s = env.codex("codex-1");
+    s.prompt("go");
+    let patch = "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch";
+    let fixed = "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-const a = 1\n+const a = 2\n*** End Patch";
+    s.fail_call(
+        "apply_patch",
+        json!({ "command": patch }),
+        "apply_patch verification failed: Failed to find expected lines in src/a.ts",
+    );
+    s.pre("Bash", json!({ "command": "sed -n 1,80p src/a.ts" }));
+    let (id, _) = s.pre("apply_patch", json!({ "command": fixed }));
+    s.succeed(
+        "apply_patch",
+        json!({ "command": fixed }),
+        "Success. Updated the following files:\nM src/a.ts",
+        &id,
+    );
+    assert_eq!(s.state().patterns[0].fixes.len(), 1);
+    let out = s.prompt("/reflector stats");
+    assert!(
+        out.contains("already been executed") && out.contains("tool_usage    1"),
+        "{out}"
+    );
+}
+
+#[test]
+fn corrupt_session_file_is_moved_aside() {
+    let env = Env::new();
+    let s = env.session("broken");
+    std::fs::create_dir_all(env.store.sessions_dir()).unwrap();
+    std::fs::write(env.store.session_path("broken"), "{not json").unwrap();
+    s.prompt("hello");
+    let kept = std::fs::read_dir(env.store.sessions_dir())
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("broken.json.corrupt-"));
+    assert!(kept);
+    assert_eq!(s.state().clock.turn, 1);
+}
+
+#[test]
+fn session_files_written_by_earlier_releases_keep_working() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.store.sessions_dir()).unwrap();
+    let old = json!({
+        "version": 1, "session_id": "old", "clock": { "turn": 2, "tool_calls": 0 }, "settings": {},
+        "seen_tool_use_ids": [], "mistakes": [], "patterns": [], "injected": { "rules_hash": "", "turn": -1 },
+        "next_id": { "m": 1, "p": 1, "r": 2 }, "written_by_a_future_field": { "keep": true },
+        "rules": [{ "id": "r1", "status": "active", "source": "user",
+            "text": "When running `pytest`, always run it from backend/ because imports fail at the root.",
+            "triggers": { "keywords": ["pytest"], "command_heads": ["pytest"], "tools": [] } }]
+    });
+    std::fs::write(env.store.session_path("old"), old.to_string()).unwrap();
+    let s = env.session("old");
+    assert!(s.prompt("run tests").contains("r1. When running `pytest`"));
+    assert_eq!(s.state().version, 3);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(env.store.session_path("old")).unwrap()).unwrap();
+    assert_eq!(
+        saved["written_by_a_future_field"]["keep"], true,
+        "unknown fields are preserved"
+    );
+}
+
+#[test]
+fn cli_manages_rules() {
+    let env = Env::new();
+    env.session("cli").prompt("go");
+    let run = |args: &[&str]| env.cli(&[args, &["--session", "cli"]].concat());
+    assert!(run(&[
+        "add",
+        "When the language is not specified, always ask the user because assuming caused rework."
+    ])
+    .out
+    .contains("Added r1"));
+    assert_eq!(
+        run(&[
+            "add",
+            "When the language is not specified, always assume Python because it is common."
+        ])
+        .code,
+        1
+    );
+    assert!(run(&["list"]).out.contains("r1"));
+    assert!(run(&["export"]).out.starts_with("## Rules learned by Reflector"));
+    assert!(run(&["threshold", "2"]).out.contains("Threshold for this session: 2"));
+    assert_eq!(run(&["threshold", "1"]).code, 2);
+    assert!(run(&["remove", "r1"]).out.contains("Removed r1"));
+    assert!(run(&["bogus"]).out.contains("Unknown command"));
+    let json: serde_json::Value = serde_json::from_str(&run(&["status", "--json"]).out).unwrap();
+    assert_eq!(json["settings"]["threshold"], 2);
+    assert_eq!(json["session_id"], "cli");
+}
+
+#[test]
+fn data_from_the_old_directory_name_moves_over() {
+    let base = TempDir::new();
+    std::fs::create_dir_all(base.join("reflector-ai-agent/sessions")).unwrap();
+    std::fs::write(base.join("reflector-ai-agent/config.json"), "{\"mode\":\"confirm\"}").unwrap();
+    assert_eq!(
+        reflector::state::migrate_legacy_dir(base.path()),
+        base.join("reflector")
+    );
+    assert!(base.join("reflector/config.json").exists());
+    assert!(!base.join("reflector-ai-agent").exists());
+    assert_eq!(
+        reflector::state::migrate_legacy_dir(base.path()),
+        base.join("reflector")
+    );
+}

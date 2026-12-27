@@ -1,0 +1,330 @@
+//! The text Reflector puts into the agent's context, and the reader for what the agent writes back.
+
+use super::{active_rules, latest_mistake, mistake};
+use crate::rules::{live, validate_rule};
+use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
+use crate::text::{strip_quotes, truncate, unique};
+
+pub fn build_warning(state: &State, pattern: &Pattern, identical: bool) -> String {
+    let last = latest_mistake(state, pattern);
+    let mut lines = Vec::new();
+    if identical {
+        let call = last.map_or("", |m| {
+            if m.call_summary.is_empty() {
+                &m.description
+            } else {
+                &m.call_summary
+            }
+        });
+        lines.push(format!(
+            "[Reflector] You re-ran the exact call that just failed ({}). Change the input or fix the cause before trying again.",
+            truncate(call, 120)
+        ));
+    }
+    if pattern.status == PatternStatus::Tracking && pattern.warned && pattern.count >= 2 {
+        lines.push(format!(
+            "[Reflector] Same mistake {} times (pattern {}, {}/{}): {}",
+            pattern.count,
+            pattern.id,
+            pattern.kind,
+            pattern.subtype,
+            truncate(last.map_or("", |m| &m.description), 160)
+        ));
+        if let Some(fix) = pattern.fixes.last() {
+            let after = if fix.between.is_empty() {
+                String::new()
+            } else {
+                format!(" (after: {})", fix.between.join("; "))
+            };
+            lines.push(format!(
+                "  Last time this worked: {}{after}",
+                truncate(&fix.worked, 140)
+            ));
+        }
+        lines.push(
+            "  Stop and find the cause before the next attempt. One more and Reflector will ask for a rule.".to_owned(),
+        );
+    }
+    lines.join("\n")
+}
+
+fn quote_code(s: &str, max: usize) -> String {
+    format!("`{}`", truncate(&s.replace('`', "'"), max))
+}
+
+/// `NAME=value` settings the working command added in front of the failing one.
+fn env_prefix_fix(failed: &str, worked: &str) -> Option<String> {
+    let g = re!(r"^((?:[A-Z_][A-Z0-9_]*=[^\s]+\s+)+)(.+)$").captures(worked.trim())?;
+    (!re!(r"^[A-Z_][A-Z0-9_]*=").is_match(failed.trim())).then(|| g[1].trim().to_owned())
+}
+
+/// A rule the evidence supports, offered to the agent as a starting point.
+pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
+    let fix = pattern.fixes.last().filter(|_| pattern.source == Source::Tool)?;
+    let error =
+        latest_mistake(state, pattern).map_or(String::new(), |m| truncate(&m.error.replace(['"', '`'], "'"), 90));
+    let because = if error.is_empty() {
+        "because it failed repeatedly otherwise".to_owned()
+    } else {
+        format!("because it failed with \"{error}\"")
+    };
+    let between = |tools: &crate::text::Re, commands: &crate::text::Re| {
+        fix.between.iter().any(|b| tools.is_match(b) || commands.is_match(b))
+    };
+    let read = between(
+        re!(r"(?i)^(read|view|cat)(?-u:\b)"),
+        re!(r"(?i)^bash: (cat|sed -n|head|tail)(?-u:\b)"),
+    );
+    let searched = between(
+        re!(r"(?i)^(glob|grep|ls)(?-u:\b)"),
+        re!(r"(?i)^bash: (ls|find|fd|rg)(?-u:\b)"),
+    );
+    let freed_port = fix
+        .between
+        .iter()
+        .any(|b| re!(r"(?i)(?-u:\b)(lsof|kill|pkill|fuser)(?-u:\b)").is_match(b));
+    let tool = &pattern.tool;
+    let head = |fallback: &str| {
+        if pattern.command_head.is_empty() {
+            fallback.to_owned()
+        } else {
+            pattern.command_head.clone()
+        }
+    };
+
+    let draft = if read && re!(r"(?i)edit|patch|write|str_replace").is_match(tool) {
+        format!("When changing a file with the {tool} tool, always read the current file contents right before the edit and copy the text to replace from that output {because}.")
+    } else if searched && pattern.subtype == "wrong_path" {
+        format!("When opening files with {tool}, always verify the exact path using Glob or Grep first {because}.")
+    } else if freed_port && pattern.subtype == "port_in_use" {
+        format!(
+            "When starting {}, always check and stop any process already bound to the port first {because}.",
+            quote_code(&head("the dev server"), 30)
+        )
+    } else if !fix.worked_command.is_empty()
+        && !fix.failed_command.is_empty()
+        && fix.worked_command != fix.failed_command
+    {
+        let head = head(fix.failed_command.split_whitespace().next().unwrap_or(""));
+        match env_prefix_fix(&fix.failed_command, &fix.worked_command) {
+            Some(vars) => format!(
+                "When running {}, always set {} ({}) {because}.",
+                quote_code(&head, 30),
+                quote_code(&vars, 40),
+                quote_code(&fix.worked_command, 60)
+            ),
+            None => format!(
+                "When running {}, always use {} instead of {} {because}.",
+                quote_code(&head, 30),
+                quote_code(&fix.worked_command, 70),
+                quote_code(&fix.failed_command, 70)
+            ),
+        }
+    } else {
+        return None;
+    };
+    validate_rule(&draft, &live(&state.rules), Some(pattern))
+        .ok()
+        .then_some(draft)
+}
+
+struct Group<'a> {
+    description: &'a str,
+    context: &'a str,
+    turns: Vec<i64>,
+    calls: Vec<&'a str>,
+}
+
+/// Occurrences with identical descriptions are folded together; the inputs that differ are shown.
+fn occurrences(state: &State, pattern: &Pattern) -> String {
+    let ids = &pattern.mistake_ids;
+    let mut groups: Vec<Group> = Vec::new();
+    for m in ids[ids.len().saturating_sub(12)..]
+        .iter()
+        .filter_map(|id| mistake(state, id))
+    {
+        match groups.iter_mut().find(|g| g.description == m.description) {
+            Some(g) => {
+                g.turns.push(m.turn);
+                if !m.call_summary.is_empty() && !g.calls.contains(&m.call_summary.as_str()) {
+                    g.calls.push(&m.call_summary);
+                }
+            }
+            None => groups.push(Group {
+                description: &m.description,
+                context: &m.context,
+                turns: vec![m.turn],
+                calls: if m.call_summary.is_empty() {
+                    vec![]
+                } else {
+                    vec![&m.call_summary]
+                },
+            }),
+        }
+    }
+    let mut lines = Vec::new();
+    for g in &groups[groups.len().saturating_sub(5)..] {
+        let times = if g.turns.len() > 1 {
+            format!(" (x{})", g.turns.len())
+        } else {
+            String::new()
+        };
+        let turns: Vec<String> = unique(g.turns.iter().copied())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        lines.push(format!(
+            "  - turn {}{times}: {}",
+            turns.join(", "),
+            truncate(g.description, 200)
+        ));
+        if !g.calls.is_empty() {
+            let shown: Vec<String> = g.calls[g.calls.len().saturating_sub(3)..]
+                .iter()
+                .map(|c| truncate(c, 110))
+                .collect();
+            let s = if g.calls.len() > 1 { "s" } else { "" };
+            lines.push(format!("      call{s}: {}", shown.join(" | ")));
+        }
+        if !g.context.is_empty() {
+            lines.push(format!("      after your reply: \"{}\"", truncate(g.context, 140)));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> String {
+    let confirm = cfg.mode == Mode::Confirm;
+    let verb = if confirm { "Proposing rule" } else { "Adding rule" };
+    let mut lines = vec![
+        format!(
+            "[Reflector] Repeated mistake: pattern {} ({}/{}) happened {} times this session.",
+            pattern.id, pattern.kind, pattern.subtype, pattern.count
+        ),
+        occurrences(state, pattern),
+    ];
+    for f in &pattern.fixes[pattern.fixes.len().saturating_sub(2)..] {
+        let after = if f.between.is_empty() {
+            String::new()
+        } else {
+            let steps: Vec<String> = f.between.iter().map(|b| truncate(b, 60)).collect();
+            format!(", after: {}", steps.join("; "))
+        };
+        lines.push(format!(
+            "What worked after an earlier failure: {}{after}",
+            truncate(&f.worked, 140)
+        ));
+    }
+    lines.push("Work out the root cause, then write ONE rule that would have prevented every occurrence:".to_owned());
+    lines.push("  When <specific situation>, always|never <concrete action> because <brief reason>.".to_owned());
+    lines.push("Name the tool, command, file type or topic. Max 2 sentences. Add to existing guidance; never weaken safety rules.".to_owned());
+    if let Some(draft) = draft_rule(state, pattern) {
+        lines.push(format!(
+            "A draft from the evidence (improve it if the root cause is different): {draft}"
+        ));
+    }
+    if active_rules(state).next().is_some() {
+        lines.push("Existing rules (do not contradict or duplicate):".to_owned());
+        lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
+    }
+    lines.push("Put this line in your reply, on its own line, so Reflector can save it when the turn ends:".to_owned());
+    lines.push(format!(
+        "  I noticed I made this mistake {} times. {verb} [{}]: \"When …, always … because …\"",
+        pattern.count, pattern.id
+    ));
+    lines.push(
+        if confirm {
+            "The user approves it with /reflector approve. Then apply it."
+        } else {
+            "It becomes active immediately. Apply it from now on, starting with the current task."
+        }
+        .to_owned(),
+    );
+    lines.push(format!(
+        "If these were not really the same mistake, write \"Reflector: dismiss {}\" instead.",
+        pattern.id
+    ));
+    lines.retain(|l| !l.is_empty());
+    lines.join("\n")
+}
+
+pub fn build_revision_request(state: &State, rule: &Rule, pattern: Option<&Pattern>) -> String {
+    let mut lines = vec![
+        format!(
+            "[Reflector] Rule {} did not prevent the mistake. It recurred {} times since it was added:",
+            rule.id, rule.recurrences
+        ),
+        format!("  \"{}\"", rule.text),
+    ];
+    if let Some(last) = pattern.and_then(|p| latest_mistake(state, p)) {
+        lines.push(format!(
+            "  Latest: turn {}: {}",
+            last.turn,
+            truncate(&last.description, 200)
+        ));
+    }
+    lines.push("Find what the rule missed and rewrite it. Put this line in your reply, on its own line:".to_owned());
+    lines.push(format!("  Revising rule [{}]: \"When …, always … because …\"", rule.id));
+    lines.join("\n")
+}
+
+/// Identifies the set of active rules, to tell whether it changed since it was last injected.
+pub fn rules_hash(state: &State) -> String {
+    active_rules(state)
+        .map(|r| format!("{}:{}", r.id, r.text))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+pub fn rules_block(state: &State, heading: &str) -> String {
+    if active_rules(state).next().is_none() {
+        return String::new();
+    }
+    let mut lines = vec![format!(
+        "[Reflector] {heading}. They were learned from mistakes you repeated; follow them:"
+    )];
+    lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
+    lines.join("\n")
+}
+
+// ---------------------------------------------------------------- reading the agent's reply
+
+#[derive(Debug, Default)]
+pub struct Reply {
+    /// (pattern id, rule text)
+    pub adds: Vec<(Option<String>, String)>,
+    /// (rule id, rule text)
+    pub revisions: Vec<(String, String)>,
+    pub dismissals: Vec<String>,
+}
+
+impl Reply {
+    pub fn is_empty(&self) -> bool {
+        self.adds.is_empty() && self.revisions.is_empty() && self.dismissals.is_empty()
+    }
+}
+
+pub fn parse_agent_reply(message: &str) -> Reply {
+    let mut reply = Reply::default();
+    for raw in message.lines() {
+        let line = re!(r"^[\s>*+-]+|\*\*").replace_all(raw, " ");
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.is_empty() {
+            continue;
+        }
+        let revise = re!(r"(?i)revising rule\s*\[\s*#?(r\d+)\s*\]\s*:\s*(.+)$");
+        let add = re!(r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*\[\s*#?(p\d+)\s*\]\s*:\s*(.+)$");
+        let loose = re!(r#"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*:\s*(["“].+)$"#);
+        if let Some(g) = revise.captures(&line) {
+            reply.revisions.push((g[1].to_lowercase(), strip_quotes(g[2])));
+        } else if let Some(g) = add.captures(&line) {
+            reply.adds.push((Some(g[2].to_lowercase()), strip_quotes(g[3])));
+        } else if let Some(g) = loose.captures(&line) {
+            reply.adds.push((None, strip_quotes(g[2])));
+        }
+        for g in re!(r"(?i)reflector:\s*dismiss\s+#?(p\d+)").captures_all(&line) {
+            reply.dismissals.push(g[1].to_lowercase());
+        }
+    }
+    reply
+}

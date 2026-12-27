@@ -1,0 +1,873 @@
+//! Mistake detection: tool failures (from hook payloads) and user corrections (from prompts).
+//! Everything here is deterministic and runs in a few milliseconds inside a hook.
+
+use std::sync::LazyLock;
+
+use serde_json::Value;
+
+use crate::state::{MistakeType, Source};
+use crate::text::{
+    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, one_line, redact, take_chars, tokenize, truncate,
+    unique, Re,
+};
+
+/// One detected mistake, before it is grouped into a pattern.
+#[derive(Debug, Clone, Default)]
+pub struct Detection {
+    pub source: Source,
+    pub kind: MistakeType,
+    pub subtype: String,
+    pub description: String,
+    pub evidence: String,
+    pub keywords: Vec<String>,
+    pub signals: Vec<String>,
+    /// Grouping key; tool failures always have one.
+    pub key: String,
+    // Tool failures.
+    pub tool: String,
+    pub tool_use_id: String,
+    pub files: Vec<String>,
+    pub command: String,
+    pub command_head: String,
+    pub call_summary: String,
+    pub input_hash: String,
+    pub error: String,
+    pub fingerprint: String,
+    // Corrections.
+    pub score: f64,
+    pub repeat: bool,
+    pub ordinal: i64,
+    /// What the agent said just before the correction.
+    pub context: String,
+}
+
+// ---------------------------------------------------------------- tool calls
+
+const RUN_COMMANDS: &[&str] = &[
+    "python",
+    "python3",
+    "py",
+    "node",
+    "deno",
+    "bun",
+    "ruby",
+    "php",
+    "perl",
+    "java",
+    "javac",
+    "kotlinc",
+    "scala",
+    "dotnet",
+    "swift",
+    "swiftc",
+    "go",
+    "cargo",
+    "rustc",
+    "gcc",
+    "g++",
+    "clang",
+    "clang++",
+    "make",
+    "cmake",
+    "ninja",
+    "mvn",
+    "gradle",
+    "gradlew",
+    "tsc",
+    "jest",
+    "vitest",
+    "mocha",
+    "pytest",
+    "tox",
+    "nox",
+    "rspec",
+    "rake",
+    "mix",
+    "elixir",
+    "ghc",
+    "stack",
+    "cabal",
+    "dart",
+    "flutter",
+    "eslint",
+    "ruff",
+    "mypy",
+    "pyright",
+    "flake8",
+    "pylint",
+    "phpunit",
+    "ctest",
+    "playwright",
+    "cypress",
+];
+const PKG_RUNNERS: &[&str] = &[
+    "npm", "pnpm", "yarn", "npx", "pnpx", "bunx", "uv", "poetry", "pipenv", "hatch", "pdm",
+];
+const READ_ONLY: &[&str] = &[
+    "grep", "rg", "ag", "cat", "head", "tail", "less", "more", "ls", "find", "fd", "tree", "wc", "echo", "printf",
+    "sed", "awk", "jq", "diff", "file", "stat", "which", "type",
+];
+const WRAPPERS: &[&str] = &[
+    "sudo", "env", "time", "timeout", "nice", "command", "exec", "xargs", "nohup", "stdbuf",
+];
+
+fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// First meaningful words of a shell command: `cd app && npm run test -- -x` -> `npm run test`.
+pub fn command_head(command: &str) -> String {
+    let segments: Vec<&str> = re!(r"&&|\|\||;|\n")
+        .split(command.trim())
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let setup = re!(r"^(cd|pushd|popd|export|source|\.|set|unset)(?-u:\b)");
+    let Some(segment) = segments
+        .iter()
+        .find(|s| !setup.is_match(s))
+        .or_else(|| segments.first())
+    else {
+        return String::new();
+    };
+    let mut words: Vec<&str> = segment
+        .split_whitespace()
+        .filter(|w| !re!(r"^[A-Z_][A-Z0-9_]*=").is_match(w))
+        .collect();
+    while words.first().is_some_and(|w| WRAPPERS.contains(w)) {
+        words.remove(0);
+        while words.first().is_some_and(|w| w.starts_with('-')) {
+            words.remove(0);
+        }
+        if words.first().is_some_and(|w| re!(r"^\d+[smh]?$").is_match(w)) {
+            words.remove(0);
+        }
+    }
+    let Some(first) = words.first() else {
+        return String::new();
+    };
+    let exe = re!(r"(?i)\.(exe|cmd|bat)$").replace_all(base_name(first), "");
+    let depth = if PKG_RUNNERS.contains(&exe.as_str()) || matches!(exe.as_str(), "git" | "go" | "cargo") {
+        2
+    } else {
+        1
+    };
+    let mut parts = vec![exe.as_str()];
+    for word in &words[1..] {
+        if word.starts_with(['-', '<', '>', '|', '&'])
+            || word.contains(['\\', '/', '.', '=', ':'])
+            || parts.len() > depth
+        {
+            break;
+        }
+        parts.push(word);
+    }
+    take_chars(&parts.join(" ").to_lowercase(), 60).to_owned()
+}
+
+/// What a tool call touches: the command and any file paths (including paths inside a Codex patch).
+#[derive(Debug, Clone, Default)]
+pub struct CallTargets {
+    pub tool: String,
+    pub head: String,
+    pub command: String,
+    pub files: Vec<String>,
+    pub writes: bool,
+    pub reads: bool,
+    /// May change what the next run sees: file writes, installs, git state changes.
+    pub changes: bool,
+}
+
+fn command_of(input: &Value) -> String {
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    if let Some(c) = text("command").or_else(|| text("cmd")) {
+        return c.to_owned();
+    }
+    match input.get("command").and_then(Value::as_array) {
+        Some(parts) => parts
+            .iter()
+            .map(|p| p.as_str().map_or_else(|| p.to_string(), str::to_owned))
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => String::new(),
+    }
+}
+
+pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
+    let command = command_of(input);
+    let mut files: Vec<String> = ["file_path", "path", "notebook_path", "filename"]
+        .iter()
+        .filter_map(|k| input.get(*k).and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let is_patch_tool = re!(r"(?i)apply_patch").is_match(tool);
+    let patch = input
+        .get("patch")
+        .and_then(Value::as_str)
+        .or_else(|| input.get("input").and_then(Value::as_str))
+        .unwrap_or(if is_patch_tool { &command } else { "" });
+    for g in re!(r"(?Rm)^\*\*\* (?:Update|Add|Delete) File: ([^\r\n]+)$").captures_all(patch) {
+        files.push(g[1].trim().to_owned());
+    }
+    let is_patch = is_patch_tool || re!(r"(?m)^\*\*\* Begin Patch").is_match(patch);
+    let writes = is_patch
+        || re!(r"(?i)^(edit|multiedit|write|notebookedit|str_replace|create_file|apply_patch)$").is_match(tool);
+    let change_command = re!(
+        r"(^|[\s;&|(])(sed -i|perl -p?i|tee|mv|cp|rm|mkdir|touch|chmod|ln|patch|git (apply|am|checkout|switch|restore|reset|stash|pull|merge|rebase|cherry-pick)|npm (i|install|ci|uninstall|update)|pnpm (i|install|add|remove|update)|yarn( add| install| remove)?(?-u:\b)|bun (i|install|add)|pip3? install|uv (add|sync|pip)|poetry (add|install|lock)|bundle( install)?(?-u:\b)|go (get|mod)|cargo (add|update)|brew install|apt(-get)? install|make (clean|install))(\s|$)|[^<>&0-9]>{1,2}\s*[^\s&>]"
+    );
+    let changes = writes || (!is_patch && change_command.is_match(&command));
+    CallTargets {
+        tool: tool.to_owned(),
+        head: if is_patch {
+            String::new()
+        } else {
+            command_head(&command)
+        },
+        command: if is_patch { String::new() } else { command },
+        files: unique(files),
+        writes,
+        reads: re!(r"(?i)^(read|view|notebookread)$").is_match(tool),
+        changes,
+    }
+}
+
+/// One-line description of a call, used as evidence of what failed and what worked.
+pub fn summarize_call(tool: &str, input: &Value) -> String {
+    let t = call_targets(tool, input);
+    if !t.command.is_empty() {
+        return truncate(&format!("{}: {}", t.tool, one_line(&redact(&t.command))), 160);
+    }
+    if !t.files.is_empty() {
+        let short: Vec<String> = t
+            .files
+            .iter()
+            .map(|f| {
+                let parts: Vec<&str> = f.split(['/', '\\']).collect();
+                parts[parts.len().saturating_sub(2)..].join("/")
+            })
+            .collect();
+        return truncate(&format!("{} {}", t.tool, short.join(", ")), 160);
+    }
+    let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    match text("url").or_else(|| text("query")) {
+        Some(url) => truncate(&format!("{} {}", t.tool, one_line(&redact(url))), 160),
+        None => truncate(&t.tool, 160),
+    }
+}
+
+pub fn hash_input(tool: &str, input: &Value) -> String {
+    fnv1a_hex(&format!("{tool}\0{input}"))
+}
+
+// ---------------------------------------------------------------- tool failures
+
+fn is_run_command(head: &str) -> bool {
+    let mut words = head.split(' ');
+    let exe = words.next().unwrap_or("");
+    let sub = words.next().unwrap_or("");
+    if RUN_COMMANDS.contains(&exe) {
+        return true;
+    }
+    PKG_RUNNERS.contains(&exe)
+        && (re!(r"^(test|run|build|exec|start|lint|check|typecheck|jest|vitest|tsc|pytest|x)?$").is_match(sub)
+            || exe.ends_with('x'))
+}
+
+/// Error signatures for shell output that arrives without an exit code (Codex).
+static TEXT_FAILURE_SIGNALS: LazyLock<Vec<Re>> = LazyLock::new(|| {
+    [
+        r"(?i)command not found|is not recognized as (an internal or external command|the name of a cmdlet)",
+        r"(?i)no such file or directory|cannot find the path|ENOENT",
+        r"Traceback \(most recent call last\)",
+        r"(?m)^\s*(E\s{2,})?[A-Z][A-Za-z]*(Error|Exception)(?-u:\b)[:\s]",
+        r"(?Rm)^(ERROR|FAIL)(?-u:\b)|(?-u:\b)[1-9]\d* errors?(?-u:\b)( in |,|$)",
+        r"(?m)npm ERR!|^npm error ",
+        r"(?im)^\s*error(\[E\d+\])?:\s",
+        r":\d+:\d+:\s*error:|error TS\d+:",
+        r"(?m)^fatal: ",
+        r"(?i)permission denied",
+        r"(?m)^\s*FAILED(?-u:\b)|(?-u:\b)[1-9]\d* (failed|failing)(?-u:\b)|Tests?:\s+[1-9]\d* failed",
+        r"panicked at|Segmentation fault|core dumped",
+        r"(?im)^(Process )?exit(ed)?( with)? (code|status):?\s*[1-9]",
+        r"(?i)apply_patch verification failed|failed to find expected lines|patch (rejected|failed)",
+        r"(?-u:\b)(EADDRINUSE|ECONNREFUSED|ENOTFOUND|ERESOLVE|SQLITE_BUSY)(?-u:\b)",
+        r#"(?i)CONFLICT \([^)]+\):|Cannot connect to the Docker daemon|relation "[^"]+" does not exist"#,
+    ]
+    .iter()
+    .map(|p| Re::new(p))
+    .collect()
+});
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(_) => true,
+    }
+}
+
+/// The failure text in a hook payload, if the call failed.
+fn extract_failure(input: &Value) -> Option<String> {
+    if truthy(input.get("is_interrupt")) {
+        return None;
+    }
+    if let Some(error) = input
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|e| !e.trim().is_empty())
+    {
+        return Some(error.to_owned());
+    }
+    match input.get("tool_response") {
+        Some(Value::Object(resp)) => {
+            let code = ["exit_code", "exitCode", "returncode", "return_code"]
+                .iter()
+                .find_map(|k| resp.get(*k).filter(|v| !v.is_null()))
+                .and_then(Value::as_i64);
+            let flag = |k: &str, want: bool| resp.get(k) == Some(&Value::Bool(want));
+            if flag("interrupted", true) {
+                return None;
+            }
+            let flagged = flag("is_error", true)
+                || flag("isError", true)
+                || flag("success", false)
+                || code.is_some_and(|c| c != 0);
+            let has_error = resp.get("error").and_then(Value::as_str).is_some_and(|e| !e.is_empty());
+            if !flagged && !has_error {
+                return None;
+            }
+            let mut parts: Vec<String> = ["error", "stderr", "message", "output", "stdout"]
+                .iter()
+                .filter_map(|k| resp.get(*k).and_then(Value::as_str).map(str::to_owned))
+                .collect();
+            if let Some(content) = resp.get("content").filter(|c| truthy(Some(c))) {
+                parts.push(content.to_string());
+            }
+            parts.retain(|p| !p.trim().is_empty());
+            Some(if parts.is_empty() {
+                format!(
+                    "exit code {}",
+                    code.map_or_else(|| "unknown".to_owned(), |c| c.to_string())
+                )
+            } else {
+                parts.join("\n")
+            })
+        }
+        Some(Value::String(resp)) if !resp.trim().is_empty() => {
+            // Codex passes shell output as plain text without an exit code.
+            let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
+            let head = command_head(&command_of(tool_input));
+            let exe = head.split(' ').next().unwrap_or("");
+            let sample = if resp.chars().count() > 6000 {
+                format!("{}\n{}", take_chars(resp, 3000), last_chars(resp, 3000))
+            } else {
+                resp.clone()
+            };
+            // Search output that merely contains error text is not a failure.
+            if READ_ONLY.contains(&exe) || re!(r"^git (log|diff|show|blame|grep)").is_match(&head) {
+                let start = sample.split('\n').take(5).collect::<Vec<_>>().join("\n");
+                let hard =
+                    re!(r"(?im)command not found|is not recognized as|no such file or directory|^fatal: |ENOENT");
+                return hard.is_match(&start).then_some(sample);
+            }
+            TEXT_FAILURE_SIGNALS
+                .iter()
+                .any(|re| re.is_match(&sample))
+                .then_some(sample)
+        }
+        _ => None,
+    }
+}
+
+fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
+    use MistakeType::{Code, ToolUsage};
+    let t = text.to_lowercase();
+    let has = |re: &Re| re.is_match(&t);
+    if re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool) {
+        let subtype = if has(re!(r"not been read|read it first|must read")) {
+            "read_before_edit"
+        } else if has(re!(
+            r"not found|no match|did not match|failed to find|verification failed"
+        )) {
+            "edit_mismatch"
+        } else if has(re!(r"not unique|multiple (matches|occurrences)|found \d+ matches")) {
+            "ambiguous_edit"
+        } else if has(re!(r"modified since|has been modified|changed on disk")) {
+            "stale_file"
+        } else {
+            "wrong_params"
+        };
+        return (ToolUsage, subtype);
+    }
+    if re!(r"(?i)^(write|create_file)$").is_match(tool) {
+        let read_first = has(re!(r"not been read|read it first"));
+        return (ToolUsage, if read_first { "read_before_edit" } else { "wrong_params" });
+    }
+    if re!(r"(?i)^(read|view|glob|grep|ls|notebookread)$").is_match(tool) {
+        let missing = has(re!(r"does not exist|no such file|not found|enoent"));
+        return (ToolUsage, if missing { "wrong_path" } else { "wrong_params" });
+    }
+    if re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool) {
+        let shell_rules: [(&Re, &'static str); 6] = [
+            (re!(r"command not found|is not recognized as"), "missing_command"),
+            (
+                re!(
+                    r"unknown (option|flag|command|argument|switch|subcommand)|unrecognized (option|argument|arguments|flag|subcommand)|invalid (option|argument|flag|switch|value for)|illegal option|usage:|requires an argument|no such (option|subcommand)|unexpected argument|missing (required )?argument"
+                ),
+                "wrong_params",
+            ),
+            (
+                re!(r"(?-u:\b)eaddrinuse(?-u:\b)|address already in use|port \d+ is already in use"),
+                "port_in_use",
+            ),
+            (re!(r"timed? ?out|timeout"), "timeout"),
+            (
+                re!(r"permission denied|(?-u:\b)eacces(?-u:\b)|operation not permitted"),
+                "permission",
+            ),
+            (
+                re!(
+                    r"(?-u:\b)eresolve(?-u:\b)|peer dep|could not resolve dependency|no matching distribution|resolutionimpossible|version solving failed|lockfile.*out of date"
+                ),
+                "dependency_error",
+            ),
+        ];
+        if let Some((_, subtype)) = shell_rules.iter().find(|(re, _)| has(re)) {
+            return (ToolUsage, subtype);
+        }
+        if re!(r"^git(?-u:\b)").is_match(head)
+            && has(re!(
+                r"merge conflict|conflict \(|not a git repository|non-fast-forward|uncommitted changes|would be overwritten|detached head|already exists"
+            ))
+        {
+            return (ToolUsage, "git_error");
+        }
+        if has(re!(
+            r"(?-u:\b)(?:econnrefused|enotfound|econnreset)(?-u:\b)|socket hang up|502 bad gateway|503 service unavailable|429 too many requests"
+        )) {
+            return (ToolUsage, "network_error");
+        }
+        if has(re!(
+            r#"cannot connect to the docker daemon|no such container|(?-u:\b)sqlite_busy(?-u:\b)|relation "[^"]+" does not exist|database .* does not exist"#
+        )) {
+            return (ToolUsage, "env_error");
+        }
+        if is_run_command(head) {
+            if re!(r"^(eslint|ruff|biome|prettier|flake8|pylint|clippy|golangci-lint)(?-u:\b)").is_match(head) {
+                return (Code, "lint_error");
+            }
+            let code_rules: [(&Re, &'static str); 5] = [
+                (
+                    re!(r"syntaxerror|syntax error|unexpected token|parse error|indentationerror|unexpected (end|eof)"),
+                    "syntax",
+                ),
+                (
+                    re!(
+                        r"error ts\d+|typeerror|type error|mismatched types|cannot find name|is not assignable|has no attribute|attributeerror"
+                    ),
+                    "type_error",
+                ),
+                (
+                    re!(r"assert|expect\(|(?-u:\b)failed(?-u:\b)|failing|tests? failed"),
+                    "test_failure",
+                ),
+                (
+                    re!(
+                        r"modulenotfounderror|cannot find module|no module named|importerror|could not resolve|unresolved import"
+                    ),
+                    "import_error",
+                ),
+                (
+                    re!(r"traceback|exception|panicked|segmentation fault|uncaught|unhandled"),
+                    "runtime",
+                ),
+            ];
+            let subtype = code_rules.iter().find(|(re, _)| has(re)).map_or("build", |(_, s)| s);
+            return (Code, subtype);
+        }
+        let missing = has(re!(
+            r"no such file or directory|cannot find the path|enoent|does not exist"
+        ));
+        return (ToolUsage, if missing { "wrong_path" } else { "failed_command" });
+    }
+    if re!(r"(?i)^(webfetch|websearch|fetch)$").is_match(tool) {
+        return (ToolUsage, "failed_request");
+    }
+    (ToolUsage, "wrong_params")
+}
+
+/// Reads a `PostToolUse` or `PostToolUseFailure` payload. Interrupts and user denials are not
+/// mistakes.
+pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
+    let text = redact(&clip(&extract_failure(input)?));
+    let denial = re!(
+        r"(?i)user (doesn't|does not) want|was (rejected|denied) by the user|user (rejected|denied|declined)|permission to use .* (was )?denied|operation (was )?cancell?ed by (the )?user|interrupted by user"
+    );
+    if denial.is_match(&text) {
+        return None; // the user said no; that is a decision, not an agent mistake
+    }
+    let tool = input
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("unknown")
+        .to_owned();
+    let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
+    let targets = call_targets(&tool, tool_input);
+    let head = targets.head.clone();
+    let (kind, subtype) = classify(&tool, &head, &text);
+    let fingerprint = fingerprint_error(&text);
+    let error = truncate(&one_line(&first_error_line(&text)), 180);
+    let target = ["file_path", "path", "url"]
+        .iter()
+        .find_map(|k| tool_input.get(*k).and_then(Value::as_str))
+        .unwrap_or("");
+    let at = if head.is_empty() {
+        String::new()
+    } else {
+        format!(" in `{}`", truncate(&head, 40))
+    };
+    let file = if target.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", truncate(base_name(target), 50))
+    };
+    let words = subtype.replace('_', " ");
+    let command = if targets.command.is_empty() {
+        String::new()
+    } else {
+        truncate(&one_line(&redact(&targets.command)), 200)
+    };
+    let evidence = [targets.command.as_str(), target, error.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let keywords = tokenize(
+        &format!("{head} {words} {}", re!(r"<(?-u:\w)+>").replace_all(&fingerprint, " ")),
+        10,
+    );
+    Some(Detection {
+        source: Source::Tool,
+        kind,
+        subtype: subtype.to_owned(),
+        tool_use_id: input
+            .get("tool_use_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        files: targets.files,
+        command,
+        call_summary: summarize_call(&tool, tool_input),
+        input_hash: hash_input(&tool, tool_input),
+        key: format!("{}|{head}|{subtype}|{fingerprint}", tool.to_lowercase()),
+        description: truncate(&format!("{tool} {words}{at}: {error}{file}"), 220),
+        evidence: truncate(&one_line(&redact(&evidence)), 300),
+        command_head: head,
+        fingerprint,
+        keywords,
+        error,
+        tool,
+        ..Detection::default()
+    })
+}
+
+// ---------------------------------------------------------------- user corrections
+
+struct Signal {
+    kind: MistakeType,
+    weight: f64,
+    pattern: Re,
+    /// Matched against the original prompt (case matters) instead of its lowercase head.
+    raw: bool,
+}
+
+static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+    use MistakeType::{Code, Reasoning, Recall};
+    let signal = |kind, weight, pattern: &str| Signal {
+        kind,
+        weight,
+        // `\b` is the ASCII word boundary.
+        pattern: Re::new(&pattern.replace(r"\b", r"(?-u:\b)")),
+        raw: false,
+    };
+    let mut all = vec![
+        // recall: the user points back at something already said
+        signal(
+            Recall,
+            2.0,
+            r"\b(as|like) i (already |just |have |had )?(said|mentioned|told you|explained|asked|wrote|noted|specified|stated)\b",
+        ),
+        signal(
+            Recall,
+            2.0,
+            r"\bi (already|just|literally|specifically|explicitly|clearly|did) (said|say|told|tell|mentioned|asked|explained|wrote|specified|stated)\b",
+        ),
+        signal(Recall, 2.0, r"\bi('ve| have)? (told|asked) you\b"),
+        signal(
+            Recall,
+            2.0,
+            r"\byou (forgot|ignored|didn't remember|didn't listen|didn't read|keep forgetting|keep ignoring|are ignoring|missed what i)\b",
+        ),
+        signal(
+            Recall,
+            2.0,
+            r"\b(remember|recall) (that |when )?i (said|told|asked|mentioned)\b",
+        ),
+        signal(
+            Recall,
+            1.5,
+            r"\bwe (already )?(discussed|agreed|decided|covered|established) (this|that|on|it)\b",
+        ),
+        signal(
+            Recall,
+            1.5,
+            r"\b(re-?read|go back to|look at) (what i (said|wrote)|my (earlier|previous|last|original) (message|instructions?|request))\b",
+        ),
+        signal(Recall, 2.0, r"\bi said\b.{1,60}\bnot\b"),
+        signal(Recall, 2.0, r"\bwhy are you still\b"),
+        // reasoning: wrong assumption, flawed logic, missed case
+        signal(Reasoning, 2.0, r"^\s*(no|nope|nah|wrong)\s*[,.!:;-]"),
+        signal(
+            Reasoning,
+            2.0,
+            r"\b(that's|that is|this is|it's|it is|you're|you are|that was|this was) (wrong|incorrect|not (right|correct|true|accurate|what i (asked|wanted|meant|said)))\b",
+        ),
+        signal(Reasoning, 2.0, r"\bnot what i (asked|meant|wanted|said|requested)\b"),
+        signal(
+            Reasoning,
+            2.0,
+            r"\byou (misunderstood|misread|misinterpreted|got (it|that|this) wrong|assumed wrong|made (a|an|the) (wrong )?assumption)\b",
+        ),
+        signal(
+            Reasoning,
+            2.0,
+            r"\b(?:don't|do not|never) use .{1,40}\b(?:use|switch to|prefer)\b",
+        ),
+        signal(Reasoning, 2.0, r"\b(?:please )?use .{1,35} instead of\b"),
+        signal(
+            Reasoning,
+            2.0,
+            r"\b(?:revert|undo|roll ?back) (?:that|this|those|the last|your)\b",
+        ),
+        signal(
+            Reasoning,
+            1.5,
+            r"\byou (missed|overlooked|didn't (consider|handle|account for|check|think about))\b",
+        ),
+        signal(
+            Reasoning,
+            1.5,
+            r"\b(don't|do not|stop|quit) (assume|assuming|guess|guessing|making assumptions|inventing|making (things|stuff) up)\b",
+        ),
+        signal(
+            Reasoning,
+            1.5,
+            r"\bwrong (file|function|method|class|approach|assumption|answer|language|version|path|directory|folder|branch|tool|command|api|library|package|framework|module|endpoint|repo|database|table|value|format|order)\b",
+        ),
+        signal(
+            Reasoning,
+            1.5,
+            r"\b(that|this|it) (doesn't|does not|won't|will not|can't|cannot) work because\b",
+        ),
+        signal(
+            Reasoning,
+            1.5,
+            r"\bstop (using|doing|adding|changing|writing|creating|calling|putting)\b",
+        ),
+        signal(Reasoning, 1.0, r"\bthat's not (it|how|why|right)\b"),
+        signal(Reasoning, 1.0, r"^\s*actually[,\s]"),
+        signal(
+            Reasoning,
+            1.0,
+            r"\bwhy (did|would|do) you (use|add|change|assume|do|pick|choose|delete|remove)\b",
+        ),
+        // code: the produced code is broken
+        signal(
+            Code,
+            2.0,
+            r"\b(there's|there is|still|you (added|introduced)|has|have) (a |another )?(bug|regression)\b",
+        ),
+        signal(Code, 2.0, r"\b(you|that|this|it) broke\b"),
+        signal(
+            Code,
+            2.0,
+            r"\b(it|this|that|the (code|script|app|build|test|tests|function|page|program|query)|tests?) (still )?(crash(es|ed)?|throws?|threw|fails?|failed|is failing|are failing|breaks|broke|(doesn't|does not|won't|didn't) (compile|build|run|work)|is broken|is not working|isn't working|not working)\b",
+        ),
+        signal(
+            Code,
+            2.0,
+            r"\bstill (broken|failing|crashing|not working|doesn't work|does not work|getting (an |the )?(same )?error)\b",
+        ),
+        signal(
+            Code,
+            2.0,
+            r"\b(same|another|new) (error|exception|failure|stack ?trace)\b",
+        ),
+    ];
+    all.push(Signal {
+        raw: true,
+        ..signal(Code, 2.0, r"(?m)Traceback \(most recent call last\)|^\s*[A-Z](?-u:\w)*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at|Uncaught (?-u:\w)*Error")
+    });
+    all
+});
+
+/// "Explain why this is wrong" asks a question; it does not say the agent did something wrong.
+/// A request that blames the agent or mentions a repeat is still a correction.
+fn is_explanation_request(head: &str) -> bool {
+    let asks = re!(
+        r"^\s*(?:(?:hey|so|and|also|ok|okay)[,\s]+)?(?:(?:can|could|would|will) you (?:please )?|please )?(?:explain|tell me (?:why|how|what|whether|if|when)|describe|help me understand|walk me through|clarify|teach me|what happens (?:if|when)|how (?:do|would|can) (?:i|we) (?:know|tell|check) (?:if|whether))(?-u:\b)"
+    );
+    let blames = re!(
+        r"(?-u:\b)(again|still|your|you(?:'ve| have)? (?:did|didn't|added|removed|changed|broke|used|wrote|made|deleted|ran|skipped|missed|overwrote|assumed|renamed|replaced|rewrote|chose|picked|put|forgot|ignored|keep|said)|i (?:said|told|asked|already))(?-u:\b)"
+    );
+    asks.is_match(head) && !blames.is_match(head)
+}
+
+fn is_command(prompt: &str) -> bool {
+    prompt.trim_start().starts_with(['/', '$'])
+}
+
+fn correction(prompt: &str) -> Detection {
+    let shown = one_line(&redact(&clip(prompt)));
+    Detection {
+        source: Source::Prompt,
+        description: truncate(&shown, 200),
+        evidence: truncate(&shown, 300),
+        ..Detection::default()
+    }
+}
+
+/// Scores a prompt for explicit correction language.
+pub fn detect_correction(prompt: &str) -> Option<Detection> {
+    if prompt.trim().is_empty() || is_command(prompt) {
+        return None; // slash or skill commands are instructions, not feedback
+    }
+    let lower = prompt.to_lowercase().replace(['’', '‘'], "'");
+    let head = take_chars(&lower, 700);
+    let neutral = re!(
+        r"^\s*(no (worries|problem|prob|rush|pressure|need to (apologi[sz]e|worry))|no,? (thanks|thank you|that's (fine|great|good|perfect|ok|okay|all))|not bad|nope,? (that's|looks) (fine|good|great))"
+    );
+    if neutral.is_match(head) && !re!(r"(?-u:\b)(but|however|wrong|again|still)(?-u:\b)").is_match(head) {
+        return None;
+    }
+    if is_explanation_request(head) {
+        return None;
+    }
+
+    // Order: recall, reasoning, code.
+    let mut scores = [0.0_f64; 3];
+    let slot = |kind| match kind {
+        MistakeType::Recall => 0,
+        MistakeType::Reasoning => 1,
+        _ => 2,
+    };
+    let raw = take_chars(prompt, 20_000);
+    let mut matched: Vec<String> = Vec::new();
+    let mut stripped = head.to_owned();
+    for s in SIGNALS.iter() {
+        if let Some(found) = s.pattern.find(if s.raw { raw } else { head }) {
+            scores[slot(s.kind)] += s.weight;
+            matched.push(take_chars(found.trim(), 60).to_owned());
+            stripped = stripped.replacen(&found.to_lowercase(), " ", 1);
+        }
+    }
+
+    let mut ordinal = 0;
+    let ordinal_re = re!(
+        r"(?-u:\b)for the (second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|nth|umpteenth|hundredth|millionth|last|\d+(st|nd|rd|th)) time(?-u:\b)"
+    );
+    if let Some(g) = ordinal_re.captures(head) {
+        ordinal = match g[1] {
+            "second" | "2nd" => 2,
+            "third" | "3rd" => 3,
+            "fourth" | "4th" => 4,
+            "fifth" | "5th" => 5,
+            "sixth" | "6th" => 6,
+            word => {
+                let digits: String = word.chars().take_while(char::is_ascii_digit).collect();
+                digits.parse().unwrap_or(3)
+            }
+        };
+        scores[0] += 2.0;
+        matched.push(g[0].to_owned());
+        stripped = stripped.replacen(g[0], " ", 1);
+    }
+    let total: f64 = scores.iter().sum();
+    let repeat = ordinal > 0
+        || re!(r"(?-u:\b)(again|still|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly)(?-u:\b)")
+            .is_match(head);
+    let score = total + if repeat && total > 0.0 { 1.0 } else { 0.0 };
+    if score < 2.0 {
+        return None;
+    }
+
+    // Highest score wins; code outranks recall, which outranks reasoning.
+    let kind = [
+        (MistakeType::Code, scores[2]),
+        (MistakeType::Recall, scores[0]),
+        (MistakeType::Reasoning, scores[1]),
+    ]
+    .into_iter()
+    .reduce(|best, next| if next.1 > best.1 { next } else { best })
+    .map_or(MistakeType::Reasoning, |(kind, _)| kind);
+    let has = |re: &Re| re.is_match(head);
+    let subtype = match kind {
+        MistakeType::Recall if has(re!(r"prefer|style|always use|convention")) => "forgot_preference",
+        MistakeType::Recall if has(re!(r"said|told|mentioned|asked")) => "forgot_context",
+        MistakeType::Recall => "contradicted",
+        MistakeType::Code if has(re!(r"test")) => "test_failure",
+        MistakeType::Code if has(re!(r"syntax|compile")) => "syntax",
+        MistakeType::Code => "logic_bug",
+        _ if has(re!(r"assum|guess")) => "wrong_assumption",
+        _ if has(re!(r"missed|overlooked|edge|case|didn't (consider|handle)")) => "missed_edge",
+        _ => "flawed_logic",
+    };
+    let mut signals = unique(matched);
+    signals.truncate(4);
+    Some(Detection {
+        kind,
+        subtype: subtype.to_owned(),
+        score,
+        signals,
+        repeat,
+        ordinal,
+        keywords: tokenize(&stripped, 12),
+        ..correction(prompt)
+    })
+}
+
+// ---------------------------------------------------------------- the agent admitting a mistake
+
+/// Returns a correction for the user's previous prompt when the agent's reply opens by
+/// acknowledging a mistake, so corrections without trigger words ("use tabs") are still caught.
+/// Only the start of the reply counts, so "you're right that X is faster" deep in an answer does not.
+pub fn detect_acknowledgement(reply: &str, prompt: &str) -> Option<Detection> {
+    if prompt.trim().is_empty() || is_command(prompt) {
+        return None;
+    }
+    let normalized = take_chars(reply.trim_start(), 240).replace(['’', '‘'], "'");
+    let opener = re!(
+        r"(?i)^(?:[\s*_>-]*)(?:(?:yes|ah|oh|okay|ok)[,!. ]+)?(?:you(?:'re| are) (?:absolutely |completely |totally |quite )?right|my (?:mistake|bad|apologies)|i apologi[sz]e|apologies|sorry(?: about that| for (?:the|that))?[,!. ]|good catch|oops|i (?:misread|misunderstood|overlooked|missed|forgot|ignored)|that was (?:my|a) mistake)"
+    );
+    let found = opener.find(&normalized)?;
+    let recall = re!(
+        r"(?i)(?-u:\b)(you (?:said|mentioned|told me|asked|specified)|as you (?:said|mentioned)|i forgot|i ignored|earlier (?:message|instruction))(?-u:\b)"
+    );
+    let (kind, subtype) = if recall.is_match(&normalized) {
+        (MistakeType::Recall, "forgot_context")
+    } else {
+        (MistakeType::Reasoning, "acknowledged")
+    };
+    Some(Detection {
+        kind,
+        subtype: subtype.to_owned(),
+        score: 2.0,
+        signals: vec![format!("agent: {}", take_chars(found.trim(), 40))],
+        keywords: tokenize(prompt, 12),
+        ..correction(prompt)
+    })
+}

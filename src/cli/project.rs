@@ -1,0 +1,520 @@
+//! Commands that need no session: settings, project memory, project checks and rule packs.
+
+use std::fs;
+use std::io;
+
+use serde_json::{json, Value};
+
+use super::{mistake_type_list, to_int, Command, Output};
+use crate::analytics;
+use crate::json::Field;
+use crate::memory::{forget_rule, load_memory, project_root};
+use crate::packs::{self, detect_repo_stack, RULE_PACKS};
+use crate::selftest::selftest;
+use crate::state::{MemoryMode, MistakeType, Preflight, Store};
+use crate::sync::{audit_workspace, verify_workspace};
+use crate::text::plural;
+use crate::VERSION;
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
+}
+
+/// Returns `None` for commands that act on a session.
+pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
+    let store = cmd.store;
+    let output = match cmd.name.as_str() {
+        "doctor" => doctor(cmd),
+        "selftest" => {
+            let (code, out) = selftest(if cmd.arg(0) == "codex" { "codex" } else { "claude" });
+            Output { code, out }
+        }
+        "config" => {
+            let json = pretty(&store.load_config().to_json());
+            Output::ok(if cmd.flags.json {
+                json
+            } else {
+                format!("{}\n{json}", store.config_path().display())
+            })
+        }
+        "track" => track(cmd)?,
+        "memory" if matches!(cmd.arg(0), "on" | "off") => {
+            let on = cmd.arg(0) == "on";
+            let mode = if on { MemoryMode::Project } else { MemoryMode::Off };
+            store.save_config(vec![("memory", mode.encode())])?;
+            Output::ok(if on {
+                "Project memory is on (global). Rules that stop a repeated mistake are kept per project and loaded into new sessions. See them with /reflector memory."
+            } else {
+                "Project memory is off (global). Remembered rules are kept on disk but no longer loaded; delete them with /reflector forget all."
+            })
+        }
+        "memory" => list_memory(cmd),
+        "forget" => {
+            let id = cmd.arg(0);
+            if id.is_empty() {
+                Output::usage("Usage: forget <kN|all>")
+            } else {
+                match forget_rule(store, &cmd.cwd(), &id.to_lowercase())? {
+                    0 => Output::failed(format!("No remembered rule {id}. See /reflector memory.")),
+                    n => Output::ok(format!("Forgot {n} remembered rule{} for this project.", plural(n))),
+                }
+            }
+        }
+        "type-threshold" => type_threshold(cmd)?,
+        "preflight" => match cmd.arg(0) {
+            "" => Output::ok(format!("Preflight: {}", store.load_config().preflight)),
+            value => match Preflight::parse(value) {
+                Some(mode) => {
+                    store.save_config(vec![("preflight", mode.encode())])?;
+                    Output::ok(format!("Preflight set to {mode} (global)."))
+                }
+                None => Output::usage("Usage: preflight <warn|block|off>"),
+            },
+        },
+        "stale-guard" => match cmd.arg(0) {
+            "" => Output::ok(format!(
+                "Stale-edit guard: {}",
+                if store.load_config().stale_edit_guard {
+                    "on"
+                } else {
+                    "off"
+                }
+            )),
+            value @ ("on" | "off") => {
+                store.save_config(vec![("stale_edit_guard", Value::Bool(value == "on"))])?;
+                Output::ok(format!("Stale-edit guard set to {value} (global)."))
+            }
+            _ => Output::usage("Usage: stale-guard <on|off>"),
+        },
+        "thrash" => thrash(cmd)?,
+        "audit" => audit(cmd),
+        "verify" => verify(cmd),
+        "packs" => list_packs(cmd),
+        "analytics" => show_analytics(cmd),
+        "pack" if cmd.arg(0) == "install" && cmd.flags.memory => install_to_memory(cmd)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(output))
+}
+
+fn doctor(cmd: &Command) -> Output {
+    let store: &Store = cmd.store;
+    let mut lines = vec![format!(
+        "ok   reflector {VERSION} ({} {})",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )];
+    let dir = store.dir.display();
+    let probe = store.dir.join(format!(".write-test-{}", std::process::id()));
+    match fs::create_dir_all(&store.dir).and_then(|()| fs::write(&probe, b"")) {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            lines.push(format!("ok   state directory writable: {dir}"));
+        }
+        Err(e) => lines.push(format!(
+            "FAIL state directory not writable: {dir} ({e}). Set REFLECTOR_DATA_DIR."
+        )),
+    }
+    let cwd = cmd.flags.cwd.clone().unwrap_or_else(crate::state::current_dir);
+    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd) {
+        Some(id) => format!("ok   session: {id}{}", if store.session_exists(&id) { "" } else { " (no state yet)" }),
+        None => "warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).".to_owned(),
+    });
+    let config = store.config_path();
+    let stored = config.exists();
+    if stored
+        && fs::read(&config)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_none()
+    {
+        lines.push(format!(
+            "FAIL config is not valid JSON, so defaults are in use: {}",
+            config.display()
+        ));
+    }
+    let cfg = store.load_config();
+    let source = if stored {
+        config.display().to_string()
+    } else {
+        "defaults".to_owned()
+    };
+    lines.push(format!(
+        "ok   config: mode {}, threshold {} ({source})",
+        cfg.mode, cfg.threshold
+    ));
+    if let Ok(exe) = std::env::current_exe() {
+        lines.push(format!("ok   binary: {}", exe.display()));
+    }
+    Output {
+        code: i32::from(lines.iter().any(|l| l.starts_with("FAIL"))),
+        out: lines.join("\n"),
+    }
+}
+
+fn track(cmd: &Command) -> io::Result<Output> {
+    let (Some(kind), value @ ("on" | "off")) = (MistakeType::parse(cmd.arg(0)), cmd.arg(1)) else {
+        return Ok(Output::usage(format!(
+            "Usage: track <{}> <on|off>",
+            mistake_type_list()
+        )));
+    };
+    let mut track = cmd.store.load_config().track;
+    track.insert(kind.as_str().to_owned(), value == "on");
+    cmd.store.save_config(vec![("track", track.encode())])?;
+    Ok(Output::ok(format!("Tracking of {kind} is now {value} (global).")))
+}
+
+fn type_threshold(cmd: &Command) -> io::Result<Output> {
+    let value = cmd.arg(1);
+    let Some(kind) = MistakeType::parse(cmd.arg(0)).filter(|_| !value.is_empty()) else {
+        return Ok(Output::usage(format!(
+            "Usage: type-threshold <{}> <N|default>",
+            mistake_type_list()
+        )));
+    };
+    let cfg = cmd.store.load_config();
+    let mut thresholds = cfg.thresholds.clone();
+    if value == "default" {
+        thresholds.remove(kind.as_str());
+    } else {
+        let Some(n) = to_int(value).filter(|n| (2..=20).contains(n)) else {
+            return Ok(Output::usage("Threshold must be an integer from 2 to 20."));
+        };
+        thresholds.insert(kind.as_str().to_owned(), n);
+    }
+    cmd.store.save_config(vec![("thresholds", thresholds.encode())])?;
+    let shown = thresholds
+        .get(kind.as_str())
+        .map_or_else(|| format!("{} (default)", cfg.threshold), ToString::to_string);
+    Ok(Output::ok(format!("Threshold for {kind}: {shown} (global).")))
+}
+
+fn thrash(cmd: &Command) -> io::Result<Output> {
+    let value = cmd.arg(0);
+    if value.is_empty() {
+        let n = cmd.store.load_config().thrash_threshold;
+        let shown = if n == 0 { "off".to_owned() } else { n.to_string() };
+        return Ok(Output::ok(format!("Thrash breaker threshold: {shown}")));
+    }
+    if value == "off" || value == "0" {
+        cmd.store.save_config(vec![("thrash_threshold", json!(0))])?;
+        return Ok(Output::ok("Thrash circuit breaker turned off (global)."));
+    }
+    let Some(n) = to_int(value).filter(|n| (2..=10).contains(n)) else {
+        return Ok(Output::usage("Usage: thrash <2..10|off>"));
+    };
+    cmd.store.save_config(vec![("thrash_threshold", json!(n))])?;
+    Ok(Output::ok(format!(
+        "Thrash circuit breaker threshold set to {n} consecutive failures (global)."
+    )))
+}
+
+fn list_memory(cmd: &Command) -> Output {
+    let cwd = cmd.cwd();
+    let memory = load_memory(cmd.store, &cwd);
+    let on = cmd.store.load_config().memory == MemoryMode::Project;
+    let mut lines = vec![format!(
+        "Project memory: {} · project {} · {} rule{}",
+        if on { "on" } else { "off" },
+        project_root(&cwd).display(),
+        memory.rules.len(),
+        plural(memory.rules.len())
+    )];
+    for k in &memory.rules {
+        let last = if k.last_applied_at.is_empty() {
+            &k.created_at
+        } else {
+            &k.last_applied_at
+        };
+        lines.push(format!("  {}  {}", k.id, k.text));
+        lines.push(format!(
+            "      used in {} session(s) · recurred {}x · strikes {}/2 · last applied {}",
+            k.sessions,
+            k.recurrences,
+            k.strikes,
+            last.get(..10).unwrap_or(last)
+        ));
+    }
+    if memory.rules.is_empty() {
+        lines.push(
+            if on {
+                "  Nothing yet. Rules are kept once they stop a repeated mistake."
+            } else {
+                "  Turn it on with: /reflector memory on"
+            }
+            .to_owned(),
+        );
+    }
+    Output::ok(lines.join("\n"))
+}
+
+fn audit(cmd: &Command) -> Output {
+    let cwd = cmd.cwd();
+    let state = cmd
+        .resolve_session(&cwd)
+        .map(|id| cmd.store.load_state(&id, &cmd.meta(&id)));
+    let report = audit_workspace(cmd.store, &cwd, state.as_ref(), &cmd.store.load_config());
+    if cmd.flags.json {
+        let docs: serde_json::Map<String, Value> = report
+            .docs
+            .iter()
+            .map(|d| {
+                let doc = json!({ "exists": d.exists, "hasManagedBlock": d.has_block, "ruleCount": d.rule_count });
+                (d.name.to_owned(), doc)
+            })
+            .collect();
+        let checks: Vec<Value> = report
+            .checks
+            .iter()
+            .map(|c| json!({ "name": c.name, "status": if c.ok { "ok" } else { "warn" }, "detail": c.detail }))
+            .collect();
+        return Output::ok(pretty(&json!({
+            "root": report.root,
+            "docs": docs,
+            "memory": { "enabled": report.memory_enabled, "count": report.remembered, "struck": report.struck },
+            "checks": checks,
+        })));
+    }
+    let mut lines = vec![format!("Reflector workspace audit ({}):", report.root)];
+    lines.extend(
+        report
+            .checks
+            .iter()
+            .map(|c| format!("  {:<4} {}: {}", if c.ok { "ok" } else { "warn" }, c.name, c.detail)),
+    );
+    for doc in &report.docs {
+        let state = if doc.exists {
+            let managed = if doc.has_block { ", Reflector managed block" } else { "" };
+            format!("present ({} rules{managed})", doc.rule_count)
+        } else {
+            "not found".to_owned()
+        };
+        lines.push(format!("  docs {}: {state}", doc.name));
+    }
+    Output::ok(lines.join("\n"))
+}
+
+fn verify(cmd: &Command) -> Output {
+    let res = verify_workspace(cmd.store, &cmd.cwd());
+    let errors = res.errors();
+    let warnings = res.issues.len() - errors;
+    let code = i32::from(errors > 0);
+    if cmd.flags.json {
+        let sources: Vec<Value> = res
+            .sources
+            .iter()
+            .map(|(name, count)| json!({ "name": name, "count": count }))
+            .collect();
+        let issues: Vec<Value> = res
+            .issues
+            .iter()
+            .map(|i| {
+                let severity = if i.error { "error" } else { "warn" };
+                json!({ "severity": severity, "source": i.source, "rule_ref": i.rule_ref, "reason": i.reason, "text": i.text })
+            })
+            .collect();
+        let out = pretty(&json!({
+            "ok": errors == 0,
+            "root": res.root,
+            "sources_checked": sources,
+            "total_rules": res.total,
+            "valid_rules": res.valid,
+            "error_count": errors,
+            "warning_count": warnings,
+            "issues": issues,
+        }));
+        return Output { code, out };
+    }
+    let mut lines = vec![
+        format!(
+            "Reflector rule verification ({}): {}",
+            res.root,
+            if errors == 0 { "PASS" } else { "FAIL" }
+        ),
+        format!(
+            "  checked {} rule(s) across {} source(s) · {} valid · {errors} error(s) · {warnings} warning(s)",
+            res.total,
+            res.sources.len(),
+            res.valid
+        ),
+    ];
+    for i in &res.issues {
+        lines.push(format!(
+            "  [{}] {}: {}",
+            if i.error { "ERROR" } else { "WARN" },
+            i.rule_ref,
+            i.reason
+        ));
+    }
+    if res.total == 0 {
+        lines.push("  No rules found in CLAUDE.md, AGENTS.md, or Project Memory yet.".to_owned());
+    }
+    Output {
+        code,
+        out: lines.join("\n"),
+    }
+}
+
+fn list_packs(cmd: &Command) -> Output {
+    let stack = detect_repo_stack(&cmd.cwd());
+    let recommended = stack.recommended();
+    let evidence = |id: &str| {
+        stack
+            .signals
+            .iter()
+            .find(|s| s.pack_id == id)
+            .map(|s| s.evidence.clone())
+            .unwrap_or_default()
+    };
+    if cmd.flags.json {
+        let signals: Vec<Value> = stack
+            .signals
+            .iter()
+            .map(|s| json!({ "pack_id": s.pack_id, "label": s.label, "evidence": s.evidence }))
+            .collect();
+        let list: Vec<Value> = RULE_PACKS
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id, "name": p.name, "category": p.category, "summary": p.summary, "rules": p.rules,
+                    "detected": recommended.contains(&p.id), "evidence": evidence(p.id), "rule_count": p.rules.len(),
+                })
+            })
+            .collect();
+        return Output::ok(pretty(&json!({
+            "root": stack.root, "recommended_ids": recommended, "signals": signals, "packs": list,
+        })));
+    }
+    let mut lines = vec![
+        format!("Starter rule packs ({}):", stack.root),
+        format!("  auto-detected: {}", recommended.join(", ")),
+        String::new(),
+    ];
+    lines.extend(RULE_PACKS.iter().map(|p| {
+        let tag = if recommended.contains(&p.id) {
+            "[detected]"
+        } else {
+            "          "
+        };
+        format!(
+            "  {:<14} {:>2} rules  {tag}  {} — {}",
+            p.id,
+            p.rules.len(),
+            p.name,
+            p.summary
+        )
+    }));
+    lines.push(String::new());
+    lines.push("Install with: /reflector pack install <id|detected> [--memory]".to_owned());
+    Output::ok(lines.join("\n"))
+}
+
+fn install_to_memory(cmd: &Command) -> io::Result<Output> {
+    let id = cmd.arg(1);
+    if id.is_empty() {
+        return Ok(Output::usage("Usage: pack install <id|detected> [--memory]"));
+    }
+    let cwd = cmd.cwd();
+    let selected = match packs::select_packs(id, &cwd) {
+        Ok(selected) => selected,
+        Err(message) => return Ok(Output::usage(message)),
+    };
+    let result = packs::install_into_memory(cmd.store, &cwd, &selected)?;
+    Ok(Output::ok(installed_message(&selected, &result, "project memory")))
+}
+
+pub(super) fn installed_message(selected: &[&packs::RulePack], result: &packs::Installed, target: &str) -> String {
+    let ids: Vec<&str> = selected.iter().map(|p| p.id).collect();
+    let skipped = if result.skipped > 0 {
+        format!(" ({} skipped as duplicates)", result.skipped)
+    } else {
+        String::new()
+    };
+    format!(
+        "Installed {} rule(s) from {} into {target}{skipped}.",
+        result.added,
+        ids.join(", ")
+    )
+}
+
+fn show_analytics(cmd: &Command) -> Output {
+    let data = analytics::compute(cmd.store, &cmd.cwd());
+    let t = &data.totals;
+    if cmd.flags.json {
+        let hotspots: Vec<Value> = data
+            .hotspots
+            .iter()
+            .map(|h| json!({ "label": h.label, "type": h.kind, "count": h.count, "session_count": h.session_count }))
+            .collect();
+        let candidates: Vec<Value> = data
+            .promotion_candidates
+            .iter()
+            .map(|c| json!({ "session_id": c.session_id, "rule_id": c.rule_id, "applied": c.applied, "text": c.text }))
+            .collect();
+        return Output::ok(pretty(&json!({
+            "root": data.root,
+            "memory_enabled": cmd.store.load_config().memory == MemoryMode::Project,
+            "totals": {
+                "sessions": t.sessions, "turns": t.turns, "tool_calls": t.tool_calls, "failed_calls": t.failed_calls,
+                "mistakes": t.mistakes, "active_rules": t.active_rules, "proposed_rules": t.proposed_rules,
+                "proven_rules": t.proven_rules, "needs_revision": t.needs_revision, "learned_fixes": t.learned_fixes,
+                "reminders_fired": t.reminders_fired, "thrash_alerts": t.thrash_alerts,
+                "remembered_rules": t.remembered_rules, "failure_rate": t.failure_rate(),
+                "effectiveness_rate": t.effectiveness_rate(),
+            },
+            "by_type": data.by_type,
+            "hotspots": hotspots,
+            "promotion_candidates": candidates,
+        })));
+    }
+    let effectiveness = t
+        .effectiveness_rate()
+        .map_or_else(|| "not enough evaluated rules yet".to_owned(), |r| format!("{r}%"));
+    let mut lines = vec![
+        format!("Reflector cross-session analytics ({}):", data.root),
+        format!(
+            "  sessions {} · turns {} · tool calls {} ({}% failed) · mistakes {}",
+            t.sessions,
+            t.turns,
+            t.tool_calls,
+            t.failure_rate(),
+            t.mistakes
+        ),
+        format!(
+            "  active rules {} · proven {} · reminders {} · thrash pauses {} · learned fixes {}",
+            t.active_rules, t.proven_rules, t.reminders_fired, t.thrash_alerts, t.learned_fixes
+        ),
+        format!(
+            "  effectiveness: {effectiveness} · project memory: {} rule(s)",
+            t.remembered_rules
+        ),
+    ];
+    if !data.hotspots.is_empty() {
+        lines.push(String::new());
+        lines.push("Top failure hotspots:".to_owned());
+        lines.extend(data.hotspots.iter().map(|h| {
+            format!(
+                "  {:>3}x  {} ({} session{})",
+                h.count,
+                h.label,
+                h.session_count,
+                plural(h.session_count)
+            )
+        }));
+    }
+    if !data.promotion_candidates.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+            "Promotion candidates ({} proven rule(s) not yet in Project Memory):",
+            data.promotion_candidates.len()
+        ));
+        lines.extend(
+            data.promotion_candidates
+                .iter()
+                .take(5)
+                .map(|c| format!("  [{}/{}] {}", c.session_id, c.rule_id, c.text)),
+        );
+    }
+    Output::ok(lines.join("\n"))
+}

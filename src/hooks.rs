@@ -1,0 +1,751 @@
+//! Hook handlers for Claude Code and Codex. Each takes the parsed stdin payload and returns the
+//! JSON object to print, or nothing. A broken Reflector must never block the agent, so the binary
+//! swallows errors from here.
+
+use std::io::{self, Read, Seek, SeekFrom};
+
+use serde_json::{json, Map, Value};
+
+use crate::cli;
+use crate::detect::{
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, summarize_call,
+};
+use crate::engine::guard::{
+    check_thrash, confirm_attempts, drop_call, mark_call_failed, note_call, note_file_read, note_shell_read,
+    preflight_check, stale_edit_guard,
+};
+use crate::engine::messages::{
+    build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
+};
+use crate::engine::{
+    active_rules, add_rule, dismiss_pattern, mark_injected, note_applied, pattern_index, pending_patterns,
+    record_mistake, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, Event, RuleSource,
+};
+use crate::memory::{load_into_session, sync_session};
+use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
+use crate::text::{one_line, plural, redact, split_args, take_chars, truncate};
+
+const FULL_REFRESH_TURNS: i64 = 20;
+/// Claude Code caps injected context at 10,000 characters; stay well under it.
+const MAX_CONTEXT: usize = 9000;
+
+pub const HOOKS: &[&str] = &[
+    "session-start",
+    "user-prompt",
+    "pre-tool",
+    "post-tool",
+    "stop",
+    "subagent-start",
+    "subagent-stop",
+    "session-end",
+];
+
+struct Hook<'a> {
+    store: &'a Store,
+    input: &'a Value,
+    session_id: String,
+    cwd: String,
+    platform: &'a str,
+}
+
+impl Hook<'_> {
+    fn text(&self, key: &str) -> &str {
+        self.input.get(key).and_then(Value::as_str).unwrap_or("")
+    }
+
+    fn meta(&self) -> Meta {
+        Meta::new(&self.cwd, self.platform)
+    }
+
+    fn exists(&self) -> bool {
+        self.store.session_exists(&self.session_id)
+    }
+
+    fn update<T>(&self, work: impl FnOnce(&mut State) -> T) -> io::Result<T> {
+        self.store.update_state(&self.session_id, &self.meta(), work)
+    }
+
+    fn load(&self) -> State {
+        self.store.load_state(&self.session_id, &Meta::default())
+    }
+
+    fn settings(&self, state: &State) -> Config {
+        self.store.load_config().for_session(state)
+    }
+
+    /// Hooks fired inside a subagent carry `agent_id`. Its "prompts" come from the parent agent,
+    /// not the user, so they are never treated as corrections.
+    fn is_subagent(&self) -> bool {
+        !self.text("agent_id").is_empty()
+    }
+}
+
+pub fn cap_text(text: &str) -> String {
+    if text.chars().count() <= MAX_CONTEXT {
+        return text.to_owned();
+    }
+    format!(
+        "{}\n[Reflector] (truncated; run /reflector status for the rest)",
+        take_chars(text, MAX_CONTEXT - 80)
+    )
+}
+
+fn context(event: &str, text: &str, mut extra: Map<String, Value>) -> Option<Value> {
+    if !text.is_empty() {
+        extra.insert(
+            "hookSpecificOutput".to_owned(),
+            json!({ "hookEventName": event, "additionalContext": cap_text(text) }),
+        );
+    }
+    (!extra.is_empty()).then_some(Value::Object(extra))
+}
+
+// ---------------------------------------------------------------- SessionStart
+
+fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
+    let cfg = hook.store.load_config();
+    let source = match hook.text("source") {
+        "" => "startup",
+        s => s,
+    };
+    if source == "startup" {
+        hook.store.prune_sessions(cfg.ttl_hours);
+    }
+    if source == "clear" && hook.exists() {
+        hook.store.delete_state(&hook.session_id)?;
+    }
+    hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
+    let use_memory = cfg.memory == MemoryMode::Project;
+    if !hook.exists() && !use_memory {
+        return Ok(None);
+    }
+
+    // Resumed or compacted: the earlier injections may be gone from context, so restore them.
+    // With project memory on, rules that worked in earlier sessions are loaded first.
+    let (text, loaded) = hook.update(|state| {
+        let settings = cfg.for_session(state);
+        // Memory is best effort: a failure here must not lose the session's own rules.
+        let loaded = if use_memory {
+            load_into_session(hook.store, state, &hook.cwd, &cfg).unwrap_or(0)
+        } else {
+            0
+        };
+        let heading = if source == "compact" {
+            "Active rules (restored after compaction)"
+        } else if loaded > 0 && loaded == active_rules(state).count() {
+            "Rules remembered for this project from earlier sessions"
+        } else {
+            "Active rules for this session"
+        };
+        let mut parts = vec![rules_block(state, heading)];
+        for i in pending_patterns(state) {
+            parts.push(build_rule_request(state, &state.patterns[i], &settings));
+        }
+        mark_injected(state);
+        parts.retain(|p| !p.is_empty());
+        (parts.join("\n\n"), loaded)
+    })?;
+    let mut extra = Map::new();
+    if loaded > 0 {
+        let message = format!(
+            "Reflector: loaded {loaded} rule{} remembered for this project (/reflector memory)",
+            plural(loaded)
+        );
+        extra.insert("systemMessage".to_owned(), Value::String(message));
+    }
+    Ok(context("SessionStart", &text, extra))
+}
+
+// ---------------------------------------------------------------- UserPromptSubmit
+
+fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
+    if hook.is_subagent() {
+        return Ok(None);
+    }
+    let prompt = hook.text("prompt");
+
+    // Codex has no plugin slash commands, so "/reflector ..." or "$reflector ..." is handled here.
+    if hook.platform == "codex" {
+        let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
+        if let Some(g) = command.captures(prompt) {
+            let mut args = split_args(if g[1].trim().is_empty() { "status" } else { g[1] });
+            args.extend(["--session".to_owned(), hook.session_id.clone()]);
+            let ctx = cli::Context {
+                cwd: hook.cwd.clone(),
+                platform: hook.platform.to_owned(),
+                session_id: None,
+            };
+            let res = cli::run(hook.store, &args, &ctx);
+            hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
+            let text = format!(
+                "[Reflector] The user ran a Reflector command and it has already been executed. Show this output to the user exactly, in a code block, with no other commentary:\n\n{}",
+                res.out
+            );
+            return Ok(context("UserPromptSubmit", &text, Map::new()));
+        }
+    }
+
+    let text = hook.update(|state| on_prompt(hook, state, prompt))?;
+    hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
+    Ok(context("UserPromptSubmit", &text, Map::new()))
+}
+
+fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> String {
+    let cfg = hook.settings(state);
+    confirm_attempts(state, |_, _| true); // a new prompt means the previous turn's retries did not fail
+    let reply_before = if state.last_reply.turn == state.clock.turn {
+        state.last_reply.excerpt.clone()
+    } else {
+        String::new()
+    };
+    state.clock.turn += 1;
+    let turn = state.clock.turn;
+    let mut parts = Vec::new();
+
+    let detected = detect_correction(prompt);
+    state.last_prompt.turn = turn;
+    state.last_prompt.text = truncate(&redact(prompt), 600);
+    state.last_prompt.detected = detected.is_some();
+    if let Some(mut det) = detected {
+        det.context = reply_before;
+        let outcome = record_mistake(state, &det, &cfg);
+        if let Some(p) = outcome.pattern {
+            if outcome.warn {
+                parts.push(build_warning(state, &state.patterns[p], false));
+            }
+            let rule = state.patterns[p]
+                .rule_id
+                .as_deref()
+                .and_then(|id| rule_index(state, id));
+            match (outcome.event, rule) {
+                (Event::Threshold, _) => parts.push(build_rule_request(state, &state.patterns[p], &cfg)),
+                (Event::Revise, Some(r)) => {
+                    parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
+                }
+                (Event::Recurrence, Some(r)) => {
+                    parts.push(format!(
+                        "[Reflector] The user's correction repeats pattern {}, which rule {} should prevent. Re-read it and apply it now:\n  \"{}\"",
+                        state.patterns[p].id, state.rules[r].id, state.rules[r].text
+                    ));
+                    note_applied(state, r, false);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Re-ask for rules that were requested earlier but never written (at most twice).
+    let waiting: Vec<usize> = pending_patterns(state).collect();
+    for i in waiting {
+        let p = &mut state.patterns[i];
+        if p.requested_turn.unwrap_or(0) < turn && p.requests < 2 && cfg.mode != Mode::Off {
+            p.requests += 1;
+            p.requested_turn = Some(turn);
+            p.stop_nudged = false;
+            parts.push(build_rule_request(state, &state.patterns[i], &cfg));
+        }
+    }
+    for i in 0..state.rules.len() {
+        let r = &mut state.rules[i];
+        let due = r.status == RuleStatus::Active
+            && r.needs_revision
+            && r.revision_requested_turn.unwrap_or(0) < turn
+            && r.revision_requests < 2;
+        if due {
+            r.revision_requests += 1;
+            r.revision_requested_turn = Some(turn);
+            let pattern = state.rules[i]
+                .pattern_id
+                .as_deref()
+                .and_then(|id| pattern_index(state, id));
+            parts.push(build_revision_request(
+                state,
+                &state.rules[i],
+                pattern.map(|p| &state.patterns[p]),
+            ));
+        }
+    }
+
+    let changed = rules_hash(state) != state.injected.rules_hash;
+    let stale = active_rules(state).next().is_some() && turn - state.injected.turn >= FULL_REFRESH_TURNS;
+    if changed || stale {
+        parts.push(rules_block(
+            state,
+            if changed {
+                "Rules updated"
+            } else {
+                "Reminder of active rules"
+            },
+        ));
+        mark_injected(state);
+    } else {
+        let relevant = rules_relevant_to_prompt(state, prompt, 2);
+        if !relevant.is_empty() {
+            let listed: Vec<String> = relevant
+                .iter()
+                .map(|&i| format!("  {}. {}", state.rules[i].id, state.rules[i].text))
+                .collect();
+            parts.push(format!(
+                "[Reflector] Rules relevant to this request:\n{}",
+                listed.join("\n")
+            ));
+            for i in relevant {
+                note_applied(state, i, false);
+            }
+        }
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
+// ---------------------------------------------------------------- PreToolUse
+
+fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
+    if !hook.exists() {
+        return Ok(None);
+    }
+    let tool = hook.text("tool_name");
+    let tool_input = hook.input.get("tool_input").unwrap_or(&Value::Null);
+    let id = hook.text("tool_use_id");
+    let (text, blocked) = hook.update(|state| {
+        state.clock.tool_calls += 1;
+        let targets = call_targets(tool, tool_input);
+        let command = if targets.command.is_empty() {
+            String::new()
+        } else {
+            truncate(&one_line(&redact(&targets.command)), 200)
+        };
+        note_call(state, id, &targets, &summarize_call(tool, tool_input), &command);
+        if targets.reads {
+            note_file_read(state, &targets.files);
+        } else {
+            note_shell_read(state, &targets.command);
+        }
+        let cfg = hook.settings(state);
+        let mut parts = Vec::new();
+        let mut blocked = false;
+        let guard = preflight_check(state, &hash_input(tool, tool_input), &cfg)
+            .or_else(|| stale_edit_guard(state, tool, tool_input, &cfg));
+        if let Some(guard) = guard {
+            parts.push(guard.text);
+            let call = if id.is_empty() {
+                format!("call-{}", state.clock.tool_calls)
+            } else {
+                id.to_owned()
+            };
+            state.preflight_warned = Some(call);
+            blocked = guard.block;
+        }
+        if blocked {
+            drop_call(state);
+        } else if targets.changes {
+            state.last_write_call = state.clock.tool_calls;
+        }
+        if cfg.reminders {
+            for i in rules_for_tool_call(state, tool, tool_input, 2) {
+                note_applied(state, i, true);
+                let r = &state.rules[i];
+                parts.push(format!(
+                    "[Reflector] Rule {} applies to this {tool} call: \"{}\"",
+                    r.id, r.text
+                ));
+            }
+        }
+        (parts.join("\n\n"), blocked)
+    })?;
+    if blocked {
+        let reason = format!(
+            "{text}\n(Blocked by Reflector preflight=block. Change the call; the user can turn this off with /reflector preflight warn.)"
+        );
+        return Ok(Some(json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": cap_text(&reason),
+            }
+        })));
+    }
+    Ok(context("PreToolUse", &text, Map::new()))
+}
+
+// ---------------------------------------------------------------- PostToolUse / PostToolUseFailure
+
+fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
+    let id = hook.text("tool_use_id");
+    let Some(det) = detect_tool_failure(hook.input) else {
+        // Codex also reports successes: confirm a retry as the fix right away.
+        if !id.is_empty() && hook.exists() && hook.load().attempts.iter().any(|a| a.id == id) {
+            hook.update(|state| confirm_attempts(state, |_, a| a.id == id))?;
+        }
+        return Ok(None);
+    };
+    let text = hook.update(|state| {
+        if !id.is_empty() {
+            if state.seen_tool_use_ids.iter().any(|seen| seen == id) {
+                return String::new();
+            }
+            state.seen_tool_use_ids.push(id.to_owned());
+        }
+        mark_call_failed(state, id, hook.text("tool_name"));
+        let cfg = hook.settings(state);
+        let outcome = record_mistake(state, &det, &cfg);
+        // Preflight already told the agent before the call ran; don't repeat it after.
+        let identical = outcome.identical && (id.is_empty() || state.preflight_warned.as_deref() != Some(id));
+        let mut parts = Vec::new();
+        if let Some(p) = outcome.pattern {
+            let rule = state.patterns[p].rule_id.as_deref().and_then(|r| rule_index(state, r));
+            match (outcome.event, rule) {
+                (Event::Counted, _) if outcome.warn || identical => {
+                    parts.push(build_warning(state, &state.patterns[p], identical));
+                }
+                (Event::Threshold, _) => {
+                    let mut request = build_rule_request(state, &state.patterns[p], &cfg);
+                    if identical {
+                        let unwarned = Pattern {
+                            warned: false,
+                            status: PatternStatus::Pending,
+                            ..state.patterns[p].clone()
+                        };
+                        request = format!("{}\n\n{request}", build_warning(state, &unwarned, true));
+                    }
+                    parts.push(request);
+                }
+                (Event::Revise, Some(r)) => {
+                    parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
+                }
+                (Event::Recurrence, Some(r)) => {
+                    note_applied(state, r, true);
+                    parts.push(format!(
+                        "[Reflector] This failure repeats pattern {}, which rule {} is meant to prevent:\n  \"{}\"\nApply the rule before retrying.",
+                        state.patterns[p].id, state.rules[r].id, state.rules[r].text
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // No thrash message on top of a rule or revision request for this call.
+        if !matches!(outcome.event, Event::Threshold | Event::Revise) {
+            parts.extend(check_thrash(state, &cfg, id));
+        }
+        parts.retain(|p| !p.is_empty());
+        parts.join("\n\n")
+    })?;
+    let event = match hook.text("hook_event_name") {
+        "" => "PostToolUse",
+        name => name,
+    };
+    Ok(context(event, &text, Map::new()))
+}
+
+// ---------------------------------------------------------------- Stop
+
+/// The agent's last turn, for platforms that pass a transcript instead of the message.
+fn last_assistant_from_transcript(file: &str) -> String {
+    const TAIL: u64 = 512 * 1024;
+    let read = || -> io::Result<Vec<u8>> {
+        let mut handle = std::fs::File::open(file)?;
+        let size = handle.metadata()?.len();
+        handle.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
+        let mut buf = Vec::new();
+        handle.take(TAIL).read_to_end(&mut buf)?;
+        Ok(buf)
+    };
+    let Ok(buf) = read() else { return String::new() };
+    let mut texts: Vec<String> = Vec::new();
+    for line in String::from_utf8_lossy(&buf).lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let message = entry.get("message").filter(|m| m.is_object()).unwrap_or(&entry);
+        let role = message
+            .get("role")
+            .or_else(|| entry.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let parts: Vec<&Value> = message
+            .get("content")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        let of_type = |kind: &str| {
+            parts
+                .iter()
+                .any(|c| c.get("type").and_then(Value::as_str) == Some(kind))
+        };
+        if role == "assistant" {
+            let text = match message.get("content").and_then(Value::as_str) {
+                Some(s) => s.to_owned(),
+                None => parts
+                    .iter()
+                    .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|c| c.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            texts.push(text);
+        } else if role == "user" && !of_type("tool_result") {
+            break;
+        }
+    }
+    texts.reverse();
+    texts.join("\n")
+}
+
+/// Saves the rule lines and dismissals of a reply. Returns what was saved and what was rejected.
+fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -> (Vec<String>, Vec<String>) {
+    let from = if subagent { " (from subagent)" } else { "" };
+    let (mut saved, mut problems) = (Vec::new(), Vec::new());
+    for id in &reply.dismissals {
+        if let Some(p) = dismiss_pattern(state, id) {
+            saved.push(format!("pattern {} dismissed", state.patterns[p].id));
+        }
+    }
+    for (pattern, text) in &reply.adds {
+        let pid = pattern.clone().or_else(|| {
+            // A line without a pattern id belongs to the most recent request.
+            pending_patterns(state)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .max_by_key(|&i| state.patterns[i].requested_turn)
+                .map(|i| state.patterns[i].id.clone())
+        });
+        let known = pid.as_deref().and_then(|id| pattern_index(state, id));
+        if known
+            .is_some_and(|i| state.patterns[i].status == PatternStatus::Ruled && state.patterns[i].rule_id.is_some())
+        {
+            continue; // already saved (for example the line was repeated)
+        }
+        match add_rule(state, text, pid.as_deref(), RuleSource::Auto, cfg) {
+            Ok(res) => {
+                let how = if res.rule.status == RuleStatus::Proposed && !subagent {
+                    format!("proposed (approve with /reflector approve {})", res.rule.id)
+                } else {
+                    res.rule.status.to_string()
+                };
+                let length = if subagent { 120 } else { 140 };
+                saved.push(format!(
+                    "{} {how}{from}: {}",
+                    res.rule.id,
+                    truncate(&res.rule.text, length)
+                ));
+            }
+            Err(errors) => problems.push(format!(
+                "[{}] \"{}\": {}",
+                pid.as_deref().unwrap_or("rule"),
+                truncate(text, 160),
+                errors.join(" ")
+            )),
+        }
+    }
+    for (id, text) in &reply.revisions {
+        match revise_rule(state, id, text) {
+            Ok(res) if subagent => saved.push(format!("{} revised{from}", res.rule.id)),
+            Ok(res) => saved.push(format!("{} revised: {}", res.rule.id, truncate(&res.rule.text, 140))),
+            Err(errors) => problems.push(format!("[{id}] \"{}\": {}", truncate(text, 160), errors.join(" "))),
+        }
+    }
+    (saved, problems)
+}
+
+fn stop(hook: &Hook) -> io::Result<Option<Value>> {
+    if hook.is_subagent() {
+        return subagent_stop(hook);
+    }
+    if !hook.exists() {
+        return Ok(None);
+    }
+    let message = match hook.input.get("last_assistant_message").filter(|m| !m.is_null()) {
+        Some(m) => m.as_str().unwrap_or("").to_owned(),
+        None => match hook.text("transcript_path") {
+            "" => String::new(),
+            path => last_assistant_from_transcript(path),
+        },
+    };
+    let already_continued = hook.input.get("stop_hook_active") == Some(&Value::Bool(true));
+    hook.update(|state| on_stop(hook, state, &message, already_continued))
+}
+
+fn on_stop(hook: &Hook, state: &mut State, message: &str, already_continued: bool) -> Option<Value> {
+    let cfg = hook.settings(state);
+    let turn = state.clock.turn;
+    confirm_attempts(state, |_, _| true);
+    let reply = parse_agent_reply(message);
+    // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
+    let plain = message
+        .lines()
+        .filter(|l| !re!(r"(?i)(adding|proposing|revising) rule|reflector:").is_match(l))
+        .collect::<Vec<_>>()
+        .join(" ");
+    state.last_reply.turn = turn;
+    state.last_reply.excerpt = truncate(&one_line(&redact(&plain)), 200);
+    let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
+
+    // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
+    if state.last_prompt.turn == turn && !state.last_prompt.detected {
+        if let Some(ack) = detect_acknowledgement(message, &state.last_prompt.text) {
+            state.last_prompt.detected = true;
+            record_mistake(state, &ack, &cfg);
+        }
+    }
+    if cfg.memory == MemoryMode::Project {
+        // Best effort: memory must not break the end of a turn.
+        saved.extend(sync_session(hook.store, state, &hook.cwd, &cfg).unwrap_or_default());
+    }
+
+    let mut out = Map::new();
+    let final_stop = already_continued || cfg.mode == Mode::Off;
+    let mut notes = saved;
+    if !problems.is_empty() && final_stop {
+        notes.push(format!(
+            "could not save {} rule(s); see /reflector status",
+            problems.len()
+        ));
+    }
+    if !notes.is_empty() {
+        out.insert(
+            "systemMessage".to_owned(),
+            Value::String(format!("Reflector: {}", notes.join(" | "))),
+        );
+    }
+    if !final_stop {
+        let reasons = nudges(state, &problems, turn, &cfg);
+        if !reasons.is_empty() {
+            let reason = format!(
+                "{}\n\nKeep this short: one or two sentences plus the rule line, then stop.",
+                reasons.join("\n\n")
+            );
+            out.insert("decision".to_owned(), Value::String("block".to_owned()));
+            out.insert("reason".to_owned(), Value::String(reason));
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
+/// Asks once per request if the agent ended the turn without writing the rule it was asked for.
+fn nudges(state: &mut State, problems: &[String], turn: i64, cfg: &Config) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if !problems.is_empty() {
+        let listed: Vec<String> = problems.iter().map(|p| format!("  - {p}")).collect();
+        reasons.push(format!(
+            "Reflector could not save these rules:\n{}\nFix them and repeat the line in the same format: \"Adding rule [pN]: \\\"When <situation>, always <guidance> because <rationale>.\\\"\"",
+            listed.join("\n")
+        ));
+    }
+    let ignored: Vec<usize> = pending_patterns(state)
+        .filter(|&i| state.patterns[i].requested_turn == Some(turn) && !state.patterns[i].stop_nudged)
+        .collect();
+    for &i in &ignored {
+        state.patterns[i].stop_nudged = true;
+    }
+    reasons.extend(
+        ignored
+            .iter()
+            .map(|&i| build_rule_request(state, &state.patterns[i], cfg)),
+    );
+    for i in 0..state.rules.len() {
+        let r = &mut state.rules[i];
+        let due = r.status == RuleStatus::Active
+            && r.needs_revision
+            && r.revision_requested_turn == Some(turn)
+            && !r.revision_nudged;
+        if due {
+            r.revision_nudged = true;
+            let pattern = state.rules[i]
+                .pattern_id
+                .as_deref()
+                .and_then(|id| pattern_index(state, id));
+            reasons.push(build_revision_request(
+                state,
+                &state.rules[i],
+                pattern.map(|p| &state.patterns[p]),
+            ));
+        }
+    }
+    reasons
+}
+
+// ---------------------------------------------------------------- Subagents
+
+/// Subagents start without the parent's context, so hand them the active rules.
+fn subagent_start(hook: &Hook) -> io::Result<Option<Value>> {
+    if !hook.exists() {
+        return Ok(None);
+    }
+    let block = rules_block(&hook.load(), "Rules learned earlier in this session");
+    if block.is_empty() {
+        return Ok(None);
+    }
+    let text = format!("{block}\nIf Reflector asks you for a rule, put the rule line in your final report so the parent session saves it.");
+    Ok(context("SubagentStart", &text, Map::new()))
+}
+
+/// Rule lines a subagent wrote in its final report are saved; subagents are never blocked.
+fn subagent_stop(hook: &Hook) -> io::Result<Option<Value>> {
+    if !hook.exists() {
+        return Ok(None);
+    }
+    let reply = parse_agent_reply(hook.text("last_assistant_message"));
+    if reply.is_empty() {
+        return Ok(None);
+    }
+    let saved = hook.update(|state| {
+        let cfg = hook.settings(state);
+        apply_reply(state, &reply, &cfg, true).0
+    })?;
+    Ok((!saved.is_empty()).then(|| json!({ "systemMessage": format!("Reflector: {}", saved.join(" | ")) })))
+}
+
+// ---------------------------------------------------------------- SessionEnd
+
+/// `/clear` and logout end the conversation; other exits keep state so resume restores the rules.
+fn session_end(hook: &Hook) -> io::Result<Option<Value>> {
+    if matches!(hook.text("reason"), "clear" | "logout") {
+        hook.store.delete_state(&hook.session_id)?;
+    }
+    Ok(None)
+}
+
+pub fn run_hook(store: &Store, name: &str, input: &Value, platform: &str) -> io::Result<Option<Value>> {
+    let handler = match name {
+        "session-start" => session_start,
+        "user-prompt" => user_prompt,
+        "pre-tool" => pre_tool,
+        "post-tool" => post_tool,
+        "stop" => stop,
+        "subagent-start" => subagent_start,
+        "subagent-stop" => subagent_stop,
+        "session-end" => session_end,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("unknown hook \"{name}\""),
+            ))
+        }
+    };
+    let session_id = match input.get("session_id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    if session_id.trim().is_empty() {
+        return Ok(None);
+    }
+    handler(&Hook {
+        store,
+        input,
+        session_id,
+        cwd: input.get("cwd").and_then(Value::as_str).unwrap_or("").to_owned(),
+        platform,
+    })
+}
+
+pub fn detect_platform(flag: Option<&str>) -> String {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    match flag.filter(|f| !f.is_empty()) {
+        Some(f) => f.to_owned(),
+        None if set("PLUGIN_ROOT") && !set("CLAUDECODE") => "codex".to_owned(),
+        None if set("CLAUDE_PLUGIN_ROOT") || set("CLAUDECODE") => "claude".to_owned(),
+        None => "unknown".to_owned(),
+    }
+}

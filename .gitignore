@@ -1,7 +1,6 @@
 # Environment files & local secrets
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.p12
@@ -9,12 +8,10 @@
 *credentials*.json
 *service-account*.json
 
-# Dependencies & logs
-node_modules/
-npm-debug.log*
+# Build output and logs
 *.log
 
 # Temporary browser & editor artifacts
-.playwright-cli/
 .DS_Store
 Thumbs.db
+target/
