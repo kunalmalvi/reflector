@@ -152,7 +152,7 @@ pub fn compute(store: &Store, cwd: &str) -> Analytics {
             session_count: sessions.len(),
         })
         .collect();
-    hotspots.sort_by(|a, b| b.count.cmp(&a.count));
+    hotspots.sort_by_key(|h| std::cmp::Reverse(h.count));
     hotspots.truncate(6);
     candidates.truncate(8);
     Analytics {

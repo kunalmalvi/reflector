@@ -28,7 +28,7 @@ always Read the file first and copy old_string from that output because edits fr
 with 'String to replace not found'."
 ```
 
-By default, rules apply only to the current conversation. With [project memory](#project-memory-opt-in) turned on, rules that proved themselves carry over to later sessions in the same project. Reflector needs no network access, no API key and no npm dependencies, only Node.js 18 or newer.
+By default, rules apply only to the current conversation. With [project memory](#project-memory-opt-in) turned on, rules that proved themselves carry over to later sessions in the same project. Reflector is a single native program written in Rust. It needs no network access, no API key and no language runtime.
 
 ## How it works
 
@@ -60,7 +60,15 @@ Details: [mistake classification](skills/reflector/references/mistake-classifica
 
 ## Install
 
-Requires Node.js 18 or newer on the `PATH` the agent uses.
+The plugin ships prebuilt binaries in [`dist/`](dist), so there is nothing to compile.
+
+| Platform | Architectures |
+|---|---|
+| Linux (static, any distribution) | x86_64, arm64 |
+| macOS 11 or newer | Apple silicon, Intel |
+| Windows 10 or newer | x86_64 (also runs on arm64 through emulation) |
+
+On Windows, Claude Code runs the hooks through Git Bash, so [Git for Windows](https://git-scm.com/download/win) is required there.
 
 ### Claude Code
 
@@ -71,7 +79,7 @@ Requires Node.js 18 or newer on the `PATH` the agent uses.
 
 Restart Claude Code, then run `/reflector selftest` to confirm everything works. To work from a local checkout instead, run `claude --plugin-dir /path/to/your/checkout`.
 
-Saving a rule needs no tool call, because the rule is read from the reply. The slash command runs `node` and is pre-approved through its `allowed-tools`.
+Saving a rule needs no tool call, because the rule is read from the reply.
 
 ### Codex
 
@@ -82,9 +90,13 @@ codex plugin add reflector@reflector
 
 Start a new session, open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks without any message. Then type `/reflector doctor` as a prompt to confirm that the hooks are running, and `/reflector selftest codex` to check the full flow.
 
+### Upgrading from 0.x
+
+Update the plugin and restart the agent. Settings, session files and project memory in the state directory are read as they are. Codex asks you to trust the hooks again because their commands changed. Node.js is no longer used, and the web console is gone.
+
 ## Commands
 
-Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plugin has a `reflector` command). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. Anywhere: `node scripts/reflector.mjs <command>`.
+Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plugin has a `reflector` command). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. From a terminal: `dist/reflector <command>` in the plugin directory.
 
 | Command | Description |
 |---|---|
@@ -119,27 +131,8 @@ Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plug
 | `audit` | Show the project's sync state and guardrail settings |
 | `packs` / `pack install <id\|detected> [--memory]` | List or install the bundled starter rules for the stacks found in the repository |
 | `analytics` | Totals, rule effectiveness and failure hotspots across this project's sessions |
-| `console [--port N]` | Start the [web console](#web-console) (run in a terminal) |
 
 `mode` and `threshold` apply to the current session. Add `--global` to change the default instead.
-
-## Web console
-
-A browser view of the sessions recorded for one project: rules, mistake patterns, learned fixes, what Reflector told the agent, project memory and settings. Run it in a terminal from your project directory, using the path to your Reflector checkout or plugin install:
-
-```bash
-node /path/to/reflector/scripts/reflector.mjs console            # --port N, --project DIR
-```
-
-Open the printed URL. It contains an access token that changes on every start. The console shows only real sessions, so it is empty until an agent with the plugin has run in that project.
-
-Rules added here are injected into the live agent, so:
-
-- The server listens on `127.0.0.1` only.
-- Every API call except `/api/health` needs the token, sent as a header. A website you visit cannot send it.
-- Traffic is plain HTTP. Do not expose the console to a network. For remote access use an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 host`).
-
-`REFLECTOR_CONSOLE_HOST` changes the listening address and `REFLECTOR_CONSOLE_TOKEN` fixes the token. Both are for containers that sit behind their own TLS and authentication. The console refuses to be embedded in a frame.
 
 ## Project memory (opt-in)
 
@@ -185,50 +178,48 @@ Global defaults live in `config.json` in the state directory. Change them with t
 ## Privacy and limits
 
 - **Session-only unless you opt in.** State is one JSON file per conversation. `/clear` deletes it. Other exits keep it so `--resume` restores the rules. Files are pruned after `ttl_hours`. Nothing is sent anywhere.
-- Each session file also keeps the last 50 messages Reflector showed the agent, for the console's activity view.
 - Mistake logs keep truncated prompt and error snippets. Obvious credentials are redacted before they are written: API keys, GitHub and Slack tokens, JWTs, PEM private keys, passwords in URLs, and values of variables such as `AWS_SECRET_ACCESS_KEY=` or `password:`. Files are created with mode `0600`.
 - Unreadable session files are moved aside as `*.corrupt-<timestamp>` rather than overwritten. Files from older versions are migrated on load.
 - Detection is deterministic pattern matching, so it misses corrections phrased without correction language. Use `reflector record` for those, and `dismiss` for false positives.
 - An acknowledgement is only read from the opening of the reply (the first 240 characters), so "you're right that X is faster" later in an answer does not count. It still needs the threshold's worth of occurrences before a rule is requested.
 - A retry counts as a fix only if no failure arrives for it. On Claude Code that is confirmed at the end of the turn or 4 calls later. On Codex, the success event confirms it right away.
 - On Codex, shell output arrives without an exit code, so failures are recognised by error signatures. Output from read-only commands such as `grep` and `cat` is ignored unless it shows "command not found" or "no such file".
-- Each hook spawns `node` once, which takes about 60 ms.
+- Each hook starts the binary once, which takes about 5 ms on Linux.
+- Pattern matching runs in time proportional to the input, and only the start and end of very large tool output are read.
 
 ## Repository layout
 
 ```
-.claude-plugin/plugin.json        Claude Code manifest
-.claude-plugin/marketplace.json   Marketplace entry (also read by Codex)
-.codex-plugin/plugin.json         Codex manifest (skills + hooks/codex-hooks.json)
-assets/                           Icons
-commands/reflector.md             /reflector slash command (Claude Code)
-hooks/hooks.json                  Claude Code hooks (auto-loaded)
-hooks/codex-hooks.json            Codex hooks
-scripts/reflector.mjs             Entry point: `hook <event>` or CLI commands
-scripts/lib/detect.mjs            Tool-failure and correction detection
-scripts/lib/engine.mjs            Patterns, thresholds, rules, injection text
-scripts/lib/rules.mjs             Rule parsing and validation
-scripts/lib/state.mjs             State directory, locking, config
-scripts/lib/cli.mjs               CLI commands
-scripts/lib/hooks.mjs             Hook handlers
-scripts/lib/memory.mjs            Opt-in project memory
-scripts/lib/selftest.mjs          `reflector selftest`
-scripts/lib/sync.mjs              CLAUDE.md / AGENTS.md sync, import, verify and audit
-scripts/lib/packs.mjs             Starter rule packs
-scripts/lib/analytics.mjs         Per-project totals across sessions
-server.mjs, web/                  Web console
-scripts/check-syntax.mjs          Syntax, manifest and version checks
-tests/                            node:test suite (npm test)
-.github/workflows/ci.yml          CI: Node 18/20/22 on Linux, Node 22 on Windows and macOS
-skills/reflector/                 Skill instructions and references
-docs/brainstorms/                 Original requirements
+.claude-plugin/          Claude Code manifest and marketplace entry (also read by Codex)
+.codex-plugin/           Codex manifest
+hooks/hooks.json         Claude Code hooks
+hooks/codex-hooks.json   Codex hooks
+commands/reflector.md    /reflector slash command (Claude Code)
+skills/reflector/        Skill instructions and references
+dist/                    Launcher script and the prebuilt binaries, with checksums
+src/                     The program (see CLAUDE.md for the modules)
+tests/                   Rust tests; tests/e2e/ drives real Claude Code and Codex
+scripts/                 smoke.py (runs the manifest hook commands), vendor.sh (updates dist/)
+.github/workflows/ci.yml Tests on Linux, macOS and Windows, builds and checks the binaries
 ```
+
+## Building from source
+
+Needs Rust 1.85 or newer.
+
+```bash
+cargo test
+cargo build --release      # target/release/reflector
+python3 scripts/smoke.py   # runs the hook commands of both manifests
+```
+
+`dist/reflector` falls back to `target/release/reflector` when there is no prebuilt binary for your platform.
 
 ## Contributing
 
 1. Fork the repository and create a feature branch.
 2. Make your change. See [CLAUDE.md](CLAUDE.md) for the architecture and how to test hooks by hand.
-3. Run `npm run check && npm test && npm run selftest`. There are no dependencies to install.
+3. Run `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test`.
 4. Update the docs, then open a pull request.
 
 ## License
