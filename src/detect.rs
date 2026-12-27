@@ -273,6 +273,10 @@ fn is_run_command(head: &str) -> bool {
             || exe.ends_with('x'))
 }
 
+/// PowerShell's error records, for agents that run commands in it on Windows.
+const POWERSHELL_SIGNALS: &str =
+    r"(?i)cannot find path '[^'\r\n]*' because it does not exist|FullyQualifiedErrorId\s*:|CategoryInfo\s*:\s*\w+:";
+
 /// Error signatures for shell output that arrives without an exit code (Codex).
 static TEXT_FAILURE_SIGNALS: LazyLock<Vec<Re>> = LazyLock::new(|| {
     [
@@ -292,6 +296,7 @@ static TEXT_FAILURE_SIGNALS: LazyLock<Vec<Re>> = LazyLock::new(|| {
         r"(?i)apply_patch verification failed|failed to find expected lines|patch (rejected|failed)",
         r"(?-u:\b)(EADDRINUSE|ECONNREFUSED|ENOTFOUND|ERESOLVE|SQLITE_BUSY)(?-u:\b)",
         r#"(?i)CONFLICT \([^)]+\):|Cannot connect to the Docker daemon|relation "[^"]+" does not exist"#,
+        POWERSHELL_SIGNALS,
     ]
     .iter()
     .map(|p| Re::new(p))
@@ -370,7 +375,8 @@ fn extract_failure(input: &Value) -> Option<String> {
                 let start = sample.split('\n').take(5).collect::<Vec<_>>().join("\n");
                 let hard =
                     re!(r"(?im)command not found|is not recognized as|no such file or directory|^fatal: |ENOENT");
-                return hard.is_match(&start).then_some(sample);
+                let powershell = re!(POWERSHELL_SIGNALS).is_match(&start);
+                return (hard.is_match(&start) || powershell).then_some(sample);
             }
             TEXT_FAILURE_SIGNALS
                 .iter()
@@ -488,7 +494,7 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
             return (Code, subtype);
         }
         let missing = has(re!(
-            r"no such file or directory|cannot find the path|enoent|does not exist"
+            r"no such file or directory|cannot find (the )?path|enoent|does not exist"
         ));
         return (ToolUsage, if missing { "wrong_path" } else { "failed_command" });
     }

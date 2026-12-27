@@ -9,5 +9,6 @@
   "homepage": "https://github.com/kunalmalvi/reflector",
   "repository": "https://github.com/kunalmalvi/reflector",
   "license": "MIT",
+  "icon": "./assets/app-icon.png",
   "keywords": ["agent", "learning", "self-improvement", "mistake-tracking", "hooks", "rules"]
 }

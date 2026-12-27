@@ -22,6 +22,7 @@ Reflector is rewritten in Rust. Behaviour was compared with 0.6.0 by running bot
 - Hooks could lose updates on Windows when many ran at once.
 - A killed hook could delay the next ones for 3 seconds.
 - A failing command with no output was described as "exit code undefined".
+- PowerShell errors were not recognised as failures.
 - `analytics` hotspots did not name the tool.
 
 ## 0.6.0

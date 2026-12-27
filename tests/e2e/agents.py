@@ -268,7 +268,10 @@ def main(agent):
         print("ok  " if passed else "FAIL", name)
     if not all(checks.values()):
         for state in states:
-            print(json.dumps({k: state.get(k) for k in ("platform", "mistakes", "patterns", "rules")})[:4000])
+            print(json.dumps({k: state.get(k) for k in ("platform", "recent_calls", "mistakes", "rules")})[:4000])
+        outputs = [item for r in REQUESTS for item in r.get("input", []) if item.get("type") == "function_call_output"]
+        for item in outputs[-3:]:
+            print("tool output the agent reported:", json.dumps(item)[:1500])
         sys.exit(f"FAIL {agent}: {len(REQUESTS)} model requests")
     print(f"{agent}: all checks passed with {len(REQUESTS)} model requests")
 

@@ -142,6 +142,22 @@ fn reads_codex_failures_from_plain_output() {
 }
 
 #[test]
+fn reads_powershell_failures() {
+    let windows_powershell = "ls : Cannot find path 'C:\\missing' because it does not exist.\nAt line:1 char:1\n+ ls C:\\missing\n    + CategoryInfo          : ObjectNotFound: (C:\\missing:String) [Get-ChildItem], ItemNotFoundException\n    + FullyQualifiedErrorId : PathNotFound";
+    let pwsh = "Get-ChildItem: Cannot find path 'D:\\missing' because it does not exist.";
+    for output in [windows_powershell, pwsh] {
+        let found = shell("ls missing", "tool_response", output).expect(output);
+        assert_eq!(
+            (found.kind.as_str(), found.subtype.as_str()),
+            ("tool_usage", "wrong_path"),
+            "{output}"
+        );
+    }
+    let denied = "Remove-Item: Access denied\n    + FullyQualifiedErrorId : RemoveFileSystemItemUnAuthorizedAccess";
+    assert!(shell("Remove-Item x", "tool_response", denied).is_some());
+}
+
+#[test]
 fn detects_corrections_by_type() {
     for (prompt, kind) in [
         ("No, it's Ruby, not Python.", "reasoning"),
