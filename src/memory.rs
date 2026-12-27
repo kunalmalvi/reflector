@@ -1,0 +1,293 @@
+//! Opt-in project memory: rules that proved themselves in one session are kept for the project and
+//! loaded into later sessions. Off unless `memory` is `project`.
+//!
+//! `<state dir>/projects/<hash>.json` holds only rule text and counters, never mistake logs. A
+//! remembered rule that fails in two sessions is dropped, and so is one not applied for
+//! `memory_ttl_days`.
+
+use std::io;
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::engine::{verdict, Verdict};
+use crate::json::Field;
+use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
+use crate::state::{
+    quarantine_if_corrupt, read_json_object, resolve, with_lock, write_json_atomic, Config, Rule, RuleStatus, State,
+    Store,
+};
+use crate::text::{ms_from_iso, now_iso, now_ms, redact, sha256_hex};
+
+record!(
+    pub struct MemoryRule {
+        id: String,
+        text: String,
+        created_at: String,
+        updated_at: String,
+        last_applied_at: String,
+        sessions: i64,
+        recurrences: i64,
+        strikes: i64,
+        reason: String,
+        origin_session: String,
+    }
+);
+
+record!(
+    pub struct Memory {
+    version: i64 = 1,
+    root: String,
+    next_id: i64 = 1,
+    rules: Vec<MemoryRule>,
+}
+);
+
+/// The project a session belongs to: the nearest directory with `.git`, else the directory itself.
+pub fn project_root(cwd: &str) -> PathBuf {
+    let start = resolve(if cwd.is_empty() { "." } else { cwd });
+    start
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map_or_else(|| start.clone(), PathBuf::from)
+}
+
+/// Whether two working directories belong to the same project, seeing through symlinks.
+pub fn same_project(a: &str, b: &str) -> bool {
+    let real = |cwd: &str| {
+        let root = project_root(cwd);
+        std::fs::canonicalize(&root).unwrap_or(root)
+    };
+    !a.is_empty() && !b.is_empty() && real(a) == real(b)
+}
+
+fn memory_file(store: &Store, root: &str) -> PathBuf {
+    let hash = sha256_hex(root.as_bytes());
+    store.dir.join("projects").join(format!("{}.json", &hash[..16]))
+}
+
+fn read(file: &std::path::Path, root: &str) -> Memory {
+    read_json_object(file)
+        .map(Value::Object)
+        .filter(|v| v.get("rules").is_some_and(Value::is_array))
+        .and_then(|v| Memory::decode(&v))
+        .unwrap_or_else(|| Memory {
+            root: root.to_owned(),
+            ..Memory::default()
+        })
+}
+
+pub fn load_memory(store: &Store, cwd: &str) -> Memory {
+    let root = project_root(cwd).to_string_lossy().into_owned();
+    read(&memory_file(store, &root), &root)
+}
+
+pub fn update_memory<T>(store: &Store, cwd: &str, work: impl FnOnce(&mut Memory) -> T) -> io::Result<T> {
+    let root = project_root(cwd).to_string_lossy().into_owned();
+    let file = memory_file(store, &root);
+    with_lock(&file, || {
+        quarantine_if_corrupt(&file, |v| v.get("rules").is_some_and(Value::is_array));
+        let mut data = read(&file, &root);
+        let result = work(&mut data);
+        write_json_atomic(&file, &data.encode())?;
+        Ok(result)
+    })
+}
+
+fn last_used(rule: &MemoryRule) -> Option<i64> {
+    [&rule.last_applied_at, &rule.updated_at, &rule.created_at]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .and_then(|s| ms_from_iso(s))
+}
+
+/// Drops rules that have not been applied for `memory_ttl_days`, and keeps at most `memory_max`
+/// (the least recently used go).
+fn prune(data: &mut Memory, cfg: &Config) {
+    let now = now_ms();
+    let ttl = cfg.memory_ttl_days.saturating_mul(86_400_000);
+    data.rules.retain(|k| now - last_used(k).unwrap_or(now) <= ttl);
+    let max = usize::try_from(cfg.memory_max).unwrap_or(0);
+    if data.rules.len() > max {
+        data.rules.sort_by_key(|k| std::cmp::Reverse(last_used(k)));
+        data.rules.truncate(max);
+    }
+}
+
+/// What to keep for a project.
+pub struct Remember<'a> {
+    pub text: &'a str,
+    pub memory_id: Option<&'a str>,
+    pub session_id: &'a str,
+    pub reason: &'a str,
+}
+
+pub enum Remembered {
+    Created(MemoryRule),
+    /// The project already had it.
+    Kept(MemoryRule),
+    Rejected(Vec<String>),
+}
+
+pub fn remember_rule(store: &Store, cwd: &str, rule: &Remember, cfg: &Config) -> io::Result<Remembered> {
+    update_memory(store, cwd, |data| {
+        let now = now_iso();
+        let text = redact(rule.text);
+        let mut index = rule.memory_id.and_then(|id| data.rules.iter().position(|x| x.id == id));
+        if index.is_none() {
+            let existing: Vec<Existing> = data
+                .rules
+                .iter()
+                .map(|x| Existing {
+                    id: &x.id,
+                    text: &x.text,
+                })
+                .collect();
+            let check = validate_rule(&text, &existing, None);
+            match &check.conflict {
+                Some((ConflictKind::Duplicate, id)) => index = data.rules.iter().position(|x| &x.id == id),
+                _ if !check.ok() => return Remembered::Rejected(check.errors),
+                _ => {}
+            }
+        }
+        let created = index.is_none();
+        let index = index.unwrap_or_else(|| {
+            let id = format!("k{}", data.next_id);
+            data.next_id += 1;
+            data.rules.push(MemoryRule {
+                id,
+                text,
+                created_at: now.clone(),
+                reason: rule.reason.to_owned(),
+                origin_session: rule.session_id.to_owned(),
+                ..MemoryRule::default()
+            });
+            data.rules.len() - 1
+        });
+        data.rules[index].updated_at = now.clone();
+        data.rules[index].last_applied_at = now;
+        let kept = data.rules[index].clone();
+        prune(data, cfg);
+        if created {
+            Remembered::Created(kept)
+        } else {
+            Remembered::Kept(kept)
+        }
+    })
+}
+
+/// Removes one remembered rule, or `all`. Returns how many were removed.
+pub fn forget_rule(store: &Store, cwd: &str, id: &str) -> io::Result<usize> {
+    update_memory(store, cwd, |data| {
+        let before = data.rules.len();
+        data.rules.retain(|k| id != "all" && k.id != id);
+        before - data.rules.len()
+    })
+}
+
+/// Copies remembered rules into a session (idempotent). Returns how many were added.
+pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<usize> {
+    update_memory(store, cwd, |data| {
+        prune(data, cfg);
+        let mut added = 0;
+        for k in &mut data.rules {
+            if state.rules.iter().any(|r| r.memory_id.as_deref() == Some(&k.id)) {
+                continue;
+            }
+            let Some(parsed) = parse_rule(&k.text) else { continue };
+            let rule = Rule {
+                id: state.next_id('r'),
+                status: RuleStatus::Active,
+                source: "memory".to_owned(),
+                memory_id: Some(k.id.clone()),
+                triggers: rule_triggers(&parsed, None),
+                text: parsed.text,
+                created_turn: state.clock.turn,
+                created_call: state.clock.tool_calls,
+                created_at: now_iso(),
+                ..Rule::default()
+            };
+            state.rules.push(rule);
+            added += 1;
+            k.sessions += 1;
+        }
+        added
+    })
+}
+
+/// End-of-turn bookkeeping for a session that uses memory: keep rules that worked, record use, and
+/// strike remembered rules that failed. Returns notes for the user.
+pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let promote: Vec<usize> = state
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
+        .filter(|(_, r)| verdict(state, r) == Verdict::Worked && (r.baseline >= 2 || r.source == "user" || r.remember))
+        .map(|(i, _)| i)
+        .collect();
+    for i in promote {
+        let r = &state.rules[i];
+        let candidate = Remember {
+            text: &r.text,
+            memory_id: None,
+            session_id: &state.session_id,
+            reason: "proven",
+        };
+        let (kept, created) = match remember_rule(store, cwd, &candidate, cfg)? {
+            Remembered::Created(k) => (k, true),
+            Remembered::Kept(k) => (k, false),
+            Remembered::Rejected(_) => continue,
+        };
+        if created {
+            notes.push(format!(
+                "remembered {} for this project as {}",
+                state.rules[i].id, kept.id
+            ));
+        }
+        state.rules[i].memory_id = Some(kept.id);
+    }
+    if state.rules.iter().all(|r| r.memory_id.is_none()) {
+        return Ok(notes);
+    }
+    let turn = state.clock.turn;
+    update_memory(store, cwd, |data| {
+        let now = now_iso();
+        for r in &mut state.rules {
+            let Some(id) = r.memory_id.clone() else { continue };
+            let Some(index) = data.rules.iter().position(|x| x.id == id) else {
+                continue;
+            };
+            let k = &mut data.rules[index];
+            if r.applied > r.memory_applied_synced {
+                k.last_applied_at = now.clone();
+                r.memory_applied_synced = r.applied;
+            }
+            if r.revised_text_pending {
+                k.text = redact(&r.text);
+                k.strikes = 0;
+                k.updated_at = now.clone();
+                r.revised_text_pending = false;
+                notes.push(format!("updated remembered rule {}", k.id));
+            }
+            let new_recurrences = r.recurrences - r.memory_recurrences_synced;
+            if new_recurrences > 0 {
+                k.recurrences += new_recurrences;
+                r.memory_recurrences_synced = r.recurrences;
+            }
+            // Strike only once the agent had a turn to revise it and did not.
+            let asked = r.revision_first_turn.or(r.revision_requested_turn).unwrap_or(turn);
+            if r.needs_revision && !r.memory_struck && asked < turn {
+                r.memory_struck = true;
+                k.strikes += 1;
+                if k.strikes >= 2 {
+                    notes.push(format!("dropped remembered rule {id}: it failed in 2 sessions"));
+                    data.rules.remove(index);
+                    r.memory_id = None;
+                }
+            }
+        }
+    })?;
+    Ok(notes)
+}

@@ -1,7 +1,7 @@
 {
   "name": "reflector",
-  "version": "0.6.0",
-  "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no dependencies.",
+  "version": "1.0.0",
+  "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no runtime dependencies.",
   "author": {
     "name": "Kunal Malvi",
     "url": "https://github.com/kunalmalvi"
@@ -9,5 +9,6 @@
   "homepage": "https://github.com/kunalmalvi/reflector",
   "repository": "https://github.com/kunalmalvi/reflector",
   "license": "MIT",
+  "icon": "./assets/app-icon.png",
   "keywords": ["agent", "learning", "self-improvement", "mistake-tracking", "hooks", "rules"]
 }

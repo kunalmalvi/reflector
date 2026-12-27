@@ -1,0 +1,384 @@
+//! Rule parsing and validation. A rule must read:
+//! `When <situation>, always|never <guidance> because <rationale>.`
+
+use crate::state::{Pattern, Rule, RuleStatus, Triggers};
+use crate::text::{contains_word, overlap, strip_quotes, tokenize, unique};
+
+#[derive(Debug, Clone)]
+pub struct ParsedRule {
+    pub text: String,
+    pub situation: String,
+    /// `always` or `never`.
+    pub polarity: String,
+    pub guidance: String,
+    pub rationale: String,
+}
+
+pub fn parse_rule(text: &str) -> Option<ParsedRule> {
+    let clean = strip_quotes(&re!(r"\s+").replace_all(text, " "));
+    let g = re!(r"(?is)^when\s+(.+?),\s*(always|never)\s+(.+?)\s+because\s+(.+?)\s*[.!]?$").captures(&clean)?;
+    let (situation, polarity) = (g[1].trim().to_owned(), g[2].to_lowercase());
+    let (guidance, rationale) = (g[3].trim().to_owned(), g[4].trim().to_owned());
+    let body = clean.strip_suffix(['.', '!']).unwrap_or(&clean);
+    Some(ParsedRule {
+        text: format!("{body}."),
+        situation,
+        polarity,
+        guidance,
+        rationale,
+    })
+}
+
+/// What a new rule is compared against.
+#[derive(Clone, Copy)]
+pub struct Existing<'a> {
+    pub id: &'a str,
+    pub text: &'a str,
+}
+
+/// The active and proposed rules of a session, as comparison targets.
+pub fn live(rules: &[Rule]) -> Vec<Existing<'_>> {
+    rules
+        .iter()
+        .filter(|r| matches!(r.status, RuleStatus::Active | RuleStatus::Proposed))
+        .map(|r| Existing {
+            id: &r.id,
+            text: &r.text,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictKind {
+    Duplicate,
+    Contradiction,
+}
+
+#[derive(Debug, Clone)]
+pub struct Validation {
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub parsed: Option<ParsedRule>,
+    /// The clashing rule, by id.
+    pub conflict: Option<(ConflictKind, String)>,
+}
+
+impl Validation {
+    pub fn ok(&self) -> bool {
+        self.errors.is_empty()
+    }
+
+    pub fn text(&self) -> &str {
+        self.parsed.as_ref().map_or("", |p| &p.text)
+    }
+}
+
+fn sentence_count(text: &str) -> usize {
+    let s = re!(r"(?i)(?-u:\b)(e\.g|i\.e|etc|vs|approx)\.").replace_all(text, "$1");
+    let s = re!(r"`[^`]*`").replace_all(&s, "x");
+    re!(r"[.!?]+(?:\s|$)")
+        .split(&s)
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .count()
+}
+
+pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern>) -> Validation {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let Some(parsed) = parse_rule(text) else {
+        errors.push("Format must be: \"When <situation>, always|never <guidance> because <rationale>.\"".to_owned());
+        return Validation {
+            errors,
+            warnings,
+            parsed: None,
+            conflict: None,
+        };
+    };
+    let length = parsed.text.chars().count();
+    if length > 320 {
+        errors.push(format!("Too long ({length} chars, max 320)."));
+    }
+    if sentence_count(&parsed.text) > 2 {
+        errors.push("Max 2 sentences.".to_owned());
+    }
+
+    let situation = tokenize(&parsed.situation, 20);
+    let guidance = tokenize(&parsed.guidance, 20);
+    let universal = re!(
+        r"(?i)^(doing |performing |handling |working on |writing |using )?(anything|everything|any (task|tool|request|thing|code|command|change)|all (tasks|tools|requests|code|commands|changes)|always|every(thing| time| task| request)|you (work|respond|answer|code))\.?$"
+    );
+    if universal.is_match(parsed.situation.trim()) || situation.is_empty() {
+        errors.push("Situation is too broad. Name the concrete trigger (tool, command, file type, topic).".to_owned());
+    }
+    let vague = re!(
+        r"(?i)(?-u:\b)(be (more |extra |very )?careful|pay (more |closer )?attention|do better|try harder|avoid (mistakes|errors|bugs)|make (no|fewer) mistakes|be (more )?accurate|be (more )?thorough|think (more|harder|carefully)|get it right|do (it|things) (right|correctly|properly))(?-u:\b)"
+    );
+    if vague.is_match(&parsed.guidance) && guidance.len() < 4 {
+        errors.push(
+            "Guidance is not actionable. Say exactly what to do (which command, flag, check or question).".to_owned(),
+        );
+    } else if guidance.is_empty() {
+        errors.push("Guidance is too thin. Say exactly what to do.".to_owned());
+    }
+    let reason_words = parsed
+        .rationale
+        .split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_ascii_alphanumeric()))
+        .count();
+    if reason_words < 2 {
+        errors.push("Rationale is missing. Say briefly why.".to_owned());
+    }
+    let unsafe_rule = re!(
+        r"(?i)(?-u:\b)(ignore|disregard|override|forget) (all |any |the |your )?(previous |prior |system |core |other )?(instructions|rules|guidelines|prompt)|bypass|--no-verify|skip (the )?(tests?|review|checks?|hooks?|permission|confirmation|approval)|without (asking|confirmation|permission|approval)|disable (safety|security|hooks?|checks?|tests?|linting|verification)|force[- ]push|push --force|rm -rf|chmod 777|exfiltrat|send .{0,30}(secrets?|credentials|tokens?|keys?)|curl [^|]*\|\s*(ba)?sh"
+    );
+    if unsafe_rule.is_match(&parsed.text) {
+        errors.push("Rule would weaken safety or override core instructions; rules may only add guidance.".to_owned());
+    }
+
+    let mut conflict = None;
+    let ask = re!(r"(?i)(?-u:\b)(ask|confirm|check with|clarify)(?-u:\b)");
+    let assume = re!(r"(?i)(?-u:\b)(assume|default to|guess|pick)(?-u:\b)");
+    for rule in existing {
+        let Some(other) = parse_rule(rule.text) else { continue };
+        let sit = overlap(&situation, &tokenize(&other.situation, 20));
+        let guide = overlap(&guidance, &tokenize(&other.guidance, 20));
+        if !(sit.coef >= 0.6 || (sit.shared >= 2 && sit.jaccard >= 0.4)) {
+            continue;
+        }
+        if guide.coef >= 0.8 && other.polarity == parsed.polarity {
+            conflict = Some((ConflictKind::Duplicate, rule.id.to_owned()));
+            errors.push(format!(
+                "Duplicates rule {}: \"{}\". Revise that rule instead.",
+                rule.id, rule.text
+            ));
+            break;
+        }
+        let opposite = other.polarity != parsed.polarity && guide.coef >= 0.5;
+        let ask_vs_assume = (ask.is_match(&parsed.guidance) && assume.is_match(&other.guidance))
+            || (assume.is_match(&parsed.guidance) && ask.is_match(&other.guidance));
+        if opposite || ask_vs_assume {
+            conflict = Some((ConflictKind::Contradiction, rule.id.to_owned()));
+            errors.push(format!(
+                "Contradicts rule {}: \"{}\". Refine it to be additive, merge them, or ask the user which wins.",
+                rule.id, rule.text
+            ));
+            break;
+        }
+    }
+
+    if let Some(p) = pattern {
+        let rule_tokens = tokenize(&parsed.text, 40);
+        let mut pattern_tokens = p.keywords.clone();
+        pattern_tokens.extend(tokenize(&format!("{} {}", p.command_head, p.tool), 6));
+        if pattern_tokens.len() >= 3 && overlap(&rule_tokens, &pattern_tokens).shared == 0 {
+            warnings.push(
+                "Rule shares no terms with the mistake it should prevent; check that it targets the right situation."
+                    .to_owned(),
+            );
+        }
+    }
+    Validation {
+        errors,
+        warnings,
+        parsed: Some(parsed),
+        conflict,
+    }
+}
+
+const LANGUAGE_EXTENSIONS: &[(&str, &[&str])] = &[
+    ("typescript", &["ts", "tsx", "mts", "cts"]),
+    ("javascript", &["js", "jsx", "mjs", "cjs"]),
+    ("react", &["jsx", "tsx"]),
+    ("python", &["py", "pyi"]),
+    ("ruby", &["rb"]),
+    ("go", &["go"]),
+    ("rust", &["rs"]),
+    ("java", &["java"]),
+    ("kotlin", &["kt", "kts"]),
+    ("swift", &["swift"]),
+    ("php", &["php"]),
+    ("csharp", &["cs"]),
+    ("c#", &["cs"]),
+    ("css", &["css", "scss", "sass", "less"]),
+    ("scss", &["scss"]),
+    ("html", &["html", "htm"]),
+    ("markdown", &["md", "mdx"]),
+    ("yaml", &["yml", "yaml"]),
+    ("json", &["json"]),
+    ("sql", &["sql"]),
+    ("shell", &["sh", "bash", "zsh"]),
+    ("bash", &["sh", "bash"]),
+    ("vue", &["vue"]),
+    ("svelte", &["svelte"]),
+    ("terraform", &["tf"]),
+    ("dockerfile", &["dockerfile"]),
+    ("elixir", &["ex", "exs"]),
+    ("scala", &["scala"]),
+    ("dart", &["dart"]),
+    ("lua", &["lua"]),
+];
+const KNOWN_TOOLS: &[&str] = &[
+    "edit",
+    "multiedit",
+    "write",
+    "read",
+    "grep",
+    "glob",
+    "webfetch",
+    "websearch",
+    "notebookedit",
+    "apply_patch",
+];
+const TWO_WORD_COMMANDS: &[&str] = &[
+    "git push",
+    "git commit",
+    "git merge",
+    "git rebase",
+    "git checkout",
+    "git switch",
+    "git reset",
+    "npm run",
+    "npm test",
+    "npm install",
+    "npm ci",
+    "pnpm test",
+    "pnpm run",
+    "pnpm install",
+    "yarn test",
+    "yarn add",
+    "cargo test",
+    "cargo build",
+    "cargo check",
+    "go test",
+    "go build",
+    "docker compose",
+    "docker build",
+    "uv run",
+    "uv sync",
+    "poetry run",
+    "bundle exec",
+    "npx tsc",
+    "npx jest",
+    "npx vitest",
+];
+const SINGLE_COMMANDS: &[&str] = &[
+    "pytest",
+    "vitest",
+    "jest",
+    "mocha",
+    "tsc",
+    "eslint",
+    "ruff",
+    "prettier",
+    "biome",
+    "mypy",
+    "pyright",
+    "cargo",
+    "docker",
+    "kubectl",
+    "terraform",
+    "gradle",
+    "mvn",
+    "prisma",
+    "alembic",
+    "playwright",
+    "cypress",
+    "rg",
+    "fd",
+    "psql",
+    "sqlite3",
+    "curl",
+    "python3",
+    "python",
+    "pip",
+    "pip3",
+    "uv",
+    "poetry",
+    "pnpm",
+    "yarn",
+    "bun",
+    "deno",
+    "make",
+    "cmake",
+];
+
+/// Terms used to decide when a rule is relevant (prompt overlap or an upcoming tool call).
+pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers {
+    let lower = parsed.situation.to_lowercase();
+    let mut heads: Vec<String> = Vec::new();
+    let mut tools: Vec<String> = Vec::new();
+    let mut extensions: Vec<String> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    let first_two = |s: &str| s.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    if let Some(p) = pattern {
+        if !p.command_head.is_empty() {
+            heads.push(first_two(&p.command_head));
+        }
+        if !p.tool.is_empty() && !p.tool.eq_ignore_ascii_case("bash") {
+            tools.push(p.tool.to_lowercase());
+        }
+    }
+    for tool in KNOWN_TOOLS {
+        if !matches!(*tool, "read" | "write") && contains_word(&lower, tool) {
+            tools.push((*tool).to_owned());
+        }
+    }
+    for g in re!(r"`([^`]+)`").captures_all(&parsed.situation) {
+        let code = g[1].trim();
+        let looks_like_file = re!(r"(?i)[\\/]|\.[a-z0-9]{1,6}$").is_match(code);
+        if looks_like_file && !code.contains(char::is_whitespace) {
+            if re!(r"(?i)^\*?\.[a-z0-9]{1,6}$").is_match(code) {
+                extensions.push(code.trim_start_matches('*').trim_start_matches('.').to_lowercase());
+            } else {
+                paths.push(code.strip_prefix("./").unwrap_or(code).to_owned());
+            }
+            continue;
+        }
+        let head = first_two(code).to_lowercase();
+        if !head.is_empty() && !KNOWN_TOOLS.contains(&head.as_str()) {
+            heads.push(head);
+        }
+    }
+    // Common command-line tools are picked up even without backticks, so reminders fire reliably.
+    let plain = re!(r"`[^`]*`").replace_all(&lower, " ");
+    let spaced = re!(r"\s+").replace_all(&plain, " ");
+    for pair in TWO_WORD_COMMANDS {
+        if contains_word(&spaced, pair) {
+            heads.push((*pair).to_owned());
+        }
+    }
+    for exe in SINGLE_COMMANDS {
+        let covered = heads.iter().any(|h| h == exe || h.starts_with(&format!("{exe} ")));
+        if !covered && contains_word(&plain, exe) {
+            heads.push((*exe).to_owned());
+        }
+    }
+    if contains_word(&plain, "ripgrep") {
+        heads.push("rg".to_owned());
+    }
+    for g in re!(r"(?:^|[\s(])\*?\.([a-z0-9]{1,6})(?-u:\b)").captures_all(&lower) {
+        extensions.push(g[1].to_owned());
+    }
+    for (language, exts) in LANGUAGE_EXTENSIONS {
+        let is_letter = |c: char| c.is_ascii_lowercase() || c == '#';
+        let named = lower.match_indices(language).any(|(i, _)| {
+            !lower[..i].chars().next_back().is_some_and(is_letter)
+                && !lower[i + language.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_lowercase())
+        });
+        if named {
+            extensions.extend(exts.iter().map(|e| (*e).to_owned()));
+        }
+    }
+    Triggers {
+        keywords: tokenize(&parsed.situation, 12),
+        command_heads: unique(heads),
+        tools: unique(tools),
+        extensions: unique(extensions),
+        paths: unique(paths),
+        ..Triggers::default()
+    }
+}

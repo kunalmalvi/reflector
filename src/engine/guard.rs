@@ -1,0 +1,297 @@
+//! Checks before a tool call (preflight, stale edits, thrashing) and the log of recent calls used
+//! to learn which retry fixed a failure.
+
+use serde_json::Value;
+
+use super::normalize_file_key;
+use crate::detect::{call_targets, CallTargets};
+use crate::state::{Attempt, Call, Config, Fix, MistakeType, OpenFailure, PatternStatus, Preflight, State};
+use crate::text::{plural, truncate};
+
+pub struct Guard {
+    pub text: String,
+    /// Deny the call (`preflight block`).
+    pub block: bool,
+}
+
+pub fn note_file_read(state: &mut State, files: &[String]) {
+    for file in files {
+        let key = normalize_file_key(file);
+        if !key.is_empty() {
+            state.files_read.insert(key, state.clock.tool_calls);
+        }
+    }
+}
+
+/// Codex has no Read tool and agents often read through the shell, so `cat`, `sed -n`, `rg` and
+/// similar count as reading a file whose edit failed.
+pub fn note_shell_read(state: &mut State, command: &str) {
+    if state.edit_failures.is_empty() || command.is_empty() {
+        return;
+    }
+    let failed: Vec<String> = state.edit_failures.keys().cloned().collect();
+    for segment in re!(r"&&|\|\||[;|\n]").split(command) {
+        let part = re!(r"\s*2>\s*(&1|/dev/null)").replace_all(segment, "");
+        let part = part.trim();
+        let reads = re!(r"^(cat|head|tail|sed|nl|less|more|bat|rg|grep|awk|git\s+(diff|show))(?-u:\b)");
+        if !reads.is_match(part) || part.contains('>') || re!(r"^sed(?-u:\b).*\s(-[a-z]*i|--in-place)").is_match(part) {
+            continue;
+        }
+        let words: Vec<String> = part
+            .split_whitespace()
+            .map(|w| {
+                let w = w.strip_prefix(['"', '\'']).unwrap_or(w);
+                normalize_file_key(w.strip_suffix(['"', '\'']).unwrap_or(w))
+            })
+            .filter(|w| !w.is_empty())
+            .collect();
+        for key in &failed {
+            let named = words
+                .iter()
+                .any(|w| w == key || w.ends_with(&format!("/{key}")) || key.ends_with(&format!("/{w}")));
+            if named {
+                note_file_read(state, std::slice::from_ref(key));
+            }
+        }
+    }
+}
+
+/// Stops a file that failed an edit from being edited again without being read first.
+pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Config) -> Option<Guard> {
+    if cfg.preflight == Preflight::Off || !cfg.stale_edit_guard {
+        return None;
+    }
+    if !re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool) {
+        return None;
+    }
+    for file in call_targets(tool, input).files {
+        let key = normalize_file_key(&file);
+        let read_at = state.files_read.get(&key).copied().unwrap_or(0);
+        let Some(failure) = state.edit_failures.get_mut(&key) else {
+            continue;
+        };
+        if read_at > failure.call {
+            continue;
+        }
+        let parts: Vec<&str> = key.split('/').collect();
+        let short = parts[parts.len().saturating_sub(2)..].join("/");
+        let text = format!(
+            "[Reflector] Stale-edit guard: {tool} on `{short}` failed earlier ({}, turn {}) and the file has not been Read since.\n  Read `{short}` first and copy the exact lines from the fresh file contents before retrying {tool}.",
+            failure.subtype, failure.turn
+        );
+        // Deny once per failed edit, so the guard can never lock a file for the session.
+        let block = cfg.preflight == Preflight::Block && !failure.blocked;
+        failure.blocked |= block;
+        return Some(Guard { text, block });
+    }
+    None
+}
+
+/// Has this exact call already failed, with nothing changed since?
+pub fn preflight_check(state: &State, input_hash: &str, cfg: &Config) -> Option<Guard> {
+    if cfg.preflight == Preflight::Off || input_hash.is_empty() {
+        return None;
+    }
+    let failed = state.failed_calls.get(input_hash)?;
+    let pattern = state.patterns.iter().find(|p| p.id == failed.pattern_id);
+    if pattern.is_some_and(|p| p.status == PatternStatus::Dismissed) {
+        return None;
+    }
+    let nothing_changed = state.last_write_call <= failed.call;
+    // Rerunning tests or builds after editing code is normal; only flag it when no file was written.
+    if failed.kind == MistakeType::Code && !nothing_changed {
+        return None;
+    }
+    let times = if failed.count == 1 {
+        "once".to_owned()
+    } else {
+        format!("{} time{}", failed.count, plural(failed.count as usize))
+    };
+    let reason = if failed.error.is_empty() {
+        &failed.summary
+    } else {
+        &failed.error
+    };
+    let mut lines = vec![format!(
+        "[Reflector] This exact call already failed {times} (last at turn {}): {}",
+        failed.turn,
+        truncate(reason, 160)
+    )];
+    if nothing_changed {
+        lines.push("  No files were changed since then, so it will most likely fail the same way.".to_owned());
+    }
+    if let Some(fix) = pattern.and_then(|p| p.fixes.last()) {
+        lines.push(format!("  What worked before: {}", truncate(&fix.worked, 140)));
+    }
+    lines.push("  Change the call or fix the cause first.".to_owned());
+    let immediate =
+        state.recent_calls.len() >= 2 && state.recent_calls[state.recent_calls.len() - 2].call == failed.call;
+    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate;
+    Some(Guard {
+        text: lines.join("\n"),
+        block,
+    })
+}
+
+/// Consecutive failed calls around the one that just failed. Claude Code reports no success events,
+/// so the run is read from the call log: any call without a failure breaks it.
+fn failure_run<'a>(calls: &'a [Call], call_id: &str) -> &'a [Call] {
+    let found = (!call_id.is_empty())
+        .then(|| calls.iter().position(|c| c.id == call_id))
+        .flatten();
+    let Some(at) = found.or_else(|| calls.iter().rposition(|c| c.failed)) else {
+        return &[];
+    };
+    if !calls[at].failed {
+        return &[];
+    }
+    let in_run = |c: &Call| c.failed && c.turn == calls[at].turn;
+    let from = calls[..at].iter().rposition(|c| !in_run(c)).map_or(0, |i| i + 1);
+    let to = calls[at..]
+        .iter()
+        .position(|c| !in_run(c))
+        .map_or(calls.len(), |i| at + i);
+    &calls[from..to]
+}
+
+/// Circuit breaker for several tool failures in a row (guessing).
+pub fn check_thrash(state: &mut State, cfg: &Config, call_id: &str) -> Option<String> {
+    let limit = cfg.thrash_threshold;
+    if limit < 2 {
+        return None;
+    }
+    let run = failure_run(&state.recent_calls, call_id);
+    let streak = run.len() as i64;
+    if streak < limit || state.clock.tool_calls - state.last_thrash_call < limit {
+        return None;
+    }
+    let recent: Vec<String> = run[run.len() - limit as usize..]
+        .iter()
+        .map(|c| truncate(&c.summary, 70))
+        .collect();
+    state.last_thrash_call = state.clock.tool_calls;
+    state.thrash_alerts += 1;
+    Some(format!(
+        "[Reflector] Thrash breaker: {streak} consecutive tool failures ({}).\n  Pause and change strategy before the next call: inspect the full error message, verify file paths/working directory/environment fresh, or ask the user if constraints are unclear.",
+        recent.join(" -> ")
+    ))
+}
+
+// ---------------------------------------------------------------- learning what fixed a failure
+
+fn first_word(s: &str) -> &str {
+    s.split(' ').next().unwrap_or("")
+}
+
+fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
+    if !open.tool.eq_ignore_ascii_case(&call.tool) {
+        return false;
+    }
+    if !open.head.is_empty() {
+        return first_word(&call.head) == first_word(&open.head);
+    }
+    if !open.files.is_empty() {
+        return call.files.iter().any(|f| open.files.contains(f));
+    }
+    true
+}
+
+/// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
+pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &str, command: &str) {
+    let call = Call {
+        id: id.to_owned(),
+        call: state.clock.tool_calls,
+        turn: state.clock.turn,
+        tool: targets.tool.clone(),
+        head: targets.head.clone(),
+        files: targets.files.clone(),
+        summary: summary.to_owned(),
+        command: command.to_owned(),
+        ..Call::default()
+    };
+    for p in &state.patterns {
+        let Some(open) = &p.open else { continue };
+        if p.status == PatternStatus::Dismissed || !same_target(open, targets) {
+            continue;
+        }
+        state.attempts.retain(|a| a.pattern_id != p.id);
+        state.attempts.push(Attempt {
+            pattern_id: p.id.clone(),
+            id: call.id.clone(),
+            call: call.call,
+            summary: call.summary.clone(),
+            command: call.command.clone(),
+            ..Attempt::default()
+        });
+    }
+    state.recent_calls.push(call);
+    confirm_attempts(state, |state, a| state.clock.tool_calls - a.call >= 4);
+}
+
+/// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
+pub fn drop_call(state: &mut State) {
+    if let Some(dropped) = state.recent_calls.pop() {
+        state.attempts.retain(|a| a.call != dropped.call);
+    }
+}
+
+/// A failure arrived for this call, so it was not a fix.
+pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str) {
+    let logged = if tool_use_id.is_empty() {
+        state
+            .recent_calls
+            .iter_mut()
+            .rev()
+            .find(|c| c.tool == tool && !c.failed)
+    } else {
+        state.recent_calls.iter_mut().find(|c| c.id == tool_use_id)
+    };
+    if let Some(c) = logged {
+        c.failed = true;
+    }
+    if !tool_use_id.is_empty() {
+        state.attempts.retain(|a| a.id != tool_use_id);
+    } else if !tool.is_empty() {
+        let tool = tool.to_lowercase();
+        if let Some(i) = state
+            .attempts
+            .iter()
+            .rposition(|a| a.summary.to_lowercase().starts_with(&tool))
+        {
+            state.attempts.remove(i);
+        }
+    }
+}
+
+/// Records as fixes the attempts `succeeded` accepts: they did not fail.
+pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) {
+    let (confirmed, waiting): (Vec<Attempt>, Vec<Attempt>) = std::mem::take(&mut state.attempts)
+        .into_iter()
+        .partition(|a| succeeded(state, a));
+    state.attempts = waiting;
+    let turn = state.clock.turn;
+    for a in confirmed {
+        let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
+            continue;
+        };
+        let Some(open) = p.open.take() else { continue };
+        let between: Vec<String> = state
+            .recent_calls
+            .iter()
+            .filter(|c| c.call > open.call && c.call < a.call)
+            .map(|c| c.summary.clone())
+            .collect();
+        p.fixes.push(Fix {
+            failed: open.summary,
+            worked: a.summary,
+            failed_command: open.command,
+            worked_command: a.command,
+            between: between[between.len().saturating_sub(3)..].to_vec(),
+            turn,
+            ..Fix::default()
+        });
+        if p.fixes.len() > 3 {
+            p.fixes.drain(..p.fixes.len() - 3);
+        }
+    }
+}

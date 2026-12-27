@@ -1,0 +1,525 @@
+//! Commands that read or change one session.
+
+use std::fs;
+use std::io;
+
+use serde_json::{json, Value};
+
+use super::project::installed_message;
+use super::{help, mistake_type_list, report, to_int, Command, Output};
+use crate::detect::Detection;
+use crate::engine::messages::build_rule_request;
+use crate::engine::{
+    active_rules, add_rule, dismiss_pattern, record_mistake, revise_rule, rule_index, set_rule_status, verdict, Event,
+    RuleSource, Saved, Verdict,
+};
+use crate::json::Field;
+use crate::memory::{load_memory, remember_rule, Remember, Remembered};
+use crate::packs;
+use crate::rules::{live, validate_rule};
+use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
+use crate::sync::{extract_rules, resolve_target_file, sync_rules, SyncRequest};
+use crate::text::{redact, tokenize, truncate};
+
+const COMMANDS: &[&str] = &[
+    "add",
+    "save-rule",
+    "revise",
+    "remove",
+    "approve",
+    "reject",
+    "remember",
+    "dismiss",
+    "record",
+    "mode",
+    "enable",
+    "disable",
+    "import",
+    "pack",
+    "threshold",
+];
+
+pub(super) fn run(cmd: &Command, session_id: &str) -> io::Result<Output> {
+    let meta = cmd.meta(session_id);
+    let name = cmd.name.as_str();
+    if matches!(
+        name,
+        "status" | "list" | "stats" | "log" | "export" | "report" | "validate" | "sync-md"
+    ) {
+        let state = cmd.store.load_state(session_id, &meta);
+        let cfg = cmd.store.load_config().for_session(&state);
+        return Ok(view(cmd, &state, &cfg));
+    }
+    if name == "clear" {
+        cmd.store.delete_state(session_id)?;
+        return Ok(Output::ok(report::cleared_message(session_id)));
+    }
+    if !COMMANDS.contains(&name) {
+        return Ok(Output::usage(format!("Unknown command \"{name}\".\n\n{}", help())));
+    }
+    cmd.store.update_state(session_id, &meta, |state| {
+        let cfg = cmd.store.load_config().for_session(state);
+        change(cmd, state, &cfg)
+    })?
+}
+
+fn view(cmd: &Command, state: &State, cfg: &Config) -> Output {
+    let name = cmd.name.as_str();
+    if cmd.flags.json && !matches!(name, "validate" | "sync-md") {
+        let mut json = state.encode();
+        let mut settings = cfg.to_json();
+        if let (Some(settings), Some(own)) = (
+            settings.as_object_mut(),
+            json.get("settings").and_then(Value::as_object),
+        ) {
+            // The session's own overrides are already part of the effective settings.
+            settings.extend(
+                own.iter()
+                    .filter(|(_, v)| !v.is_null())
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        }
+        json["settings"] = settings;
+        return Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default());
+    }
+    match name {
+        "status" => Output::ok(report::status(state, cfg)),
+        "list" => {
+            let rules: Vec<String> = state
+                .rules
+                .iter()
+                .filter(|r| cmd.flags.all || matches!(r.status, RuleStatus::Active | RuleStatus::Proposed))
+                .map(|r| report::rule_line(state, r))
+                .collect();
+            Output::ok(if rules.is_empty() {
+                "No active rules in this session.".to_owned()
+            } else {
+                rules.join("\n")
+            })
+        }
+        "stats" => Output::ok(report::stats(state, cfg)),
+        "log" => Output::ok(report::log(state, cmd.flags.limit)),
+        "export" => Output::ok(report::export(state, cmd.flags.proven)),
+        "report" => Output::ok(report::report(state, cfg)),
+        "sync-md" => sync_markdown(cmd, state),
+        _ => {
+            let res = validate_rule(&cmd.args.join(" "), &live(&state.rules), None);
+            let (title, lines, prefix) = if res.ok() {
+                ("Valid rule.", &res.warnings, "  warning: ")
+            } else {
+                ("Invalid rule:", &res.errors, "  - ")
+            };
+            let mut out = vec![title.to_owned()];
+            out.extend(lines.iter().map(|l| format!("{prefix}{l}")));
+            Output {
+                code: i32::from(!res.ok()),
+                out: out.join("\n"),
+            }
+        }
+    }
+}
+
+/// The directory project files of this session live in.
+fn project_cwd(cmd: &Command, state: &State) -> String {
+    cmd.flags
+        .cwd
+        .clone()
+        .or_else(|| Some(state.cwd.clone()).filter(|c| !c.is_empty()))
+        .unwrap_or_else(|| cmd.cwd())
+}
+
+fn sync_markdown(cmd: &Command, state: &State) -> Output {
+    let cwd = project_cwd(cmd, state);
+    let mut rules: Vec<String> = active_rules(state)
+        .filter(|r| !cmd.flags.proven || verdict(state, r) == Verdict::Worked)
+        .map(|r| r.text.clone())
+        .collect();
+    if cmd.flags.memory {
+        rules.extend(load_memory(cmd.store, &cwd).rules.into_iter().map(|k| k.text));
+    }
+    if rules.is_empty() {
+        return Output::failed(if cmd.flags.proven {
+            "No proven rules to sync yet."
+        } else {
+            "No active rules to sync."
+        });
+    }
+    let superseded: Vec<String> = state
+        .rules
+        .iter()
+        .flat_map(|r| r.history.iter().map(|h| h.text.clone()))
+        .collect();
+    let request = SyncRequest {
+        cwd: &cwd,
+        file: if cmd.arg(0).is_empty() { "CLAUDE.md" } else { cmd.arg(0) },
+        rules: &rules,
+        superseded: &superseded,
+        dry_run: cmd.flags.dry_run,
+    };
+    let res = match sync_rules(&request) {
+        Ok(res) => res,
+        Err(message) => return Output::failed(format!("Sync failed: {message}")),
+    };
+    if cmd.flags.json {
+        let skipped: Vec<Value> = res
+            .skipped
+            .iter()
+            .map(|(text, reasons)| json!({ "text": text, "reasons": reasons }))
+            .collect();
+        let json = json!({
+            "root": res.root, "filePath": res.path, "relativePath": res.relative, "existed": res.existed,
+            "changed": res.changed, "dryRun": cmd.flags.dry_run, "addedCount": res.added,
+            "syncedCount": res.synced.len(), "syncedRules": res.synced, "skipped": skipped, "block": res.block,
+        });
+        return Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default());
+    }
+    let skipped = res.skipped.len();
+    if cmd.flags.dry_run {
+        let note = if skipped > 0 {
+            format!(" ({skipped} skipped as duplicates/invalid)")
+        } else {
+            String::new()
+        };
+        let header = format!(
+            "Dry run — {} rule(s) ready for {}{note}:",
+            res.synced.len(),
+            res.relative
+        );
+        return Output::ok(format!("{header}\n\n{}", res.block));
+    }
+    let unchanged = if res.changed { "" } else { " (already up to date)" };
+    let note = if skipped > 0 {
+        format!(" ({skipped} skipped)")
+    } else {
+        String::new()
+    };
+    Output::ok(format!(
+        "Synced {} rule(s) into {}{unchanged}{note}.",
+        res.synced.len(),
+        res.relative
+    ))
+}
+
+fn saved(result: Result<Saved, Vec<String>>, verb: &str) -> Output {
+    match result {
+        Err(errors) => {
+            let mut lines = vec!["Rule not saved:".to_owned()];
+            lines.extend(errors.iter().map(|e| format!("  - {e}")));
+            Output::failed(lines.join("\n"))
+        }
+        Ok(res) => {
+            let mut lines = vec![format!(
+                "{verb} {} ({}): {}",
+                res.rule.id, res.rule.status, res.rule.text
+            )];
+            lines.extend(res.warnings.iter().map(|w| format!("  warning: {w}")));
+            if let Some(id) = res.retired {
+                lines.push(format!("  retired {id} to stay within max_rules"));
+            }
+            if res.rule.status == RuleStatus::Proposed {
+                lines.push(format!("  Approve with: /reflector approve {}", res.rule.id));
+            }
+            Output::ok(lines.join("\n"))
+        }
+    }
+}
+
+fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
+    let first = cmd.arg(0).to_owned();
+    let rest = cmd.args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+    Ok(match cmd.name.as_str() {
+        "add" => {
+            let text = cmd.args.join(" ");
+            if text.is_empty() {
+                Output::usage("Usage: add \"When <situation>, always <guidance> because <rationale>.\"")
+            } else {
+                saved(add_rule(state, &text, None, RuleSource::User, cfg), "Added")
+            }
+        }
+        "save-rule" => {
+            if !re!(r"(?i)^p\d+$").is_match(&first) || rest.is_empty() {
+                Output::usage("Usage: save-rule <pN> \"<rule>\"")
+            } else {
+                saved(
+                    add_rule(state, &rest, Some(&first.to_lowercase()), RuleSource::Auto, cfg),
+                    "Saved",
+                )
+            }
+        }
+        "revise" => {
+            if first.is_empty() || rest.is_empty() {
+                Output::usage("Usage: revise <rN> \"<rule>\"")
+            } else {
+                saved(revise_rule(state, &first, &rest), "Revised")
+            }
+        }
+        "remove" => remove(state, &first),
+        "approve" => approve(state, &first),
+        "reject" => match rule_index(state, &first).filter(|&i| state.rules[i].status == RuleStatus::Proposed) {
+            Some(i) => {
+                set_rule_status(state, i, RuleStatus::Rejected);
+                Output::ok(format!("Rejected {}.", state.rules[i].id))
+            }
+            None => Output::failed(format!("No proposed rule {first}.")),
+        },
+        "remember" => remember(cmd, state, &first)?,
+        "dismiss" => match dismiss_pattern(state, &first) {
+            Some(i) => {
+                let p = &state.patterns[i];
+                Output::ok(format!(
+                    "Dismissed {} ({}/{}); similar events will be ignored this session.",
+                    p.id, p.kind, p.subtype
+                ))
+            }
+            None => Output::failed(format!("No pattern {first}. See /reflector stats.")),
+        },
+        "record" => record(cmd, state, cfg),
+        "mode" | "enable" | "disable" => mode(cmd, state, cfg)?,
+        "import" => import(cmd, state, cfg)?,
+        "pack" => {
+            let id = cmd.arg(1);
+            if first != "install" || id.is_empty() {
+                Output::usage("Usage: pack install <id|detected> [--memory]")
+            } else {
+                match packs::select_packs(id, &project_cwd(cmd, state)) {
+                    Ok(selected) => {
+                        let result = packs::install_into_session(state, &selected, cfg);
+                        Output::ok(installed_message(&selected, &result, "session"))
+                    }
+                    Err(message) => Output::usage(message),
+                }
+            }
+        }
+        _ => threshold(cmd, state, cfg)?,
+    })
+}
+
+fn remove(state: &mut State, id: &str) -> Output {
+    if id.is_empty() {
+        return Output::usage("Usage: remove <rN|all>");
+    }
+    if id == "all" {
+        let live: Vec<usize> = (0..state.rules.len())
+            .filter(|&i| matches!(state.rules[i].status, RuleStatus::Active | RuleStatus::Proposed))
+            .collect();
+        for &i in &live {
+            set_rule_status(state, i, RuleStatus::Removed);
+        }
+        let ids: Vec<&str> = live.iter().map(|&i| state.rules[i].id.as_str()).collect();
+        return Output::ok(if ids.is_empty() {
+            "No rules to remove.".to_owned()
+        } else {
+            format!("Removed {}.", ids.join(", "))
+        });
+    }
+    let Some(i) = rule_index(state, id).filter(|&i| state.rules[i].status != RuleStatus::Removed) else {
+        return Output::failed(format!("No rule {id}. See /reflector list."));
+    };
+    set_rule_status(state, i, RuleStatus::Removed);
+    let rule = &state.rules[i];
+    let hint = rule.memory_id.as_ref().map_or_else(String::new, |k| {
+        format!("\n  Removed for this session only. To delete it for the project: /reflector forget {k}")
+    });
+    Output::ok(format!("Removed {}: {}{hint}", rule.id, rule.text))
+}
+
+fn approve(state: &mut State, id: &str) -> Output {
+    let all = id.is_empty() || id == "all";
+    let wanted = rule_index(state, id);
+    let mut activated = Vec::new();
+    for (i, r) in state.rules.iter_mut().enumerate() {
+        if r.status == RuleStatus::Proposed && (all || wanted == Some(i)) {
+            r.status = RuleStatus::Active;
+            activated.push(format!("Activated {}: {}", r.id, r.text));
+        }
+    }
+    if activated.is_empty() {
+        return Output::failed(if id.is_empty() {
+            "No proposed rules.".to_owned()
+        } else {
+            format!("No proposed rule {id}.")
+        });
+    }
+    Output::ok(activated.join("\n"))
+}
+
+fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
+    let Some(i) = rule_index(state, id).filter(|&i| state.rules[i].status == RuleStatus::Active) else {
+        return Ok(Output::failed(format!("No active rule {id}. See /reflector list.")));
+    };
+    let rule = &state.rules[i];
+    if let Some(k) = &rule.memory_id {
+        return Ok(Output::ok(format!(
+            "{} is already kept for this project as {k}.",
+            rule.id
+        )));
+    }
+    let cwd = project_cwd(cmd, state);
+    let cfg = cmd.store.load_config();
+    let candidate = Remember {
+        text: &rule.text,
+        memory_id: None,
+        session_id: &state.session_id,
+        reason: "manual",
+    };
+    let kept = match remember_rule(cmd.store, &cwd, &candidate, &cfg)? {
+        Remembered::Created(k) | Remembered::Kept(k) => k,
+        Remembered::Rejected(errors) => return Ok(Output::failed(format!("Not kept: {}", errors.join(" ")))),
+    };
+    state.rules[i].memory_id = Some(kept.id.clone());
+    state.rules[i].remember = true;
+    let off = if cfg.memory == MemoryMode::Project {
+        ""
+    } else {
+        "\n  Project memory is off, so it will not load into new sessions until you run: /reflector memory on"
+    };
+    Ok(Output::ok(format!(
+        "Kept {} for this project as {}.{off}",
+        state.rules[i].id, kept.id
+    )))
+}
+
+fn record(cmd: &Command, state: &mut State, cfg: &Config) -> Output {
+    let text = cmd.args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+    let Some(kind) = MistakeType::parse(cmd.arg(0)).filter(|_| cmd.args.len() > 1) else {
+        return Output::usage(format!(
+            "Usage: record <{}> \"<what went wrong>\" [--key K]",
+            mistake_type_list()
+        ));
+    };
+    let description = truncate(&redact(&crate::text::one_line(&text)), 220);
+    let key = cmd.flags.key.clone().filter(|k| !k.is_empty());
+    let det = Detection {
+        source: Source::Agent,
+        kind,
+        subtype: "self_reported".to_owned(),
+        key: key.as_ref().map_or_else(String::new, |k| format!("agent|{k}")),
+        keywords: tokenize(&format!("{} {description}", key.as_deref().unwrap_or("")), 12),
+        evidence: description.clone(),
+        description,
+        ..Detection::default()
+    };
+    let outcome = record_mistake(state, &det, cfg);
+    let Some(i) = outcome.pattern else {
+        return Output::ok(format!("Not recorded: tracking of {kind} is off."));
+    };
+    let p = &state.patterns[i];
+    if outcome.event == Event::Dismissed {
+        return Output::ok(format!("Ignored: pattern {} was dismissed.", p.id));
+    }
+    let mut lines = vec![format!(
+        "Recorded under {} ({}/{}).",
+        p.id,
+        p.count,
+        cfg.threshold_for(p.kind)
+    )];
+    if outcome.event == Event::Threshold {
+        lines.push(String::new());
+        lines.push(build_rule_request(state, p, cfg));
+    }
+    Output::ok(lines.join("\n"))
+}
+
+fn mode(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
+    let value = match cmd.name.as_str() {
+        "enable" => match cmd.store.load_config().mode {
+            Mode::Off => Mode::Auto,
+            other => other,
+        }
+        .to_string(),
+        "disable" => Mode::Off.to_string(),
+        _ => cmd.arg(0).to_owned(),
+    };
+    if value.is_empty() {
+        let scope = if state.settings.mode.is_some() {
+            " (session override)"
+        } else {
+            ""
+        };
+        return Ok(Output::ok(format!("Mode: {}{scope}", cfg.mode)));
+    }
+    let Some(mode) = Mode::parse(&value) else {
+        let all: Vec<&str> = Mode::ALL.iter().map(|m| m.as_str()).collect();
+        return Ok(Output::usage(format!("Mode must be one of: {}", all.join(", "))));
+    };
+    if cmd.flags.global {
+        state.settings.mode = None;
+        cmd.store.save_config(vec![("mode", mode.encode())])?;
+        return Ok(Output::ok(format!(
+            "Mode set to {mode} (global default; current session overrides cleared)."
+        )));
+    }
+    state.settings.mode = Some(mode);
+    let note = if mode == Mode::Off {
+        " Mistakes are still tracked; no rules are generated."
+    } else {
+        ""
+    };
+    Ok(Output::ok(format!("Mode for this session: {mode}.{note}")))
+}
+
+fn threshold(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
+    if cmd.arg(0).is_empty() {
+        return Ok(Output::ok(format!("Threshold: {}", cfg.threshold)));
+    }
+    let Some(n) = to_int(cmd.arg(0)).filter(|n| (2..=20).contains(n)) else {
+        return Ok(Output::usage("Threshold must be an integer from 2 to 20."));
+    };
+    if cmd.flags.global {
+        state.settings.threshold = None;
+        cmd.store.save_config(vec![("threshold", json!(n))])?;
+        return Ok(Output::ok(format!(
+            "Threshold set to {n} (global default; current session overrides cleared)."
+        )));
+    }
+    state.settings.threshold = Some(n);
+    Ok(Output::ok(format!("Threshold for this session: {n}.")))
+}
+
+fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
+    let file = cmd.arg(0);
+    if file.is_empty() {
+        return Ok(Output::usage("Usage: import <file> [--memory]"));
+    }
+    let cwd = project_cwd(cmd, state);
+    let target = match resolve_target_file(&cwd, file) {
+        Ok(target) => target,
+        Err(message) => return Ok(Output::failed(message)),
+    };
+    if !target.path.is_file() {
+        return Ok(Output::failed(format!("File not found: {file}")));
+    }
+    let candidates = extract_rules(&String::from_utf8_lossy(&fs::read(&target.path)?));
+    if candidates.is_empty() {
+        return Ok(Output::failed(format!("No valid Reflector rules found in {file}.")));
+    }
+    let (mut added, mut skipped) = (0, 0);
+    let global = cmd.store.load_config();
+    for text in &candidates {
+        let stored = if cmd.flags.memory {
+            let rule = Remember {
+                text,
+                memory_id: None,
+                session_id: &state.session_id,
+                reason: "import",
+            };
+            matches!(remember_rule(cmd.store, &cwd, &rule, &global)?, Remembered::Created(_))
+        } else {
+            add_rule(state, text, None, RuleSource::User, cfg).is_ok()
+        };
+        if stored {
+            added += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    let target = if cmd.flags.memory { "project memory" } else { "session" };
+    let note = if skipped > 0 {
+        format!(" ({skipped} skipped as duplicates/invalid)")
+    } else {
+        String::new()
+    };
+    Ok(Output::ok(format!(
+        "Imported {added} rule(s) from {file} into {target}{note}."
+    )))
+}

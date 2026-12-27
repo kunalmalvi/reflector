@@ -1,0 +1,675 @@
+//! Core logic: cluster mistakes into patterns, request rules at the threshold, store them, and
+//! measure whether they work.
+//!
+//! * [`guard`] warns or blocks before a tool call and learns what fixed a failure.
+//! * [`messages`] builds the text given to the agent and reads rules out of its reply.
+
+pub mod guard;
+pub mod messages;
+
+use crate::detect::{call_targets, Detection};
+use crate::rules::{live, rule_triggers, validate_rule};
+use crate::state::{
+    Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
+    RuleStatus, Source, State,
+};
+use crate::text::{now_iso, overlap, tokenize};
+
+pub fn active_rules(state: &State) -> impl Iterator<Item = &Rule> {
+    state.rules.iter().filter(|r| r.status == RuleStatus::Active)
+}
+
+fn bare_id(id: &str) -> String {
+    let id = id.to_lowercase();
+    id.strip_prefix('#').map(str::to_owned).unwrap_or(id)
+}
+
+pub fn rule_index(state: &State, id: &str) -> Option<usize> {
+    let id = bare_id(id);
+    state.rules.iter().position(|r| r.id == id)
+}
+
+pub fn pattern_index(state: &State, id: &str) -> Option<usize> {
+    let id = bare_id(id);
+    state.patterns.iter().position(|p| p.id == id)
+}
+
+pub fn mistake<'a>(state: &'a State, id: &str) -> Option<&'a Mistake> {
+    state.mistakes.iter().find(|m| m.id == id)
+}
+
+pub fn latest_mistake<'a>(state: &'a State, pattern: &Pattern) -> Option<&'a Mistake> {
+    pattern.mistake_ids.last().and_then(|id| mistake(state, id))
+}
+
+pub fn normalize_file_key(file: &str) -> String {
+    let file = file.trim().replace('\\', "/");
+    file.strip_prefix("./").map(str::to_owned).unwrap_or(file)
+}
+
+fn is_correction(kind: MistakeType) -> bool {
+    matches!(kind, MistakeType::Reasoning | MistakeType::Recall)
+}
+
+fn compatible(a: MistakeType, b: MistakeType) -> bool {
+    a == b || (is_correction(a) && is_correction(b))
+}
+
+/// Dismissed patterns still match, so a false positive the user dismissed stays silent.
+fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
+    let patterns = &state.patterns;
+    let mut best: Option<(usize, f64)> = None;
+    let mut consider = |i: usize, score: f64| {
+        if best.is_none_or(|(_, s)| score > s) {
+            best = Some((i, score));
+        }
+    };
+    if det.source == Source::Tool {
+        if let Some(i) = patterns
+            .iter()
+            .position(|p| p.source == Source::Tool && p.key == det.key)
+        {
+            return Some(i);
+        }
+        let exe = |head: &str| head.split(' ').next().unwrap_or("").to_owned();
+        for (i, p) in patterns.iter().enumerate() {
+            if p.source != Source::Tool || p.kind != det.kind || p.subtype != det.subtype {
+                continue;
+            }
+            if !p.tool.eq_ignore_ascii_case(&det.tool) || exe(&p.command_head) != exe(&det.command_head) {
+                continue;
+            }
+            let similarity = overlap(&tokenize(&p.fingerprint, 20), &tokenize(&det.fingerprint, 20)).jaccard;
+            if similarity >= 0.6 {
+                consider(i, similarity);
+            }
+        }
+        return best.map(|(i, _)| i);
+    }
+    if !det.key.is_empty() {
+        if let Some(i) = patterns.iter().position(|p| p.key == det.key) {
+            return Some(i);
+        }
+    }
+    let related = |p: &Pattern| p.source != Source::Tool && compatible(p.kind, det.kind);
+    for (i, p) in patterns.iter().enumerate().filter(|(_, p)| related(p)) {
+        let o = overlap(&det.keywords, &p.keywords);
+        if o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.34) {
+            consider(i, o.coef);
+        }
+    }
+    if let Some((i, _)) = best {
+        return Some(i);
+    }
+    // "Again!" or "for the third time" with no shared words refers to the most recent correction.
+    if !det.repeat {
+        return None;
+    }
+    patterns
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| related(p) && p.last_turn >= state.clock.turn - 6)
+        .rev()
+        .max_by_key(|(_, p)| p.last_turn)
+        .map(|(i, _)| i)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// Tracking of this mistake type is off.
+    NotTracked,
+    Dismissed,
+    Counted,
+    /// A rule should be requested.
+    Threshold,
+    /// The pattern already has a rule and happened anyway.
+    Recurrence,
+    /// The rule has failed often enough to be rewritten.
+    Revise,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Outcome {
+    pub event: Event,
+    /// Index into `state.patterns`.
+    pub pattern: Option<usize>,
+    /// One occurrence before the threshold.
+    pub warn: bool,
+    /// Same input as the previous occurrence.
+    pub identical: bool,
+}
+
+impl Outcome {
+    fn silent(event: Event, pattern: Option<usize>) -> Outcome {
+        Outcome {
+            event,
+            pattern,
+            warn: false,
+            identical: false,
+        }
+    }
+}
+
+fn new_pattern(state: &mut State, det: &Detection) -> usize {
+    let turn = state.clock.turn;
+    let pattern = Pattern {
+        id: state.next_id('p'),
+        source: det.source,
+        kind: det.kind,
+        subtype: det.subtype.clone(),
+        key: det.key.clone(),
+        tool: det.tool.clone(),
+        command_head: det.command_head.clone(),
+        fingerprint: det.fingerprint.clone(),
+        keywords: det.keywords.clone(),
+        first_turn: turn,
+        last_turn: turn,
+        ..Pattern::default()
+    };
+    state.patterns.push(pattern);
+    state.patterns.len() - 1
+}
+
+/// A rule the user added that this mistake breaks.
+fn covering_rule(state: &State, det: &Detection) -> Option<usize> {
+    state
+        .rules
+        .iter()
+        .position(|r| r.status == RuleStatus::Active && r.pattern_id.is_none() && covers(r, det))
+}
+
+fn covers(rule: &Rule, det: &Detection) -> bool {
+    let t = &rule.triggers;
+    if det.source == Source::Tool {
+        let exe = |head: &str| head.split(' ').next().unwrap_or("").to_owned();
+        let head_hit = !det.command_head.is_empty() && t.command_heads.iter().any(|h| exe(h) == exe(&det.command_head));
+        let tool_hit = t.tools.contains(&det.tool.to_lowercase());
+        let file_hit = det
+            .files
+            .iter()
+            .any(|f| t.paths.iter().any(|p| f.contains(p.as_str())) || t.extensions.contains(&extension(f)));
+        if !head_hit && !tool_hit && !file_hit {
+            return false;
+        }
+        // Same target is not enough on its own: the mistake must also be about what the rule says.
+        return head_hit || overlap(&tokenize(&rule.text, 40), &det.keywords).shared >= 1;
+    }
+    let o = overlap(&t.keywords, &det.keywords);
+    o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.5)
+}
+
+fn extension(file: &str) -> String {
+    let base = file.rsplit(['/', '\\']).next().unwrap_or(file).to_lowercase();
+    if base == "dockerfile" {
+        return base;
+    }
+    match base.rfind('.') {
+        Some(i) if i > 0 => base[i + 1..].to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Records one detected mistake and says what should happen next.
+pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outcome {
+    if !cfg.tracks(det.kind) {
+        return Outcome::silent(Event::NotTracked, None);
+    }
+    let turn = state.clock.turn;
+    let call = state.clock.tool_calls;
+    let index = match match_pattern(state, det) {
+        Some(i) if state.patterns[i].status == PatternStatus::Dismissed => {
+            return Outcome::silent(Event::Dismissed, Some(i));
+        }
+        Some(i) => i,
+        None => new_pattern(state, det),
+    };
+
+    let identical = !det.input_hash.is_empty()
+        && latest_mistake(state, &state.patterns[index]).is_some_and(|m| m.input_hash == det.input_hash);
+    let mistake = Mistake {
+        id: state.next_id('m'),
+        kind: det.kind,
+        subtype: det.subtype.clone(),
+        source: det.source,
+        pattern_id: state.patterns[index].id.clone(),
+        turn,
+        tool_call: call,
+        at: now_iso(),
+        description: det.description.clone(),
+        evidence: det.evidence.clone(),
+        signals: det.signals.clone(),
+        error: det.error.clone(),
+        call_summary: det.call_summary.clone(),
+        command: det.command.clone(),
+        input_hash: det.input_hash.clone(),
+        tool_use_id: det.tool_use_id.clone(),
+        context: det.context.clone(),
+        ..Mistake::default()
+    };
+
+    let p = &mut state.patterns[index];
+    if det.source == Source::Tool {
+        p.open = Some(OpenFailure {
+            call,
+            turn,
+            id: det.tool_use_id.clone(),
+            tool: det.tool.clone(),
+            head: det.command_head.clone(),
+            files: det.files.clone(),
+            summary: det.call_summary.clone(),
+            command: det.command.clone(),
+            ..OpenFailure::default()
+        });
+    }
+    p.count = (p.count + 1).max(det.ordinal);
+    p.last_turn = turn;
+    p.mistake_ids.push(mistake.id.clone());
+    state.mistakes.push(mistake);
+    for keyword in &det.keywords {
+        if !p.keywords.contains(keyword) {
+            p.keywords.push(keyword.clone());
+        }
+    }
+    p.keywords.truncate(24);
+    // Recall outranks reasoning: "I already told you" means the earlier correction was not retained.
+    if is_correction(p.kind) && det.kind == MistakeType::Recall && p.kind != MistakeType::Recall {
+        p.kind = MistakeType::Recall;
+        p.subtype = det.subtype.clone();
+    }
+
+    // A mistake that an unlinked rule already covers is a violation of that rule.
+    if p.status != PatternStatus::Ruled && p.rule_id.is_none() {
+        if let Some(r) = covering_rule(state, det) {
+            state.rules[r].pattern_id = Some(state.patterns[index].id.clone());
+            state.patterns[index].rule_id = Some(state.rules[r].id.clone());
+            state.patterns[index].status = PatternStatus::Ruled;
+        }
+    }
+
+    let event = advance(state, index, cfg);
+    let threshold = cfg.threshold_for(state.patterns[index].kind);
+    let p = &mut state.patterns[index];
+    // Warn one occurrence early so the next attempt can avoid it.
+    let warn = event == Event::Counted
+        && p.status == PatternStatus::Tracking
+        && cfg.mode != Mode::Off
+        && p.count == threshold - 1
+        && !p.warned;
+    if warn {
+        p.warned = true;
+    }
+    if det.source == Source::Tool {
+        remember_failure(state, det, index);
+    }
+    Outcome {
+        event,
+        pattern: Some(index),
+        warn,
+        identical,
+    }
+}
+
+/// Moves a pattern through tracking, pending and ruled after a new occurrence.
+fn advance(state: &mut State, index: usize, cfg: &Config) -> Event {
+    let turn = state.clock.turn;
+    let mut event = Event::Counted;
+    let rule = state.patterns[index]
+        .rule_id
+        .as_deref()
+        .and_then(|id| rule_index(state, id))
+        .filter(|&r| matches!(state.rules[r].status, RuleStatus::Active | RuleStatus::Proposed));
+    let p = &mut state.patterns[index];
+    if p.status == PatternStatus::Ruled {
+        match rule {
+            Some(r) => {
+                let rule = &mut state.rules[r];
+                rule.recurrences += 1;
+                rule.last_recurrence_turn = Some(turn);
+                event = Event::Recurrence;
+                if rule.status == RuleStatus::Active && rule.recurrences >= 2 && !rule.needs_revision {
+                    rule.needs_revision = true;
+                    rule.revision_requested_turn = Some(turn);
+                    rule.revision_first_turn = Some(turn);
+                    event = Event::Revise;
+                }
+            }
+            // The rule was removed or rejected: start counting afresh.
+            None => {
+                p.status = PatternStatus::Tracking;
+                p.rule_id = None;
+                p.count = 1;
+            }
+        }
+    }
+    let p = &mut state.patterns[index];
+    if p.status == PatternStatus::Tracking && p.count >= cfg.threshold_for(p.kind) && cfg.mode != Mode::Off {
+        p.status = PatternStatus::Pending;
+    }
+    if p.status == PatternStatus::Pending {
+        event = Event::Threshold;
+        p.requested_turn = Some(turn);
+        p.requests += 1;
+        p.stop_nudged = false;
+    }
+    event
+}
+
+/// Notes a failed call for the preflight check and the stale-edit guard.
+fn remember_failure(state: &mut State, det: &Detection, index: usize) {
+    let (turn, call) = (state.clock.turn, state.clock.tool_calls);
+    let edit_failure = matches!(
+        det.subtype.as_str(),
+        "edit_mismatch" | "stale_file" | "read_before_edit" | "ambiguous_edit"
+    );
+    if edit_failure {
+        for file in &det.files {
+            let key = normalize_file_key(file);
+            if key.is_empty() {
+                continue;
+            }
+            let count = state.edit_failures.get(&key).map_or(0, |e| e.count) + 1;
+            state.edit_failures.insert(
+                key,
+                EditFailure {
+                    call,
+                    turn,
+                    count,
+                    subtype: det.subtype.clone(),
+                    error: det.error.clone(),
+                    ..EditFailure::default()
+                },
+            );
+        }
+    }
+    if !det.input_hash.is_empty() {
+        let count = state.failed_calls.get(&det.input_hash).map_or(0, |f| f.count) + 1;
+        let failed = FailedCall {
+            count,
+            call,
+            turn,
+            kind: det.kind,
+            pattern_id: state.patterns[index].id.clone(),
+            error: det.error.clone(),
+            summary: det.call_summary.clone(),
+            ..FailedCall::default()
+        };
+        state.failed_calls.insert(det.input_hash.clone(), failed);
+    }
+}
+
+pub fn mark_injected(state: &mut State) {
+    state.injected.rules_hash = messages::rules_hash(state);
+    state.injected.turn = state.clock.turn;
+    let turn = state.clock.turn;
+    for r in state.rules.iter_mut().filter(|r| r.status == RuleStatus::Active) {
+        r.last_reminded_turn = Some(turn);
+    }
+}
+
+/// Indexes of rules whose situation overlaps a new prompt and that were not shown recently.
+pub fn rules_relevant_to_prompt(state: &State, prompt: &str, max: usize) -> Vec<usize> {
+    let tokens = tokenize(prompt, 40);
+    let turn = state.clock.turn;
+    let mut found: Vec<(usize, f64)> = state
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == RuleStatus::Active && r.last_reminded_turn.unwrap_or(-99) < turn - 2)
+        .filter_map(|(i, r)| {
+            let o = overlap(&r.triggers.keywords, &tokens);
+            (o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.5)).then_some((i, o.coef))
+        })
+        .collect();
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    found.into_iter().take(max).map(|(i, _)| i).collect()
+}
+
+/// Indexes of rules that apply to an upcoming tool call, most specific first: exact path, command
+/// with subcommand, command, file type, tool name.
+pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value, max: usize) -> Vec<usize> {
+    let target = call_targets(tool, input);
+    let tool = target.tool.to_lowercase();
+    let turn = state.clock.turn;
+    let mut head = target.head.split(' ');
+    let (exe, sub) = (head.next().unwrap_or(""), head.next());
+    let mut matches: Vec<(usize, i64)> = Vec::new();
+    for (i, r) in state
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.status == RuleStatus::Active)
+    {
+        let t = &r.triggers;
+        let command_score = t
+            .command_heads
+            .iter()
+            .filter(|_| !target.head.is_empty())
+            .filter_map(|h| {
+                let mut words = h.split(' ');
+                let (a, b) = (words.next().unwrap_or(""), words.next());
+                (a == exe && (b.is_none() || b == sub)).then_some(if b.is_some() { 4 } else { 3 })
+            })
+            .max()
+            .unwrap_or(0);
+        let mut score = command_score;
+        if t.tools.contains(&tool) {
+            score += 1;
+        }
+        if target.writes && target.files.iter().any(|f| t.extensions.contains(&extension(f))) {
+            score += 2;
+        }
+        let path_hit = t.paths.iter().any(|p| {
+            target.files.iter().any(|f| f.contains(p.as_str()))
+                || (!target.command.is_empty() && target.command.contains(p.as_str()))
+        });
+        if path_hit {
+            score += 4;
+        }
+        let recently =
+            r.last_reminded_turn == Some(turn) && state.clock.tool_calls - r.last_reminded_call.unwrap_or(-99) < 15;
+        if score == 0 || recently {
+            continue;
+        }
+        // Between equally specific rules, prefer the user's own and those that worked.
+        let own = matches!(r.source.as_str(), "user" | "memory");
+        let priority = score * 4 + if own { 2 } else { 0 } + i64::from(verdict(state, r) == Verdict::Worked);
+        matches.push((i, priority));
+    }
+    matches.sort_by_key(|m| std::cmp::Reverse(m.1));
+    matches.into_iter().take(max).map(|(i, _)| i).collect()
+}
+
+pub fn note_applied(state: &mut State, rule: usize, via_tool: bool) {
+    let (turn, call) = (state.clock.turn, state.clock.tool_calls);
+    let r = &mut state.rules[rule];
+    r.applied += 1;
+    r.last_reminded_turn = Some(turn);
+    if via_tool {
+        r.last_reminded_call = Some(call);
+    }
+}
+
+/// Retires the least used automatic rule. The rule just added is never the one.
+fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<String> {
+    if active_rules(state).count() as i64 <= max_rules {
+        return None;
+    }
+    let victim = state
+        .rules
+        .iter_mut()
+        .filter(|r| r.status == RuleStatus::Active && r.source != "user" && r.id != added)
+        .min_by_key(|r| (r.applied, r.created_turn))?;
+    victim.status = RuleStatus::Retired;
+    Some(victim.id.clone())
+}
+
+/// A rule that was stored or changed.
+#[derive(Debug, Clone)]
+pub struct Saved {
+    pub rule: Rule,
+    pub warnings: Vec<String>,
+    /// Rule retired to stay within `max_rules`.
+    pub retired: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleSource {
+    /// Written by the agent for a pattern.
+    Auto,
+    /// Typed by the user.
+    User,
+}
+
+/// Validates and stores a rule. The error lists why it was rejected.
+pub fn add_rule(
+    state: &mut State,
+    text: &str,
+    pattern_id: Option<&str>,
+    source: RuleSource,
+    cfg: &Config,
+) -> Result<Saved, Vec<String>> {
+    let index = pattern_id.and_then(|id| pattern_index(state, id));
+    if let (Some(id), None) = (pattern_id, index) {
+        return Err(vec![format!("Unknown pattern {id}.")]);
+    }
+    let pattern = index.map(|i| state.patterns[i].clone());
+    let result = validate_rule(text, &live(&state.rules), pattern.as_ref());
+    let Some(parsed) = result.parsed.as_ref().filter(|_| result.ok()) else {
+        return Err(result.errors);
+    };
+    let proposed = source == RuleSource::Auto && cfg.mode == Mode::Confirm;
+    let rule = Rule {
+        id: state.next_id('r'),
+        text: parsed.text.clone(),
+        status: if proposed {
+            RuleStatus::Proposed
+        } else {
+            RuleStatus::Active
+        },
+        source: if source == RuleSource::User { "user" } else { "auto" }.to_owned(),
+        pattern_id: pattern.as_ref().map(|p| p.id.clone()),
+        mistake_type: pattern.as_ref().map(|p| p.kind),
+        triggers: rule_triggers(parsed, pattern.as_ref()),
+        created_turn: state.clock.turn,
+        created_call: state.clock.tool_calls,
+        created_at: now_iso(),
+        baseline: pattern.as_ref().map_or(0, |p| p.count),
+        ..Rule::default()
+    };
+    if let Some(i) = index {
+        state.patterns[i].status = PatternStatus::Ruled;
+        state.patterns[i].rule_id = Some(rule.id.clone());
+    }
+    state.rules.push(rule.clone());
+    let retired = if proposed {
+        None
+    } else {
+        retire_overflow(state, cfg.max_rules, &rule.id)
+    };
+    Ok(Saved {
+        rule,
+        warnings: result.warnings,
+        retired,
+    })
+}
+
+pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec<String>> {
+    let index = rule_index(state, id)
+        .filter(|&r| matches!(state.rules[r].status, RuleStatus::Active | RuleStatus::Proposed))
+        .ok_or_else(|| vec![format!("No active rule {id}.")])?;
+    let rule_id = state.rules[index].id.clone();
+    let pattern = state.rules[index]
+        .pattern_id
+        .as_deref()
+        .and_then(|p| pattern_index(state, p))
+        .map(|p| state.patterns[p].clone());
+    let others: Vec<_> = live(&state.rules).into_iter().filter(|r| r.id != rule_id).collect();
+    let result = validate_rule(text, &others, pattern.as_ref());
+    let Some(parsed) = result.parsed.clone().filter(|_| result.ok()) else {
+        return Err(result.errors);
+    };
+    let (turn, call) = (state.clock.turn, state.clock.tool_calls);
+    let rule = &mut state.rules[index];
+    rule.history.push(Revision {
+        text: std::mem::take(&mut rule.text),
+        recurrences: rule.recurrences,
+        at: now_iso(),
+        ..Revision::default()
+    });
+    if rule.memory_id.is_some() {
+        rule.revised_text_pending = true;
+        rule.memory_recurrences_synced = 0;
+        rule.memory_struck = false;
+    }
+    rule.triggers = rule_triggers(&parsed, pattern.as_ref());
+    rule.text = parsed.text;
+    rule.recurrences = 0;
+    rule.needs_revision = false;
+    rule.created_turn = turn;
+    rule.created_call = call;
+    Ok(Saved {
+        rule: rule.clone(),
+        warnings: result.warnings,
+        retired: None,
+    })
+}
+
+/// Recurrences since the rule was first added, across revisions.
+pub fn recurrences_after(rule: &Rule) -> i64 {
+    rule.history.iter().map(|h| h.recurrences).sum::<i64>() + rule.recurrences
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Worked,
+    Unproven,
+    /// Recurred, but not often enough to need a rewrite.
+    Partly,
+    Failing,
+}
+
+pub fn verdict(state: &State, rule: &Rule) -> Verdict {
+    if rule.needs_revision {
+        return Verdict::Failing;
+    }
+    if recurrences_after(rule) > 0 {
+        return Verdict::Partly;
+    }
+    let exposure = (state.clock.tool_calls - rule.created_call).max(0) + rule.applied;
+    if exposure >= 5 || rule.applied >= 1 {
+        Verdict::Worked
+    } else {
+        Verdict::Unproven
+    }
+}
+
+pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
+    state.rules[index].status = status;
+    if !matches!(status, RuleStatus::Removed | RuleStatus::Rejected) {
+        return;
+    }
+    let rule = &state.rules[index];
+    let linked = rule.pattern_id.as_deref().and_then(|p| pattern_index(state, p));
+    if let Some(p) = linked {
+        if state.patterns[p].rule_id.as_deref() == Some(state.rules[index].id.as_str()) {
+            state.patterns[p].status = PatternStatus::Tracking;
+            state.patterns[p].rule_id = None;
+            state.patterns[p].count = 0;
+        }
+    }
+}
+
+pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
+    let index = pattern_index(state, id)?;
+    state.patterns[index].status = PatternStatus::Dismissed;
+    Some(index)
+}
+
+pub fn pending_patterns(state: &State) -> impl Iterator<Item = usize> + '_ {
+    state
+        .patterns
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.status == PatternStatus::Pending)
+        .map(|(i, _)| i)
+}

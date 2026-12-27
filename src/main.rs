@@ -1,0 +1,72 @@
+//! `reflector hook <event> [--platform claude|codex]` reads the hook payload as JSON on stdin and
+//! prints the hook's JSON response. `reflector <command>` is the CLI (`reflector help`).
+
+use std::io::{IsTerminal, Read, Write};
+use std::panic;
+
+use reflector::cli;
+use reflector::hooks::{detect_platform, run_hook};
+use reflector::state::{current_dir, Store};
+
+fn read_stdin() -> String {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return String::new();
+    }
+    let mut data = Vec::new();
+    let _ = stdin.lock().read_to_end(&mut data);
+    String::from_utf8_lossy(&data).into_owned()
+}
+
+fn debug_enabled() -> bool {
+    std::env::var_os("REFLECTOR_DEBUG").is_some_and(|v| !v.is_empty())
+}
+
+/// Hooks always exit 0: a Reflector bug must never block the agent.
+fn hook(args: &[String]) {
+    let name = args.first().cloned().unwrap_or_default();
+    let flag = args
+        .iter()
+        .position(|a| a == "--platform")
+        .and_then(|i| args.get(i + 1));
+    let platform = detect_platform(flag.map(String::as_str));
+    if !debug_enabled() {
+        panic::set_hook(Box::new(|_| {}));
+    }
+    let outcome = panic::catch_unwind(|| -> Result<(), String> {
+        let raw = read_stdin();
+        if raw.trim().is_empty() {
+            return Ok(());
+        }
+        let input = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if let Some(out) = run_hook(&Store::from_env(), &name, &input, &platform).map_err(|e| e.to_string())? {
+            writeln!(std::io::stdout(), "{out}").map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    });
+    if let Ok(Err(e)) = outcome {
+        if debug_enabled() {
+            eprintln!("reflector {name}: {e}");
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if args.first().is_some_and(|a| a == "hook") {
+        hook(&args[1..]);
+        return;
+    }
+    let ctx = cli::Context {
+        cwd: current_dir(),
+        platform: detect_platform(None),
+        session_id: None,
+    };
+    let result = cli::run(&Store::from_env(), &args, &ctx);
+    // A closed pipe (for example `reflector help | head`) is not an error.
+    let _ = writeln!(std::io::stdout(), "{}", result.out);
+    std::process::exit(result.code);
+}

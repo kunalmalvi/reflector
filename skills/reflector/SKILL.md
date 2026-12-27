@@ -78,17 +78,17 @@ See `references/rule-validation.md` for the full checks and examples, and `refer
 Hooks only see tool results, the user's words and the opening of your reply. Starting a reply with "You're right" or "My mistake" already records the user's previous message as a correction. If you notice that you yourself repeated a mistake, for example re-deriving a decision the user already made, record it:
 
 ```bash
-node "<plugin-root>/scripts/reflector.mjs" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
+"<plugin-root>/dist/reflector" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
 ```
 
-Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`.
+Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`. On Windows without a POSIX shell, run `dist\reflector-windows-x86_64.exe` instead.
 
 ## `/reflector` commands
 
 On Claude Code, `/reflector <command>` is a slash command. On Codex, the `UserPromptSubmit` hook runs `/reflector <command>` (or `$reflector <command>`) typed as a prompt and hands you the output. Show that output to the user exactly as given. If the hook did not run (no `[Reflector]` output arrived, for example because the hooks are not trusted yet), run the CLI yourself:
 
 ```bash
-node "<plugin-root>/scripts/reflector.mjs" <command> [args]
+"<plugin-root>/dist/reflector" <command> [args]
 ```
 
 | Command | Effect |
@@ -112,7 +112,6 @@ node "<plugin-root>/scripts/reflector.mjs" <command> [args]
 | `import <file>`, `verify`, `audit` | Import rules from a file; check the project's rules; show sync state |
 | `packs`, `pack install <id\|detected>`, `analytics` | Starter rules; totals across this project's sessions |
 | `stale-guard on\|off`, `thrash <N\|off>` | Guard settings |
-| `console` | Explains how the user starts the web console in a terminal |
 | `doctor` | Check the installation |
 
 ## Guardrails

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.0
+
+Reflector is rewritten in Rust. Behaviour was compared with 0.6.0 by running both on random sessions and random text; the differences that remain are listed under Changed and Fixed.
+
+### Changed
+
+- The plugin ships native binaries for Linux, macOS and Windows. Node.js is no longer needed. A hook takes about 5 ms instead of 67 ms.
+- On Windows, Claude Code needs Git for Windows to run the hooks.
+- Codex asks you to trust the hooks again, because their commands changed.
+- State, settings and project memory files from 0.x are read as they are.
+
+### Removed
+
+- The web console, its API and the activity log it displayed.
+
+### Fixed
+
+- A question such as "can you explain why this is wrong?" counted as a correction.
+- A new rule could retire itself when `max_rules` was reached and only user rules remained.
+- Hooks could lose updates on Windows when many ran at once.
+- A killed hook could delay the next ones for 3 seconds.
+- A failing command with no output was described as "exit code undefined".
+- PowerShell errors were not recognised as failures.
+- `analytics` hotspots did not name the tool.
+
 ## 0.6.0
 
 ### Security

@@ -1,6 +1,6 @@
 # Mistake classification
 
-How Reflector detects, types and groups mistakes. The logic lives in `scripts/lib/detect.mjs` (detection) and `scripts/lib/engine.mjs` (grouping).
+How Reflector detects, types and groups mistakes. The logic lives in `src/detect.rs` (detection) and `src/engine/mod.rs` (grouping).
 
 ## Sources
 
@@ -10,7 +10,7 @@ How Reflector detects, types and groups mistakes. The logic lives in `scripts/li
 | Failed tool call | `PostToolUse`: exit code or error fields in `tool_response`, or error signatures in shell output | Codex |
 | User correction | `UserPromptSubmit` | Both |
 | Agent acknowledgement | `Stop`: the reply opens with "You're right", "My mistake", "Good catch", "I misread" ... and the previous prompt was not already detected | Both |
-| Self-report | `reflector.mjs record <type> "<description>"` | Both |
+| Self-report | `reflector record <type> "<description>"` | Both |
 
 These are not counted as mistakes: prompts inside subagents (`agent_id` set, because they come from the parent agent), user interrupts, permission denials ("the user doesn't want to proceed"), slash commands, and output from read-only shell commands (`grep`, `rg`, `cat`, `git diff`, ...) unless it shows "command not found", "no such file" or `fatal:`.
 
@@ -72,7 +72,7 @@ Subtypes: `forgot_preference`, `forgot_context`, `contradicted`.
 
 ## Scoring user corrections
 
-Each signal adds weight: 2 for strong phrases, 1.5 for medium, 1 for weak ones such as a leading "actually" or "why did you". A repeat marker ("again", "still", "every time") adds 1 when another signal is present. A message counts as a correction at a total of 2 or more. A weak phrase on its own, such as "Actually, can you also add a test?", does not count.
+Each signal adds weight: 2 for strong phrases, 1.5 for medium, 1 for weak ones such as a leading "actually" or "why did you". A repeat marker ("again", "still", "every time") adds 1 when another signal is present. A message counts as a correction at a total of 2 or more. A weak phrase on its own, such as "Actually, can you also add a test?", does not count. A request for an explanation, such as "Can you explain why this is wrong?", does not count either, unless it blames the agent ("why you broke it") or reports a repeat ("still", "again").
 
 "For the Nth time" adds recall weight and lifts the pattern's count to at least N, because the user is telling you how many times it has happened.
 

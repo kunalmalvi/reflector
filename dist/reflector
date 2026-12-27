@@ -1,0 +1,33 @@
+#!/bin/sh
+# Runs the prebuilt Reflector binary for this platform.
+
+self=$0
+case $self in
+  *\\*) self=$(printf '%s' "$self" | tr '\\' '/') ;; # Windows paths under Git Bash
+esac
+case $self in
+  */*) dir=${self%/*} ;;
+  *) dir=. ;;
+esac
+
+case $(uname -sm) in
+  "Linux x86_64" | "Linux amd64") name=reflector-linux-x86_64 ;;
+  "Linux aarch64" | "Linux arm64") name=reflector-linux-aarch64 ;;
+  "Darwin x86_64") name=reflector-darwin-x86_64 ;;
+  "Darwin arm64") name=reflector-darwin-aarch64 ;;
+  MINGW* | MSYS* | CYGWIN*) name=reflector-windows-x86_64.exe ;;
+  *) name= ;;
+esac
+
+if [ -n "$name" ] && [ -x "$dir/$name" ]; then
+  exec "$dir/$name" "$@"
+fi
+# A source checkout without prebuilt binaries: use what `cargo build --release` produced.
+if [ -x "$dir/../target/release/reflector" ]; then
+  exec "$dir/../target/release/reflector" "$@"
+fi
+
+echo "reflector: no binary for $(uname -sm). Build one with: cargo build --release" >&2
+# A hook must never block the agent.
+[ "${1:-}" = hook ] && exit 0
+exit 1
