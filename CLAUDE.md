@@ -23,7 +23,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `json.rs` | The `record!` and `str_enum!` macros: lenient decoding that keeps unknown fields |
 | `memory.rs` | Opt-in project memory: load at session start, promote and strike at stop |
 | `hooks.rs` | One handler per event. Each returns the output object or nothing. |
-| `cli/` | `run()` returns an exit code and text and never prints. Codex's prompt hook reuses it. |
+| `cli/` | `run()` returns an exit code and text and never prints. The prompt hook reuses it. |
 | `sync.rs`, `packs.rs`, `analytics.rs` | Managed block in `CLAUDE.md` / `AGENTS.md`, rule import, `verify`, `audit`; starter rule packs; per-project rollup |
 | `selftest.rs` | `reflector selftest`: a scripted session through the real handlers |
 
@@ -32,7 +32,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Loads remembered rules when project memory is on. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
-| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
+| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. Runs `/reflector …` prompts itself. |
 | `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects a rule that matches the call, at most once per turn. |
 | `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |
 | `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
