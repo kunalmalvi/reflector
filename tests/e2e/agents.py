@@ -7,12 +7,11 @@ runs commands in PowerShell.
 The agent, its tools and its hook system are real. Only the model is replaced by a small server
 that answers from a script: fail a command three times, write the rule Reflector asks for, run a
 command the rule applies to, then use `/reflector`. The test checks what the agent actually sent
-to the model. The `/reflector` run keeps permissions on, so the command file has to allow itself.
+to the model. The `/reflector` run keeps permissions on, so it must not depend on a tool call.
 """
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -45,11 +44,7 @@ def texts(value):
 def decide(conversation, results_since_prompt, phase):
     """Returns ('run', command) or ('say', text)."""
     if phase == "slash":
-        found = re.search(r'`("[^"`]+/dist/reflector" --session "[^"`]*") <arguments>`', conversation)
-        if results_since_prompt or not found:
-            return ("say", "Shown.")
-        call = "& " if WITHOUT_GIT else ""  # PowerShell needs `&` to run a quoted path
-        return ("run", f"{call}{found.group(1)} list")
+        return ("say", "Shown.")
     if phase == "apply":
         return ("run", "ls .") if results_since_prompt == 0 else ("say", "Listed.")
     if results_since_prompt < 3:
@@ -277,12 +272,8 @@ def main(agent):
     if WITHOUT_GIT:
         offered = {shell_of(r) for r in REQUESTS} - {None}
         checks["Claude Code offered PowerShell and no Bash tool"] = offered == {"PowerShell"}
-    if agent == "claude":
-        results = [t for r in REQUESTS for m in r.get("messages", []) if isinstance(m.get("content"), list)
-                   for block in m["content"] if block.get("type") == "tool_result" for t in texts(block)]
-        checks["/reflector list ran without a permission prompt"] = any(listed in t for t in results)
-    else:
-        checks["/reflector list was run by the prompt hook"] = "The user ran a Reflector command" in sent and listed in sent
+    ran = "The user ran a Reflector command and it has already been executed"
+    checks["/reflector list was run by the prompt hook"] = ran in sent and listed in sent
     for name, passed in checks.items():
         print("ok  " if passed else "FAIL", name)
     if not all(checks.values()):

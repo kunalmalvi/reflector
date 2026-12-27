@@ -239,6 +239,21 @@ fn codex_reads_failures_from_output_runs_commands_and_confirms_fixes() {
 }
 
 #[test]
+fn the_reflector_command_is_run_by_the_prompt_hook() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    for prompt in ["/reflector list", "/reflector:reflector"] {
+        let out = s.prompt(prompt);
+        assert!(out.contains("already been executed"), "{out}");
+    }
+    assert!(s
+        .prompt("/reflector add \"When pushing with `git push`, always pull first because pushes get rejected.\"")
+        .contains("Added r1"));
+    assert_eq!(s.state().clock.turn, 1, "commands are not turns");
+}
+
+#[test]
 fn corrupt_session_file_is_moved_aside() {
     let env = Env::new();
     let s = env.session("broken");

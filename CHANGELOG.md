@@ -9,7 +9,7 @@
 ### Changed
 
 - The Windows binary is named `reflector.exe`.
-- `/reflector` runs the program with the agent's shell tool, so it works in Bash and PowerShell.
+- `/reflector` is run by the prompt hook on Claude Code too, so it needs no shell and no permission.
 
 ## 1.0.0
 
