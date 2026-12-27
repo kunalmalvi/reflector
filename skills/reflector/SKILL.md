@@ -47,6 +47,10 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 
 If the occurrences are not really the same mistake (for example, failing tests you are deliberately driving red to green), write `Reflector: dismiss pN` instead of a rule.
 
+**Stale-edit guard.** An edit to this file failed and you have not read it since. Read it, then edit from the fresh contents.
+
+**Thrash breaker.** Several calls failed in a row. Stop, check paths, working directory and environment, or ask the user.
+
 **Rule rN did not prevent the mistake.** The rule is not working. Find what it missed and reply with:
 
 ```
@@ -104,6 +108,11 @@ node "<plugin-root>/scripts/reflector.mjs" <command> [args]
 | `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
 | `memory [on\|off]`, `remember <rN>`, `forget <kN\|all>` | Opt-in project memory: list, keep or delete rules for this project |
+| `sync-md [file] [--proven]` | Add rules to the managed block in `CLAUDE.md` or `AGENTS.md`, only when the user asks |
+| `import <file>`, `verify`, `audit` | Import rules from a file; check the project's rules; show sync state |
+| `packs`, `pack install <id\|detected>`, `analytics` | Starter rules; totals across this project's sessions |
+| `stale-guard on\|off`, `thrash <N\|off>` | Guard settings |
+| `console` | Explains how the user starts the web console in a terminal |
 | `doctor` | Check the installation |
 
 ## Guardrails

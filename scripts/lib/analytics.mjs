@@ -1,11 +1,11 @@
-// Cross-session analytics and effectiveness rollup across persisted Reflector sessions and project memory.
+// Effectiveness rollup across this project's stored sessions and project memory.
 // Pure read-only aggregation; never mutates session or memory files.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir, loadConfig } from './state.mjs';
 import { ruleVerdict } from './engine.mjs';
-import { loadMemory, projectRoot } from './memory.mjs';
+import { loadMemory, projectRoot, sameProject } from './memory.mjs';
 
 function readAllSessions() {
   const dir = path.join(dataDir(), 'sessions');
@@ -24,7 +24,7 @@ function readAllSessions() {
 }
 
 export function computeWorkspaceAnalytics(cwd = process.cwd()) {
-  const sessions = readAllSessions();
+  const sessions = readAllSessions().filter((s) => sameProject(s.cwd, cwd));
   const root = projectRoot(cwd);
   const memory = loadMemory(cwd);
   const cfg = loadConfig();
@@ -86,7 +86,7 @@ export function computeWorkspaceAnalytics(cwd = process.cwd()) {
           });
         }
       }
-      if (r.needs_revision || verdict === 'not_helping') totals.needs_revision++;
+      if (r.needs_revision) totals.needs_revision++;
     }
   }
 

@@ -47,6 +47,14 @@ Start with `/reflector doctor`. It checks the Node version, the state directory 
 | A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule that fails twice without a revision is dropped automatically. |
 | Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
 
+## Web console
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Missing or wrong access token" | The tab was opened without the `#token=` part, or the console restarted | Open the URL printed by the running console. |
+| The console is empty | No agent session recorded for this project | Start the console from the project directory (or pass `--project DIR`) and run the agent there with the plugin enabled. It must use the same `REFLECTOR_DATA_DIR`. |
+| "port 3000 is in use" | Another server owns the port | `console --port 3001` |
+
 ## Files
 
 All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/reflector`, or `~/.local/state/reflector`. On Windows it is `%LOCALAPPDATA%\reflector`. Data from versions before 0.5.0 (in a `reflector-ai-agent` directory) is moved there automatically.

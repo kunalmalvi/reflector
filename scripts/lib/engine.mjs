@@ -183,7 +183,6 @@ export function recordMistake(state, det, settings) {
     warn = true;
   }
   if (det.source === 'tool') {
-    state.failure_streak = (state.failure_streak || 0) + 1;
     if (['edit_mismatch', 'stale_file', 'read_before_edit', 'ambiguous_edit'].includes(det.subtype) && det.files?.length) {
       state.edit_failures = state.edit_failures || {};
       for (const f of det.files) {
@@ -245,25 +244,56 @@ export function staleEditGuard(state, toolName, toolInput, settings) {
       `[Reflector] Stale-edit guard: ${toolName} on \`${shortName}\` failed earlier (${ef.subtype}, turn ${ef.turn}) and the file has not been Read since.`,
       `  Read \`${shortName}\` first and copy the exact lines from the fresh file contents before retrying ${toolName}.`,
     ].join('\n');
-    const block = settings.preflight === 'block' && ef.count >= 1;
+    const block = settings.preflight === 'block' && !ef.blocked;
+    if (block) ef.blocked = true;
     return { text, block, file: shortName, count: ef.count };
   }
   return null;
 }
 
+// Codex has no Read tool and agents often read through the shell, so `cat`, `sed -n`, `rg` and
+// similar count as reading a file whose edit failed.
+const SHELL_READ = /^(cat|head|tail|sed|nl|less|more|bat|rg|grep|awk|git\s+(diff|show))\b/;
+
+export function noteShellRead(state, command) {
+  const failed = Object.keys(state.edit_failures || {});
+  if (!failed.length || !command) return;
+  for (const segment of String(command).split(/&&|\|\||[;|\n]/)) {
+    const part = segment.replace(/\s*2>\s*(&1|\/dev\/null)/g, '').trim();
+    if (!SHELL_READ.test(part) || part.includes('>') || /^sed\b.*\s(-[a-z]*i|--in-place)/.test(part)) continue;
+    const words = part.split(/\s+/).map((w) => normalizeFileKey(w.replace(/^["']|["']$/g, '')));
+    for (const key of failed) {
+      if (words.some((w) => w && (w === key || w.endsWith(`/${key}`) || key.endsWith(`/${w}`)))) noteFileRead(state, [key]);
+    }
+  }
+}
+
+// Consecutive failed calls around the one that just failed. Claude Code reports no success events,
+// so the run is read from the call log: any call without a failure breaks it.
+function failureRun(state, callId) {
+  const calls = state.recent_calls;
+  let at = callId ? calls.findIndex((c) => c.id === callId) : -1;
+  if (at < 0) at = calls.findLastIndex((c) => c.failed);
+  if (at < 0 || !calls[at].failed) return [];
+  const inRun = (c) => Boolean(c?.failed) && c.turn === calls[at].turn;
+  let from = at;
+  let to = at;
+  while (inRun(calls[from - 1])) from--;
+  while (inRun(calls[to + 1])) to++;
+  return calls.slice(from, to + 1);
+}
+
 // Circuit breaker when an agent hits N consecutive tool failures in a row (thrashing/guessing).
-export function checkThrash(state, settings) {
+export function checkThrash(state, settings, callId) {
   const limit = Number.isInteger(settings.thrash_threshold) ? settings.thrash_threshold : 3;
   if (limit < 2) return null;
-  const streak = state.failure_streak || 0;
+  const run = failureRun(state, callId);
+  const streak = run.length;
   if (streak < limit) return null;
   if (state.clock.tool_calls - (state.last_thrash_call ?? -99) < limit) return null;
   state.last_thrash_call = state.clock.tool_calls;
   state.thrash_alerts = (state.thrash_alerts || 0) + 1;
-  const recent = state.mistakes
-    .filter((m) => m.source === 'tool')
-    .slice(-limit)
-    .map((m) => truncate(m.call_summary || m.description, 70));
+  const recent = run.slice(-limit).map((c) => truncate(c.summary, 70));
   return [
     `[Reflector] Thrash breaker: ${streak} consecutive tool failures (${recent.join(' -> ')}).`,
     `  Pause and change strategy before the next call: inspect the full error message, verify file paths/working directory/environment fresh, or ask the user if constraints are unclear.`,
@@ -343,7 +373,17 @@ export function noteCall(state, call) {
 }
 
 // A failure arrived for this call, so it was not a fix.
+// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
+export function dropCall(state) {
+  const dropped = state.recent_calls.pop();
+  if (dropped) state.attempts = state.attempts.filter((a) => a.call !== dropped.call);
+}
+
 export function markCallFailed(state, toolUseId, toolName) {
+  const logged = toolUseId
+    ? state.recent_calls.find((c) => c.id === toolUseId)
+    : state.recent_calls.findLast((c) => c.tool === toolName && !c.failed);
+  if (logged) logged.failed = true;
   const before = state.attempts.length;
   if (toolUseId) state.attempts = state.attempts.filter((a) => a.id !== toolUseId);
   else if (toolName) {

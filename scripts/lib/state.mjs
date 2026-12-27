@@ -203,13 +203,13 @@ export function newState(sessionId, meta = {}) {
     failed_calls: {}, // input hash -> { count, call, turn, type, pattern_id, error, summary }
     files_read: {}, // normalized file path -> tool_call index of last Read
     edit_failures: {}, // normalized file path -> { call, turn, count, subtype, error }
-    failure_streak: 0, // consecutive tool failures in current turn
     thrash_alerts: 0, // total circuit-breaker strategy pauses fired
     last_thrash_call: -99,
     last_write_call: 0, // tool-call index of the last file write, to spot reruns with nothing changed
     last_prompt: { turn: -1, text: '', detected: false },
     attempts: [], // retries of a failed call, confirmed as fixes when they do not fail
     last_reply: { turn: -1, excerpt: '' },
+    activity: [], // hook outputs shown to the agent, newest last
   };
 }
 

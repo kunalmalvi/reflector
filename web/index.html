@@ -3,14 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Reflector — Self-Reflecting Agent Workbench</title>
-  <meta name="description" content="Interactive workbench and hook simulator for the Reflector Claude Code and Codex self-reflecting agent plugin." />
-  <meta property="og:title" content="Reflector — Self-Reflecting Agent Workbench" />
-  <meta property="og:description" content="Interactive workbench and hook simulator for the Reflector Claude Code and Codex self-reflecting agent plugin." />
+  <title>Reflector Console</title>
+  <meta name="description" content="Local console for the Reflector plugin: rules, mistakes and hook activity of your agent sessions." />
   <link rel="icon" type="image/svg+xml" href="/assets/app-icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -26,9 +21,9 @@
           <span>Overview &amp; Rules</span>
           <span class="nav-count mono" id="nav-count-rules">0</span>
         </button>
-        <button type="button" class="nav-item" data-view="simulator">
-          <span>Hook Studio &amp; Trace</span>
-          <span class="nav-count mono" id="nav-count-trace">0</span>
+        <button type="button" class="nav-item" data-view="activity">
+          <span>Hook Activity</span>
+          <span class="nav-count mono" id="nav-count-activity">0</span>
         </button>
         <button type="button" class="nav-item" data-view="lab">
           <span>Detection &amp; Rule Lab</span>
@@ -46,17 +41,13 @@
       <div class="sidebar-section">
         <label class="field-label" for="session-select">Active Session</label>
         <select id="session-select" class="select-input" aria-label="Active Session"></select>
-        <div class="sidebar-actions">
-          <button type="button" id="btn-new-session" class="btn-secondary">New Session</button>
-          <button type="button" id="btn-reset-demo" class="btn-ghost">Reset Demo</button>
-        </div>
         <button type="button" id="btn-delete-session" class="btn-ghost-danger btn-full">Delete Session</button>
       </div>
 
       <div class="sidebar-meta">
         <div class="meta-line">Claude Code &amp; Codex Plugin</div>
         <div class="meta-line" id="sidebar-version">Version 0.5.0 · Zero-dep Node</div>
-        <div class="meta-line">Shortcuts: 1–5 views · / search</div>
+        <div class="meta-line">Shortcuts: 1–5 views · / search · r refresh</div>
       </div>
     </aside>
 
@@ -69,13 +60,14 @@
         </div>
         <div class="topbar-right">
           <button type="button" id="btn-theme-toggle" class="btn-ghost" aria-label="Switch color theme">Dark Mode</button>
+          <button type="button" id="btn-refresh" class="btn-secondary">Refresh</button>
           <button type="button" id="btn-topbar-selftest" class="btn-primary">Run Self-Test</button>
         </div>
       </header>
 
       <nav class="mobile-nav" aria-label="Mobile sections">
         <button type="button" class="mobile-tab is-active" data-view="overview">Overview</button>
-        <button type="button" class="mobile-tab" data-view="simulator">Hooks</button>
+        <button type="button" class="mobile-tab" data-view="activity">Activity</button>
         <button type="button" class="mobile-tab" data-view="lab">Lab</button>
         <button type="button" class="mobile-tab" data-view="policy">Policy</button>
         <button type="button" class="mobile-tab" data-view="diagnostics">Report &amp; CLI</button>
@@ -84,8 +76,6 @@
       <div class="mobile-session-bar" aria-label="Mobile session controls">
         <label class="sr-only" for="mobile-session-select">Session</label>
         <select id="mobile-session-select" class="select-compact" aria-label="Mobile session selector"></select>
-        <button type="button" id="btn-mobile-new-session" class="btn-secondary">New</button>
-        <button type="button" id="btn-mobile-reset-demo" class="btn-ghost">Reset</button>
       </div>
 
       <main class="main-content" id="main-content">
@@ -213,115 +203,28 @@
           </div>
         </section>
 
-        <!-- VIEW 2: HOOK STUDIO & TRACE -->
-        <section id="view-simulator" class="view-panel" aria-labelledby="simulator-heading" hidden>
+        <!-- VIEW 2: HOOK ACTIVITY -->
+        <section id="view-activity" class="view-panel" aria-labelledby="activity-heading" hidden>
           <div class="section-header-row">
             <div>
-              <h1 id="simulator-heading" class="page-heading">Hook Studio &amp; Event Trace</h1>
-              <p class="page-subtitle">Run multi-step lifecycle playbooks or dispatch custom Claude Code / Codex payloads into <code class="inline-code">runHook()</code>.</p>
+              <h1 id="activity-heading" class="page-heading">Hook Activity</h1>
+              <p class="page-subtitle">What Reflector told your agent in this session. Hooks that stayed silent are not listed. The last 50 entries are kept.</p>
             </div>
             <div class="toolbar-controls">
-              <label class="inline-field">
-                <span>Playbook Platform</span>
-                <select id="playbook-platform" class="select-compact" aria-label="Playbook platform">
-                  <option value="claude">claude</option>
-                  <option value="codex">codex</option>
-                </select>
-              </label>
+              <button type="button" id="btn-clear-activity" class="btn-ghost">Clear Activity</button>
             </div>
           </div>
 
           <div class="content-block">
-            <div class="block-header">
-              <div>
-                <h2 class="block-title">End-to-End Lifecycle Playbooks</h2>
-                <p class="block-subtitle">Execute complete multi-hook sequences against the active session to test Reflector's core loops.</p>
-              </div>
-            </div>
-            <div class="preset-grid">
-              <button type="button" class="preset-btn" data-playbook="edit-threshold-and-save">
-                <span class="preset-title">Edit Failure -&gt; Auto-Rule -&gt; Reminder</span>
-                <span class="preset-desc">Triggers Edit failure to hit threshold, saves rule from Stop reply, and fires PreToolUse reminder.</span>
-              </button>
-              <button type="button" class="preset-btn" data-playbook="correction-and-ack">
-                <span class="preset-title">Correction + Agent Acknowledgement</span>
-                <span class="preset-desc">Captures "You're right, my mistake" on Stop, then boosts count via "for the third time".</span>
-              </button>
-              <button type="button" class="preset-btn" data-playbook="compaction-and-subagent">
-                <span class="preset-title">Compaction &amp; Subagent Handoff</span>
-                <span class="preset-desc">Restores rules on compact, propagates to SubagentStart, and ignores subagent prompts.</span>
-              </button>
-              <button type="button" class="preset-btn" data-playbook="preflight-blind-retry">
-                <span class="preset-title">Blind Retry Preflight Guard</span>
-                <span class="preset-desc">Repeats identical failing tsc call with no file writes to verify preflight warn/block.</span>
-              </button>
-              <button type="button" class="preset-btn" data-playbook="stale-edit-and-thrash">
-                <span class="preset-title">Stale-Edit Guard &amp; Thrash Breaker</span>
-                <span class="preset-desc">Catches unread Edit retry with new old_string, then triggers circuit breaker on 3 consecutive failures.</span>
-              </button>
-              <button type="button" class="preset-btn" data-playbook="env-recovery-draft">
-                <span class="preset-title">Env-Var Recovery -&gt; Draft Rule</span>
-                <span class="preset-desc">Fails npm test without NODE_ENV, recovers with NODE_ENV=test, and synthesizes a validated draft rule.</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="two-col-split">
-            <div class="content-block">
-              <div class="block-header">
-                <h2 class="block-title">Custom Hook Composer</h2>
-              </div>
-              <form id="form-hook-dispatch" class="stack-form">
-                <div class="form-row-2">
-                  <div class="form-field">
-                    <label class="field-label" for="hook-name">Hook Event</label>
-                    <select id="hook-name" class="select-input">
-                      <option value="post-tool">post-tool (Failure / Output)</option>
-                      <option value="pre-tool">pre-tool (PreToolUse)</option>
-                      <option value="user-prompt">user-prompt (Prompt)</option>
-                      <option value="stop">stop (Agent Reply)</option>
-                      <option value="session-start">session-start (Start / Compact)</option>
-                      <option value="subagent-start">subagent-start (Subagent)</option>
-                    </select>
-                  </div>
-                  <div class="form-field">
-                    <label class="field-label" for="hook-platform">Platform</label>
-                    <select id="hook-platform" class="select-input">
-                      <option value="claude">claude</option>
-                      <option value="codex">codex</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="form-field">
-                  <label class="field-label" for="hook-payload">Payload JSON</label>
-                  <textarea id="hook-payload" class="code-textarea mono" rows="9" spellcheck="false"></textarea>
-                </div>
-                <div class="form-actions">
-                  <button type="submit" class="btn-primary">Dispatch Hook</button>
-                  <button type="button" id="btn-format-payload" class="btn-secondary">Reset Template</button>
-                </div>
-              </form>
-            </div>
-
-            <div class="content-block">
-              <div class="block-header">
-                <h2 class="block-title">Hook Output Inspector</h2>
-                <span class="muted-meta mono" id="hook-output-meta">Ready</span>
-              </div>
-              <div id="hook-context-preview" class="output-summary" hidden></div>
-              <pre id="hook-output-json" class="code-block mono">Run a lifecycle playbook, dispatch a custom hook, or click any row in the Event Trace below to inspect Reflector's exact JSON output.</pre>
-            </div>
+            <div id="activity-container"></div>
           </div>
 
           <div class="content-block">
             <div class="block-header">
-              <div>
-                <h2 class="block-title">Session Event Trace</h2>
-                <p class="block-subtitle">Chronological record of hooks executed in this session. Click a row to load its input and output into the inspector.</p>
-              </div>
-              <button type="button" id="btn-clear-trace" class="btn-ghost">Clear Trace</button>
+              <h2 class="block-title">Message</h2>
+              <span class="muted-meta mono" id="activity-meta">No entry selected</span>
             </div>
-            <div id="trace-container"></div>
+            <pre id="activity-text" class="code-block mono">Select a row to read the message.</pre>
           </div>
         </section>
 
@@ -354,9 +257,6 @@
               <div class="form-actions">
                 <button type="submit" class="btn-primary">Validate Rule</button>
                 <button type="button" id="btn-adopt-validated" class="btn-secondary" hidden>Add to Active Session</button>
-                <button type="button" id="btn-sample-valid" class="btn-secondary">Valid Example</button>
-                <button type="button" id="btn-sample-invalid" class="btn-ghost">Vague Example</button>
-                <button type="button" id="btn-sample-unsafe" class="btn-ghost">Unsafe Example</button>
               </div>
             </form>
             <div id="validator-results" class="validator-results" hidden></div>
@@ -379,12 +279,11 @@
               <div>
                 <form id="form-inspect-prompt" class="stack-form">
                   <div class="form-field">
-                    <label class="field-label" for="inspect-prompt-input">Simulated User Prompt</label>
-                    <textarea id="inspect-prompt-input" class="code-textarea" rows="4">No, I already told you for the third time to run pytest from the backend directory!</textarea>
+                    <label class="field-label" for="inspect-prompt-input">User Prompt</label>
+                    <textarea id="inspect-prompt-input" class="code-textarea" rows="4" placeholder="Paste a prompt you sent to your agent"></textarea>
                   </div>
                   <div class="form-actions">
                     <button type="submit" class="btn-primary">Analyze Prompt</button>
-                    <button type="button" id="btn-inspect-neutral" class="btn-ghost">Test Neutral Message</button>
                   </div>
                 </form>
 
@@ -401,7 +300,7 @@
                     </div>
                     <div class="form-field">
                       <label class="field-label" for="inspect-tool-target">Command or File Path</label>
-                      <input id="inspect-tool-target" type="text" class="text-input mono" value="pytest -q tests" />
+                      <input id="inspect-tool-target" type="text" class="text-input mono" placeholder="pytest -q tests" required />
                     </div>
                   </div>
                   <div class="form-field">
@@ -416,11 +315,11 @@
                 <form id="form-inspect-reply" class="stack-form" hidden>
                   <div class="form-field">
                     <label class="field-label" for="inspect-reply-prompt">Previous User Prompt</label>
-                    <input id="inspect-reply-prompt" type="text" class="text-input" value="Use tabs instead of spaces in this file." />
+                    <input id="inspect-reply-prompt" type="text" class="text-input" placeholder="The prompt the agent was answering" />
                   </div>
                   <div class="form-field">
                     <label class="field-label" for="inspect-reply-text">Assistant Reply Opening</label>
-                    <textarea id="inspect-reply-text" class="code-textarea" rows="3">You're right, my mistake — I forgot you asked for tabs. Let me update the indentation now.</textarea>
+                    <textarea id="inspect-reply-text" class="code-textarea" rows="3" placeholder="The first lines of the agent's reply"></textarea>
                   </div>
                   <div class="form-actions">
                     <button type="submit" class="btn-primary">Check Acknowledgement</button>
@@ -601,7 +500,6 @@
                 </div>
                 <div class="form-actions">
                   <button type="submit" class="btn-primary">Validate &amp; Import</button>
-                  <button type="button" id="btn-import-sample" class="btn-ghost">Load Sample Pack</button>
                 </div>
               </form>
               <div id="import-feedback" class="inline-feedback" aria-live="polite"></div>
@@ -735,31 +633,6 @@
     </div>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
-
-  <!-- New Session Modal -->
-  <dialog id="session-dialog" class="modal-dialog" aria-labelledby="session-dialog-title">
-    <form id="form-new-session" class="modal-form">
-      <div class="modal-header">
-        <h2 id="session-dialog-title" class="block-title">Create New Session</h2>
-        <button type="button" id="btn-close-session-dialog" class="btn-ghost" aria-label="Close new session dialog">Close</button>
-      </div>
-      <div class="form-field">
-        <label class="field-label" for="input-session-id">Session ID (optional)</label>
-        <input id="input-session-id" type="text" class="text-input mono" placeholder="e.g. sprint-42-api" />
-      </div>
-      <div class="form-field">
-        <label class="field-label" for="input-session-platform">Platform</label>
-        <select id="input-session-platform" class="select-input">
-          <option value="claude">claude (Claude Code)</option>
-          <option value="codex">codex (Codex CLI)</option>
-        </select>
-      </div>
-      <div class="modal-footer">
-        <button type="button" id="btn-cancel-session-dialog" class="btn-secondary">Cancel</button>
-        <button type="submit" class="btn-primary">Create Session</button>
-      </div>
-    </form>
-  </dialog>
 
   <!-- Record Mistake Modal -->
   <dialog id="record-dialog" class="modal-dialog" aria-labelledby="record-dialog-title">

@@ -18,8 +18,8 @@
   --status-err-bg: #fef2f2;
   --status-err-border: #fecaca;
   --backdrop: rgba(15, 23, 42, 0.36);
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-sm: 6px;
   --radius-md: 8px;
 }
@@ -196,12 +196,6 @@ textarea:focus-visible {
   gap: 8px;
   padding-top: 16px;
   border-top: 1px solid var(--border-hairline);
-}
-
-.sidebar-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
 }
 
 .btn-full {
@@ -794,43 +788,7 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
-/* Presets & Split Grids */
-.preset-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.preset-btn {
-  text-align: left;
-  padding: 12px 14px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.preset-btn:hover {
-  border-color: var(--accent);
-  background: var(--bg-subtle);
-}
-
-.preset-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.preset-desc {
-  font-size: 12px;
-  color: var(--ink-secondary);
-  line-height: 1.4;
-}
-
+/* Split Grids */
 .two-col-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -856,16 +814,6 @@ textarea:focus-visible {
   word-break: break-word;
   max-height: 440px;
   overflow: auto;
-}
-
-.output-summary {
-  margin-bottom: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  font-size: 13px;
-  white-space: pre-wrap;
 }
 
 .validator-results {
@@ -1145,7 +1093,6 @@ textarea:focus-visible {
 
 /* Responsive */
 @media (max-width: 1100px) {
-  .preset-grid,
   .packs-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1219,7 +1166,6 @@ textarea:focus-visible {
     border-top: 1px solid var(--border-hairline);
   }
   .rule-form,
-  .preset-grid,
   .form-row-2,
   .config-grid {
     grid-template-columns: 1fr;

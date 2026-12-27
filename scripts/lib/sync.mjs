@@ -58,7 +58,7 @@ export function renderManagedBlock(rules) {
   const lines = [
     MARKER_START,
     '## Rules learned by Reflector',
-    '<!-- Managed by Reflector. Edit rules via /reflector or remove markers to detach. -->',
+    '<!-- Reflector adds rules here. Delete a line to drop that rule; remove the markers to detach. -->',
     '',
   ];
   if (rules.length) {
@@ -77,51 +77,65 @@ function stripManagedBlock(content) {
   return `${content.slice(0, start)}\n${content.slice(end + MARKER_END.length)}`;
 }
 
-// Merge candidate rules into CLAUDE.md / AGENTS.md inside managed markers while preserving
-// all user-authored text outside the markers and deduplicating against existing manual rules.
-export function syncRulesToMarkdown({ cwd, file = 'CLAUDE.md', rules = [], dryRun = false }) {
-  const { root, filePath, relativePath } = resolveTargetFile(cwd, file);
+// Writing is limited to Markdown files that really live inside the project, symlinks included.
+function resolveSyncTarget(cwd, file) {
+  const target = resolveTargetFile(cwd, file);
+  if (!/\.mdx?$/i.test(target.filePath)) throw new Error('Target file must be a Markdown file (.md).');
+  if (!fs.existsSync(target.filePath)) return target;
+  const real = fs.realpathSync(target.filePath);
+  const rel = path.relative(fs.realpathSync(target.root), real);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !/\.mdx?$/i.test(real)) {
+    throw new Error('Target file is a link that leaves the project or is not Markdown.');
+  }
+  return { ...target, filePath: real };
+}
+
+// Merge rules into the managed block of CLAUDE.md / AGENTS.md. Text outside the markers is never
+// touched. Rules already in the block stay, unless `superseded` lists their older wording.
+export function syncRulesToMarkdown({ cwd, file = 'CLAUDE.md', rules = [], superseded = [], dryRun = false }) {
+  const { root, filePath, relativePath } = resolveSyncTarget(cwd, file);
   const exists = fs.existsSync(filePath);
   const current = exists ? fs.readFileSync(filePath, 'utf8') : '';
-  const outside = stripManagedBlock(current);
-  const manualRules = extractRulesFromText(outside).map((text, idx) => ({
-    id: `manual-${idx + 1}`,
-    status: 'active',
-    text,
-  }));
+  const start = current.indexOf(MARKER_START);
+  const end = current.indexOf(MARKER_END);
+  const hasBlock = start !== -1 && end > start;
+  const asRule = (text, i) => ({ id: `file-${i + 1}`, status: 'active', text });
 
-  const accepted = [];
+  const manual = extractRulesFromText(stripManagedBlock(current));
+  const old = new Set(superseded.map((t) => parseRule(t)?.text).filter(Boolean));
+  const kept = hasBlock
+    ? extractRulesFromText(current.slice(start, end)).filter((t) => !old.has(parseRule(t).text))
+    : [];
+  const keptTexts = new Set(kept.map((t) => parseRule(t).text));
+
+  const added = [];
   const skipped = [];
   for (const rawText of rules) {
     const clean = redact(String(rawText || '').trim());
-    const check = validateRule(clean, {
-      existing: [...manualRules, ...accepted.map((t, i) => ({ id: `sync-${i + 1}`, status: 'active', text: t }))],
-    });
+    if (keptTexts.has(parseRule(clean)?.text)) continue;
+    const check = validateRule(clean, { existing: [...manual, ...kept, ...added].map(asRule) });
     if (!check.ok) {
       skipped.push({ text: clean, reasons: check.errors });
       continue;
     }
-    accepted.push(check.parsed.text);
+    added.push(check.parsed.text);
   }
 
-  const block = renderManagedBlock(accepted);
-  let nextContent;
-  const start = current.indexOf(MARKER_START);
-  const end = current.indexOf(MARKER_END);
-  if (start !== -1 && end !== -1 && end > start) {
+  const synced = [...kept, ...added];
+  const block = renderManagedBlock(synced);
+  let nextContent = current;
+  if (hasBlock) {
     nextContent = `${current.slice(0, start)}${block}${current.slice(end + MARKER_END.length)}`;
-  } else if (current.trim()) {
-    nextContent = `${current.replace(/\s+$/, '')}\n\n${block}\n`;
-  } else {
+  } else if (synced.length) {
     const title = path.basename(filePath).toUpperCase().includes('AGENT') ? '# Agent Guidelines' : '# Project Guidelines';
-    nextContent = `${title}\n\n${block}\n`;
+    nextContent = `${current.trim() ? current.replace(/\s+$/, '') : title}\n\n${block}\n`;
   }
 
   const changed = nextContent !== current;
   if (!dryRun && changed) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, nextContent, 'utf8');
+    fs.writeFileSync(tmp, nextContent, { encoding: 'utf8', mode: exists ? fs.statSync(filePath).mode : 0o644 });
     fs.renameSync(tmp, filePath);
   }
 
@@ -132,8 +146,9 @@ export function syncRulesToMarkdown({ cwd, file = 'CLAUDE.md', rules = [], dryRu
     existed: exists,
     changed,
     dryRun,
-    syncedCount: accepted.length,
-    syncedRules: accepted,
+    addedCount: added.length,
+    syncedCount: synced.length,
+    syncedRules: synced,
     skipped,
     block,
   };

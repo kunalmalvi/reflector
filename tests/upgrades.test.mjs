@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { freshDataDir } from './helpers.mjs';
+import { freshDataDir, recordedSession } from './helpers.mjs';
 import { RULE_PACKS, detectRepoStack, installPack } from '../scripts/lib/packs.mjs';
 import { computeWorkspaceAnalytics } from '../scripts/lib/analytics.mjs';
 import { verifyWorkspaceRules, syncRulesToMarkdown } from '../scripts/lib/sync.mjs';
@@ -14,14 +14,14 @@ import { validateRule, ruleTriggers } from '../scripts/lib/rules.mjs';
 import { runCli } from '../scripts/lib/cli.mjs';
 import { loadState } from '../scripts/lib/state.mjs';
 import { loadMemory } from '../scripts/lib/memory.mjs';
-import { handleInstallPack, handleVerifyRules, seedDemoSession } from '../web/lib/api-handlers.mjs';
+import { handleInstallPack, handleVerifyRules, } from '../web/lib/api-handlers.mjs';
 import { createAppServer } from '../server.mjs';
 
-function withTempWorkspace(fn) {
+async function withTempWorkspace(fn) {
   const dataDir = freshDataDir();
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reflector-upg-'));
   try {
-    return fn(workDir);
+    return await fn(workDir);
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(workDir, { recursive: true, force: true });
@@ -44,7 +44,7 @@ test('every rule in every starter rule pack passes validateRule() and produces c
   }
 });
 
-test('detectRepoStack identifies manifests across Node/TS, Python, Git, Docker, and Go/Rust repos', () => {
+test('detectRepoStack identifies manifests across Node/TS, Python, Git, Docker, and Go/Rust repos', () =>
   withTempWorkspace((repo) => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'package.json'), '{}');
@@ -58,14 +58,13 @@ test('detectRepoStack identifies manifests across Node/TS, Python, Git, Docker, 
     assert.ok(det.recommended_ids.includes('git-safety'));
     assert.ok(det.recommended_ids.includes('docker-db'));
     assert.ok(!det.recommended_ids.includes('go-rust'));
-  });
-});
+  }));
 
-test('installPack installs and deduplicates rules in active session and project memory', () => {
+test('installPack installs and deduplicates rules in active session and project memory', () =>
   withTempWorkspace((repo) => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'package.json'), '{}');
-    const sid = seedDemoSession(repo, true);
+    const sid = recordedSession(repo);
 
     const first = handleInstallPack({ sessionId: sid, packId: 'node-ts', target: 'session', cwd: repo });
     assert.equal(first.status, 200);
@@ -83,13 +82,12 @@ test('installPack installs and deduplicates rules in active session and project 
     assert.equal(memRes.ok, true);
     assert.ok(memRes.added_count >= 9);
     assert.equal(loadMemory(repo).rules.length, memRes.added_count);
-  });
-});
+  }));
 
-test('computeWorkspaceAnalytics aggregates metrics, hotspots, and promotion candidates across sessions', () => {
+test('computeWorkspaceAnalytics aggregates metrics, hotspots, and promotion candidates across sessions', () =>
   withTempWorkspace((repo) => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-    seedDemoSession(repo, true);
+    recordedSession(repo);
 
     const analytics = computeWorkspaceAnalytics(repo);
     assert.equal(analytics.totals.sessions, 1);
@@ -102,10 +100,9 @@ test('computeWorkspaceAnalytics aggregates metrics, hotspots, and promotion cand
     assert.ok(analytics.hotspots.length >= 2);
     assert.equal(analytics.promotion_candidates.length, 1);
     assert.match(analytics.promotion_candidates[0].text, /pytest/);
-  });
-});
+  }));
 
-test('verifyWorkspaceRules passes on clean synced rules and flags secret leaks or cross-file duplicates', () => {
+test('verifyWorkspaceRules passes on clean synced rules and flags secret leaks or cross-file duplicates', () =>
   withTempWorkspace((repo) => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     syncRulesToMarkdown({
@@ -143,14 +140,13 @@ test('verifyWorkspaceRules passes on clean synced rules and flags secret leaks o
     assert.equal(secretCheck.ok, false);
     assert.equal(secretCheck.error_count, 1);
     assert.match(secretCheck.issues.find((i) => i.severity === 'error').reason, /secret-like credential/);
-  });
-});
+  }));
 
 test('CLI commands (packs, pack install, analytics, verify) and HTTP API routes work end-to-end', async () => {
   await withTempWorkspace(async (repo) => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'package.json'), '{}');
-    const sid = seedDemoSession(repo, true);
+    const sid = recordedSession(repo);
 
     const packsCli = runCli(['packs', '--cwd', repo], { cwd: repo });
     assert.equal(packsCli.code, 0);
@@ -171,7 +167,7 @@ test('CLI commands (packs, pack install, analytics, verify) and HTTP API routes 
 
     assert.equal(handleVerifyRules({ cwd: repo }).body.ok, true);
 
-    const server = createAppServer({ cwd: repo });
+    const server = createAppServer({ cwd: repo, token: 't' });
     try {
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
       const { port } = server.address();
@@ -179,7 +175,7 @@ test('CLI commands (packs, pack install, analytics, verify) and HTTP API routes 
 
       const res = await fetch(`${base}/api/packs/install`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer t' },
         body: JSON.stringify({ sessionId: sid, packId: 'core-editing', target: 'session' }),
       });
       assert.equal(res.status, 200);
@@ -188,7 +184,7 @@ test('CLI commands (packs, pack install, analytics, verify) and HTTP API routes 
       assert.ok(body.snapshot.analytics);
       assert.ok(body.snapshot.packs);
 
-      const verRes = await fetch(`${base}/api/verify`, { method: 'POST', body: '{}' });
+      const verRes = await fetch(`${base}/api/verify`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer t' }, body: '{}' });
       assert.equal(verRes.status, 200);
       assert.equal((await verRes.json()).ok, true);
     } finally {

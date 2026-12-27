@@ -40,7 +40,7 @@ import { auditWorkspace, extractRulesFromText, resolveTargetFile, syncRulesToMar
 import { detectRepoStack, installPack } from './packs.mjs';
 import { computeWorkspaceAnalytics } from './analytics.mjs';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 
 const HELP = `Reflector ${VERSION}: learns from repeated mistakes within a session.
 
@@ -54,7 +54,7 @@ Viewing
   report                      Session report: what went wrong, which rules worked, fixes learned, rules worth keeping
   export [--proven]           Active rules as Markdown, to paste into CLAUDE.md / AGENTS.md (--proven: only rules that worked)
   sync-md [file] [--proven] [--memory] [--dry-run]
-                              Sync rules into CLAUDE.md or AGENTS.md inside managed markers (preserves manual content)
+                              Add rules to the managed block in CLAUDE.md or AGENTS.md (keeps existing and manual content)
   import <file> [--memory]    Import and validate rules from Markdown (CLAUDE.md/AGENTS.md) or JSON into session/memory
 
 Managing rules
@@ -94,6 +94,7 @@ Project memory (opt-in; rules that worked are kept for the project and loaded in
   pack install <id|detected> [--memory]
                               Install a starter rule pack (or all detected packs) into session or project memory
   analytics                   Cross-session effectiveness rollup, top failure hotspots, and promotion candidates
+  console [--port N]          Start the web console for the current project (run in a terminal)
   doctor                      Check the installation, state directory and session lookup
   selftest [claude|codex]     Run a scripted session through the hooks in a temp directory
 
@@ -289,6 +290,10 @@ export function runCli(argv, ctx = {}) {
   if (['help', '-h', '--help'].includes(cmd)) return { code: 0, out: HELP };
   if (cmd === 'version' || cmd === '--version') return { code: 0, out: VERSION };
   if (cmd === 'doctor') return doctor(flags);
+  if (cmd === 'console') {
+    const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'reflector.mjs');
+    return { code: 0, out: `The web console runs until you stop it. Start it from your project directory in a terminal:\n  node "${entry}" console [--port N]` };
+  }
   if (cmd === 'selftest') return selftest(args[0] === 'codex' ? 'codex' : 'claude');
   if (cmd === 'config') {
     const cfg = loadConfig();
@@ -450,7 +455,8 @@ export function runCli(argv, ctx = {}) {
   if (!sessionId) {
     return { code: 1, out: 'No Reflector session found. Hooks record a session on the first prompt; check that the plugin is enabled, or pass --session <id>. Run "reflector doctor" for details.' };
   }
-  const meta = { cwd: ctx.cwd, platform: ctx.platform };
+  // An existing session keeps the directory its hooks recorded, wherever the CLI is run from.
+  const meta = { cwd: sessionExists(sessionId) ? undefined : ctx.cwd, platform: ctx.platform };
 
   const readOnly = ['status', 'list', 'stats', 'log', 'export', 'report', 'validate', 'sync-md'];
   if (readOnly.includes(cmd)) {
@@ -486,7 +492,7 @@ export function runCli(argv, ctx = {}) {
           return { code: 1, out: flags.proven ? 'No proven rules to sync yet.' : 'No active rules to sync.' };
         }
         try {
-          const res = syncRulesToMarkdown({ cwd, file: targetFile, rules: combined, dryRun: flags.dryRun });
+          const res = syncRulesToMarkdown({ cwd, file: targetFile, rules: combined, superseded: state.rules.flatMap((r) => r.history.map((h) => h.text)), dryRun: flags.dryRun });
           if (flags.json) return { code: 0, out: JSON.stringify(res, null, 2) };
           const header = res.dryRun
             ? `Dry run — ${res.syncedCount} rule(s) ready for ${res.relativePath}${res.skipped.length ? ` (${res.skipped.length} skipped as duplicates/invalid)` : ''}:`

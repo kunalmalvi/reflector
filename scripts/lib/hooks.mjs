@@ -24,12 +24,14 @@ import {
   checkThrash,
   confirmAttempts,
   dismissPattern,
+  dropCall,
   findPattern,
   findRule,
   markCallFailed,
   markInjected,
   noteCall,
   noteFileRead,
+  noteShellRead,
   noteApplied,
   parseAgentReply,
   pendingPatterns,
@@ -50,6 +52,7 @@ import { oneLine, redact, splitArgs, truncate } from './util.mjs';
 const FULL_REFRESH_TURNS = 20;
 // Claude Code caps injected context at 10,000 characters; stay well under it.
 const MAX_CONTEXT = 9000;
+const MAX_ACTIVITY = 50;
 
 function meta(input, platform) {
   return { cwd: input.cwd, platform };
@@ -136,7 +139,6 @@ function userPrompt(input, platform) {
   const result = updateState(input.session_id, meta(input, platform), (state) => {
     const settings = effectiveSettings(state);
     confirmAttempts(state); // a new prompt means the previous turn's retries did not fail
-    state.failure_streak = 0;
     const replyBefore = state.last_reply?.turn === state.clock.turn ? state.last_reply.excerpt : '';
     state.clock.turn += 1;
     const turn = state.clock.turn;
@@ -202,6 +204,7 @@ function preTool(input, platform) {
     const target = callTargets(input.tool_name, input.tool_input);
     noteCall(state, { id: input.tool_use_id || '', tool: target.tool, head: target.head, files: target.files, command: target.command ? truncate(oneLine(redact(target.command)), 200) : '', summary: summarizeCall(input.tool_name, input.tool_input) });
     if (target.reads) noteFileRead(state, target.files);
+    else noteShellRead(state, target.command);
     const settings = effectiveSettings(state);
     const parts = [];
     const preflight = preflightCheck(state, hashInput(input.tool_name, input.tool_input), settings);
@@ -218,7 +221,8 @@ function preTool(input, platform) {
         blocked = Boolean(guard.block);
       }
     }
-    if (target.changes) state.last_write_call = state.clock.tool_calls;
+    if (blocked) dropCall(state);
+    else if (target.changes) state.last_write_call = state.clock.tool_calls;
     if (settings.reminders) {
       const matched = rulesForToolCall(state, input.tool_name, input.tool_input, { max: 2 });
       for (const { rule } of matched) {
@@ -245,17 +249,10 @@ function preTool(input, platform) {
 function postTool(input, platform) {
   const det = detectToolFailure(input);
   if (!det) {
-    // Codex also reports successes: confirm a retry as the fix right away and reset failure streak.
+    // Codex also reports successes: confirm a retry as the fix right away.
     const id = input.tool_use_id;
-    if (sessionExists(input.session_id)) {
-      const current = loadState(input.session_id);
-      const hasAttempt = Boolean(id && current.attempts?.some((a) => a.id === id));
-      if (hasAttempt || (current.failure_streak || 0) > 0) {
-        updateState(input.session_id, meta(input, platform), (state) => {
-          state.failure_streak = 0;
-          if (hasAttempt) confirmAttempts(state, { id });
-        });
-      }
+    if (id && sessionExists(input.session_id) && loadState(input.session_id).attempts.some((a) => a.id === id)) {
+      updateState(input.session_id, meta(input, platform), (state) => confirmAttempts(state, { id }));
     }
     return null;
   }
@@ -286,7 +283,7 @@ function postTool(input, platform) {
     }
     // Only fire thrash breaker when not already issuing a full rule/revision request on this exact call.
     if (event !== 'threshold' && event !== 'revise') {
-      const thrash = checkThrash(state, settings);
+      const thrash = checkThrash(state, settings, id);
       if (thrash) parts.push(thrash);
     }
     return parts.filter(Boolean).join('\n\n');
@@ -336,7 +333,6 @@ function stop(input, platform) {
     const settings = effectiveSettings(state);
     const turn = state.clock.turn;
     confirmAttempts(state);
-    state.failure_streak = 0;
     const { adds, revisions, dismissals } = parseAgentReply(message);
     // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
     const plain = String(message || '')
@@ -469,11 +465,39 @@ const HANDLERS = {
   'session-end': sessionEnd,
 };
 
+// Keep what Reflector told the agent, so the user can review real interventions in the console.
+function logActivity(name, input, platform, out, ms) {
+  try {
+    if (!sessionExists(input.session_id)) return;
+    const specific = out.hookSpecificOutput || {};
+    const blocked = specific.permissionDecision === 'deny' || out.decision === 'block';
+    const text = [out.systemMessage, specific.additionalContext, specific.permissionDecisionReason, out.reason].filter(Boolean).join('\n\n');
+    updateState(input.session_id, {}, (state) => {
+      const entry = {
+        at: new Date().toISOString(),
+        hook: name,
+        platform,
+        tool: input.tool_name || '',
+        turn: state.clock.turn,
+        duration_ms: ms,
+        outcome: blocked ? 'blocked' : specific.additionalContext ? 'context' : 'message',
+        text: truncate(redact(text), 2000),
+      };
+      state.activity = [...state.activity, entry].slice(-MAX_ACTIVITY);
+    });
+  } catch {
+    /* the log is for the user's benefit; never fail a hook over it */
+  }
+}
+
 export function runHook(name, input, platform) {
   const handler = HANDLERS[name];
   if (!handler) throw new Error(`unknown hook "${name}"`);
   if (!input || !input.session_id) return null;
-  return handler(input, platform);
+  const started = performance.now();
+  const out = handler(input, platform);
+  if (out) logActivity(name, input, platform, out, Math.round(performance.now() - started));
+  return out;
 }
 
 export function detectPlatform(flag) {

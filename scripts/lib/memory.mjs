@@ -27,6 +27,18 @@ export function projectRoot(cwd) {
   }
 }
 
+function realPath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+export function sameProject(a, b) {
+  return Boolean(a && b) && realPath(projectRoot(a)) === realPath(projectRoot(b));
+}
+
 function memoryFile(root) {
   const hash = crypto.createHash('sha256').update(root).digest('hex').slice(0, 16);
   return path.join(dataDir(), 'projects', `${hash}.json`);
