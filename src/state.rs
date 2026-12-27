@@ -630,63 +630,23 @@ pub fn quarantine_if_corrupt(file: &Path, is_valid: impl Fn(&Value) -> bool) {
     let _ = fs::rename(file, suffixed(file, &format!(".corrupt-{}", now_ms())));
 }
 
-const STALE_LOCK: Duration = Duration::from_secs(3);
-const LOCK_WAIT_MS: i64 = 4000;
-
-/// Removes the lock directory even when the caller panics.
-struct LockGuard(PathBuf);
-
-impl Drop for LockGuard {
-    fn drop(&mut self) {
-        for _ in 0..5 {
-            if fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-/// Hooks for parallel tool calls run concurrently, so every read-modify-write holds a lock.
-/// A lock is held for milliseconds. One older than `STALE_LOCK` was left by a killed process, and
-/// waiters outlast it, so its removal costs no update.
+/// Hooks for parallel tool calls run concurrently, so every read-modify-write holds an exclusive
+/// operating-system lock on `<file>.flock`. Waiters are woken as soon as it is free, and the system
+/// releases it if the holder dies. The hook timeouts of the agents bound any wait.
 pub fn with_lock<T>(file: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let lock = suffixed(file, ".lock");
     if let Some(dir) = file.parent() {
         create_private_dir(dir)?;
     }
-    let deadline = now_ms() + LOCK_WAIT_MS;
-    loop {
-        match fs::create_dir(&lock) {
-            Ok(()) => break,
-            Err(e) => {
-                // Windows reports "access denied" while another process is removing the directory.
-                let busy = e.kind() == io::ErrorKind::AlreadyExists
-                    || (cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied);
-                if !busy {
-                    return Err(e);
-                }
-                let stale = fs::metadata(&lock)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > STALE_LOCK));
-                if stale {
-                    let _ = fs::remove_dir_all(&lock);
-                }
-                if now_ms() > deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("timed out waiting for lock {}", lock.display()),
-                    ));
-                }
-                let jitter = SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0, |d| u64::from(d.subsec_nanos() ^ std::process::id()) % 20);
-                thread::sleep(Duration::from_millis(5 + jitter));
-            }
-        }
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    let _guard = LockGuard(lock);
-    work()
+    let lock = options.open(suffixed(file, ".flock"))?;
+    lock.lock()?;
+    work() // `lock` is closed, and so released, on return
 }
 
 // ---------------------------------------------------------------- store
@@ -939,12 +899,15 @@ impl Store {
             let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
                 continue;
             };
-            let is_lock = entry.file_name().to_string_lossy().ends_with(".lock");
-            if older_than(modified, if is_lock { 60 } else { ttl }) {
-                let path = entry.path();
-                if fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path)).is_ok() {
-                    removed += 1;
-                }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // A lock file goes once its session is gone; `.lock` directories are from 0.x.
+            let stale = match name.strip_suffix(".flock") {
+                Some(session) => older_than(modified, 60) && !self.sessions_dir().join(session).exists(),
+                None => older_than(modified, if name.ends_with(".lock") { 60 } else { ttl }),
+            };
+            let path = entry.path();
+            if stale && fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path)).is_ok() {
+                removed += 1;
             }
         }
         removed

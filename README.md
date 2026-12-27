@@ -205,7 +205,7 @@ scripts/                 smoke.py (runs the manifest hook commands), vendor.sh (
 
 ## Building from source
 
-Needs Rust 1.85 or newer.
+Needs Rust 1.89 or newer.
 
 ```bash
 cargo test

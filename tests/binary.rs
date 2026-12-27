@@ -114,6 +114,23 @@ fn environment_overrides_apply() {
 }
 
 #[test]
+fn a_lock_left_behind_by_a_dead_process_does_not_block() {
+    let data = TempDir::new();
+    let store = Store::at(data.path());
+    std::fs::create_dir_all(store.sessions_dir()).unwrap();
+    // A leftover lock file is unlocked, and a 0.x lock directory is ignored.
+    std::fs::write(store.sessions_dir().join("s.json.flock"), "").unwrap();
+    std::fs::create_dir(store.sessions_dir().join("s.json.lock")).unwrap();
+    let out = run(
+        &data,
+        &["hook", "user-prompt"],
+        &json!({ "session_id": "s", "cwd": data.str(), "prompt": "go" }).to_string(),
+    );
+    assert!(out.status.success());
+    assert_eq!(store.load_state("s", &Meta::default()).clock.turn, 1);
+}
+
+#[test]
 fn no_mistake_is_lost_when_many_hooks_run_at_once() {
     let data = TempDir::new();
     let count = 150;

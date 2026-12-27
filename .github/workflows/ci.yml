@@ -27,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.85 --profile minimal
-      - run: cargo +1.85 check --locked
+      - run: rustup toolchain install 1.89 --profile minimal
+      - run: cargo +1.89 check --locked
 
   # The binaries that get committed to dist/ (see scripts/vendor.sh).
   build:

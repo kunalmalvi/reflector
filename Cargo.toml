@@ -2,7 +2,7 @@
 name = "reflector"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"
 description = "Claude Code and Codex plugin: the agent learns from mistakes it repeats within a session."
 repository = "https://github.com/kunalmalvi/reflector"
