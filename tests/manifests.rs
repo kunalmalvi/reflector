@@ -30,11 +30,23 @@ fn every_hook_entry_runs_the_launcher_with_a_known_event() {
     ] {
         let hooks = json(file);
         for (event, groups) in hooks["hooks"].as_object().unwrap() {
-            for hook in groups.as_array().unwrap().iter().flat_map(|g| g["hooks"].as_array().unwrap()) {
+            for hook in groups
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|g| g["hooks"].as_array().unwrap())
+            {
                 let command = hook["command"].as_str().unwrap();
-                let name = command.split(" hook ").nth(1).and_then(|r| r.split(' ').next()).unwrap();
+                let name = command
+                    .split(" hook ")
+                    .nth(1)
+                    .and_then(|r| r.split(' ').next())
+                    .unwrap();
                 assert!(HOOKS.contains(&name), "{event}: {command}");
-                assert_eq!(command, format!("\"{variable}/dist/reflector\" hook {name} --platform {platform}"));
+                assert_eq!(
+                    command,
+                    format!("\"{variable}/dist/reflector\" hook {name} --platform {platform}")
+                );
                 if platform == "codex" {
                     let windows = hook["commandWindows"].as_str().unwrap();
                     assert!(windows.ends_with(&format!("hook {name} --platform codex")), "{windows}");
