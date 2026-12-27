@@ -149,7 +149,8 @@ export function withLock(file, fn) {
       fs.mkdirSync(lock);
       break;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+      // Windows reports EPERM while another process is still removing the lock directory.
+      if (err.code !== 'EEXIST' && !(process.platform === 'win32' && err.code === 'EPERM')) throw err;
       try {
         if (Date.now() - fs.statSync(lock).mtimeMs > STALE_LOCK_MS) fs.rmSync(lock, { recursive: true, force: true });
       } catch {
@@ -162,7 +163,7 @@ export function withLock(file, fn) {
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    fs.rmSync(lock, { recursive: true, force: true, maxRetries: 5, retryDelay: 10 });
   }
 }
 
