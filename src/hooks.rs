@@ -164,8 +164,9 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
     }
     let prompt = hook.text("prompt");
 
-    // Codex has no plugin slash commands, so "/reflector ..." or "$reflector ..." is handled here.
-    if hook.platform == "codex" {
+    // "/reflector ..." (or "$reflector ..." on Codex, which has no plugin slash commands) is run
+    // here, so it needs no shell tool and no permission.
+    if matches!(hook.platform, "claude" | "codex") {
         let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
         if let Some(g) = command.captures(prompt) {
             let mut args = split_args(if g[1].trim().is_empty() { "status" } else { g[1] });

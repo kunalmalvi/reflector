@@ -81,11 +81,11 @@ Hooks only see tool results, the user's words and the opening of your reply. Sta
 "<plugin-root>/dist/reflector" record recall "Re-asked which database to use; user chose Postgres in turn 2" --key db-choice
 ```
 
-Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`. On Windows without a POSIX shell, run `dist\reflector-windows-x86_64.exe` instead.
+Records with the same `--key` always group together. `<plugin-root>` is two directories above this SKILL.md. On Claude Code it is also `${CLAUDE_PLUGIN_ROOT}`. On Windows without a POSIX shell, run `dist\reflector.exe` instead.
 
 ## `/reflector` commands
 
-On Claude Code, `/reflector <command>` is a slash command. On Codex, the `UserPromptSubmit` hook runs `/reflector <command>` (or `$reflector <command>`) typed as a prompt and hands you the output. Show that output to the user exactly as given. If the hook did not run (no `[Reflector]` output arrived, for example because the hooks are not trusted yet), run the CLI yourself:
+The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflector <command>`) and hands you the output. Show that output to the user exactly as given. If the hook did not run (no `[Reflector]` output arrived, for example because the hooks are not trusted yet), run the CLI yourself:
 
 ```bash
 "<plugin-root>/dist/reflector" <command> [args]

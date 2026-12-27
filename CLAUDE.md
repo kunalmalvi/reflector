@@ -9,7 +9,7 @@ One binary, two modes:
 - `reflector hook <event> --platform claude|codex` reads the hook payload as JSON on stdin and prints the hook's JSON response. It always exits 0, so a Reflector bug can never block the agent. Set `REFLECTOR_DEBUG=1` to see errors.
 - `reflector <command>` is the CLI that the slash command, the agent and the user call.
 
-Hooks and the slash command run `dist/reflector`, a small shell script that picks the binary for the platform.
+Codex and the slash command run `dist/reflector`, a small shell script that picks the binary for the platform. Claude Code hooks start `dist/reflector` directly (`command` plus `args`): on macOS and Linux that runs the script, and on Windows it runs `dist/reflector.exe`, so no shell is needed.
 
 | Module | Responsibility |
 |---|---|
@@ -23,7 +23,7 @@ Hooks and the slash command run `dist/reflector`, a small shell script that pick
 | `json.rs` | The `record!` and `str_enum!` macros: lenient decoding that keeps unknown fields |
 | `memory.rs` | Opt-in project memory: load at session start, promote and strike at stop |
 | `hooks.rs` | One handler per event. Each returns the output object or nothing. |
-| `cli/` | `run()` returns an exit code and text and never prints. Codex's prompt hook reuses it. |
+| `cli/` | `run()` returns an exit code and text and never prints. The prompt hook reuses it. |
 | `sync.rs`, `packs.rs`, `analytics.rs` | Managed block in `CLAUDE.md` / `AGENTS.md`, rule import, `verify`, `audit`; starter rule packs; per-project rollup |
 | `selftest.rs` | `reflector selftest`: a scripted session through the real handlers |
 
@@ -32,7 +32,7 @@ Hooks and the slash command run `dist/reflector`, a small shell script that pick
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Loads remembered rules when project memory is on. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
-| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. On Codex it also runs `/reflector …` prompts. |
+| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. Runs `/reflector …` prompts itself. |
 | `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects a rule that matches the call, at most once per turn. |
 | `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |
 | `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN`. Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
@@ -45,7 +45,7 @@ Platform differences to keep in mind:
 - Codex has no `PostToolUseFailure`. Its shell `tool_response` is the raw output text with no exit code, so failures are recognised by error signatures.
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
-- On Windows, Claude Code runs hook commands in Git Bash. Codex uses `commandWindows`, run by cmd or PowerShell.
+- On Windows, Claude Code uses PowerShell when Git is not installed, so hooks must not depend on a shell. Codex uses `commandWindows`, run by cmd or PowerShell.
 - Claude Code caps injected `additionalContext` at 10,000 characters. `cap_text()` keeps every injection under 9,000.
 - Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
 
@@ -93,4 +93,4 @@ $R --session s1 stats
 
 1. Bump `version` in `Cargo.toml`, `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, and add a `CHANGELOG.md` entry. `cargo test` fails if the versions differ.
 2. Push and let CI finish. Run `scripts/vendor.sh <run-id>` to put that run's binaries into `dist/`, then commit. The marketplaces install from the repository, so this commit is what users get.
-3. After merging, create the GitHub release `vX.Y.Z` and attach `dist/reflector-*` and `dist/SHA256SUMS`.
+3. After merging, publish the GitHub release `vX.Y.Z`. `.github/workflows/release.yml` attaches the binaries and checksums from `dist/`.

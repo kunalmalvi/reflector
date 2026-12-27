@@ -82,6 +82,21 @@ fn a_hook_prints_one_json_object() {
 }
 
 #[test]
+fn a_hook_payload_without_arguments_still_runs_the_hook() {
+    let data = TempDir::new();
+    let prompt =
+        json!({ "session_id": "bare", "cwd": data.str(), "hook_event_name": "UserPromptSubmit", "prompt": "go" });
+    let out = run(&data, &[], &prompt.to_string());
+    assert_eq!((out.status.code(), stdout(&out).as_str()), (Some(0), ""));
+    assert_eq!(
+        Store::at(data.path()).load_state("bare", &Meta::default()).clock.turn,
+        1
+    );
+    // Anything else on standard input leaves the bare command as `status`.
+    assert!(stdout(&run(&data, &[], "not a payload")).contains("Reflector: session bare"));
+}
+
+#[test]
 fn exit_codes_and_selftest() {
     let data = TempDir::new();
     for platform in ["claude", "codex"] {

@@ -22,36 +22,55 @@ fn manifest_versions_match_the_program() {
     json(".claude-plugin/marketplace.json");
 }
 
-#[test]
-fn every_hook_entry_runs_the_launcher_with_a_known_event() {
-    for (file, variable, platform) in [
-        ("hooks/hooks.json", "${CLAUDE_PLUGIN_ROOT}", "claude"),
-        ("hooks/codex-hooks.json", "${PLUGIN_ROOT}", "codex"),
-    ] {
-        let hooks = json(file);
-        for (event, groups) in hooks["hooks"].as_object().unwrap() {
-            for hook in groups
+fn entries(file: &str) -> Vec<(String, Value)> {
+    let hooks = json(file);
+    hooks["hooks"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(event, groups)| {
+            let list = groups
                 .as_array()
                 .unwrap()
                 .iter()
-                .flat_map(|g| g["hooks"].as_array().unwrap())
-            {
-                let command = hook["command"].as_str().unwrap();
-                let name = command
-                    .split(" hook ")
-                    .nth(1)
-                    .and_then(|r| r.split(' ').next())
-                    .unwrap();
-                assert!(HOOKS.contains(&name), "{event}: {command}");
-                assert_eq!(
-                    command,
-                    format!("\"{variable}/dist/reflector\" hook {name} --platform {platform}")
-                );
-                if platform == "codex" {
-                    let windows = hook["commandWindows"].as_str().unwrap();
-                    assert!(windows.ends_with(&format!("hook {name} --platform codex")), "{windows}");
-                }
-            }
-        }
+                .flat_map(|g| g["hooks"].as_array().unwrap());
+            list.map(move |hook| (event.clone(), hook.clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn claude_hooks_start_the_program_without_a_shell() {
+    for (event, hook) in entries("hooks/hooks.json") {
+        assert_eq!(hook["command"], "${CLAUDE_PLUGIN_ROOT}/dist/reflector", "{event}");
+        let args: Vec<&str> = hook["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            matches!(args[..], ["hook", name, "--platform", "claude"] if HOOKS.contains(&name)),
+            "{event}: {args:?}"
+        );
+    }
+}
+
+#[test]
+fn codex_hooks_run_the_launcher_and_the_windows_program() {
+    for (event, hook) in entries("hooks/codex-hooks.json") {
+        let command = hook["command"].as_str().unwrap();
+        let name = command
+            .split(" hook ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .unwrap();
+        assert!(HOOKS.contains(&name), "{event}: {command}");
+        assert_eq!(
+            command,
+            format!("\"${{PLUGIN_ROOT}}/dist/reflector\" hook {name} --platform codex")
+        );
+        let windows = format!("cmd /c \"${{PLUGIN_ROOT}}\\dist\\reflector.exe\" hook {name} --platform codex");
+        assert_eq!(hook["commandWindows"], windows, "{event}");
     }
 }

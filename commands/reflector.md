@@ -4,16 +4,14 @@ argument-hint: "[status|list|stats|log|add|remove|approve|reject|revise|dismiss|
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/dist/reflector:*), Bash("${CLAUDE_PLUGIN_ROOT}/dist/reflector":*)
 ---
 
-Current Reflector state:
-
-!`"${CLAUDE_PLUGIN_ROOT}/dist/reflector" status --session "${CLAUDE_SESSION_ID}"`
-
 The user ran `/reflector $ARGUMENTS`.
 
-- If the arguments are empty or `status`, show the state above in a code block and stop.
-- Otherwise run exactly one Bash command and show its output in a code block:
+Reflector's hook has normally run the command already. If your context has a `[Reflector]` message saying so, show its output in a code block and stop. Do not run the command again.
 
-  `"${CLAUDE_PLUGIN_ROOT}/dist/reflector" --session "${CLAUDE_SESSION_ID}" <arguments>`
+Only if there is no such message, run it with your shell tool and show the output. Use `status` when the arguments are empty.
 
-  Pass the arguments unchanged. Wrap rule text in single quotes and write any single quote inside it as `'\''`.
-- Add no commentary unless the command failed. If it failed, say what to change in one sentence.
+- Bash: `"${CLAUDE_PLUGIN_ROOT}/dist/reflector" --session "${CLAUDE_SESSION_ID}" <arguments>`
+- PowerShell: `& "${CLAUDE_PLUGIN_ROOT}/dist/reflector.exe" --session "${CLAUDE_SESSION_ID}" <arguments>`
+
+Pass the arguments unchanged. Wrap rule text in single quotes.
+Add no commentary unless the command failed. If it failed, say what to change in one sentence.

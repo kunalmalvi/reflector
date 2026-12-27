@@ -6,7 +6,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook session-start --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "session-start",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -17,7 +23,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook user-prompt --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "user-prompt",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -28,7 +40,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook pre-tool --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "pre-tool",
+              "--platform",
+              "claude"
+            ],
             "timeout": 5
           }
         ]
@@ -39,7 +57,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook post-tool --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "post-tool",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -50,7 +74,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook stop --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "stop",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -61,7 +91,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook subagent-start --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "subagent-start",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -72,7 +108,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook subagent-stop --platform claude",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "subagent-stop",
+              "--platform",
+              "claude"
+            ],
             "timeout": 10
           }
         ]
@@ -83,7 +125,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/dist/reflector\" hook session-end --platform claude"
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "session-end",
+              "--platform",
+              "claude"
+            ]
           }
         ]
       }
