@@ -23,5 +23,6 @@ sha256sum reflector-* >SHA256SUMS
 # The sources these binaries were built from, so CI can tell when they are out of date.
 git -C "$root" rev-parse HEAD:src HEAD:Cargo.lock >SOURCE
 cd "$root"
+git add dist
 git update-index --add --chmod=+x dist/reflector dist/reflector-*
 cat dist/SHA256SUMS
