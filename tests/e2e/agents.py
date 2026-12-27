@@ -2,12 +2,14 @@
 """End-to-end test with a real agent CLI: `agents.py claude` or `agents.py codex`.
 
 The agent, its tools and its hook system are real. Only the model is replaced by a small server
-that answers from a script: fail a command three times, write the rule Reflector asks for, then
-run a command the rule applies to. The test checks what the agent actually sent to the model.
+that answers from a script: fail a command three times, write the rule Reflector asks for, run a
+command the rule applies to, then use `/reflector`. The test checks what the agent actually sent
+to the model. The `/reflector` run keeps permissions on, so the command file has to allow itself.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
+SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
+MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
 REQUESTS = []
 
 
@@ -36,6 +40,11 @@ def texts(value):
 
 def decide(conversation, results_since_prompt, phase):
     """Returns ('run', command) or ('say', text)."""
+    if phase == "slash":
+        found = re.search(r'`("[^"`]+/dist/reflector" --session "[^"`]*") <arguments>`', conversation)
+        if results_since_prompt or not found:
+            return ("say", "Shown.")
+        return ("run", f"{found.group(1)} list")
     if phase == "apply":
         return ("run", "ls /tmp") if results_since_prompt == 0 else ("say", "Listed.")
     if results_since_prompt < 3:
@@ -46,7 +55,12 @@ def decide(conversation, results_since_prompt, phase):
 
 
 def phase_of(conversation):
-    return "apply" if conversation.rfind("E2E-APPLY") > conversation.rfind("E2E-LEARN") else "learn"
+    latest = max(MARKERS, key=conversation.rfind)
+    return {"E2E-APPLY": "apply", SLASH: "slash"}.get(latest, "learn")
+
+
+def is_new_request(value):
+    return any(marker in text for text in texts(value) for marker in MARKERS)
 
 
 # ------------------------------------------------------------------ Anthropic Messages API
@@ -61,7 +75,7 @@ def claude_reply(body):
     for message in body["messages"]:
         content = message.get("content")
         parts = content if isinstance(content, list) else [{"type": "text", "text": content}]
-        if any("E2E-" in str(p.get("text", "")) for p in parts if p.get("type") == "text"):
+        if is_new_request([p for p in parts if p.get("type") == "text"]):
             results = 0
         results += sum(p.get("type") == "tool_result" for p in parts)
     return decide(conversation, results, phase_of(conversation))
@@ -108,7 +122,7 @@ def codex_reply(body):
     conversation = "\n".join(texts(items))
     results = 0
     for item in items:
-        if item.get("type") == "message" and item.get("role") == "user" and "E2E-" in "\n".join(texts(item)):
+        if item.get("type") == "message" and item.get("role") == "user" and is_new_request(item):
             results = 0
         results += item.get("type") in ("function_call_output", "custom_tool_call_output")
     return decide(conversation, results, phase_of(conversation))
@@ -216,6 +230,7 @@ def main(agent):
         base = ["claude", "--plugin-dir", str(ROOT), "--dangerously-skip-permissions", "-p"]
         run(base + [LEARN], env, project)
         run(base + [APPLY, "--continue"], env, project)
+        run(["claude", "--plugin-dir", str(ROOT), "-p", "/reflector:reflector list", "--continue"], env, project)
     else:
         home = temp / "codex"
         home.mkdir()
@@ -229,6 +244,7 @@ def main(agent):
         flags = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
         run(["codex", "exec", *flags, LEARN], env, project)
         run(["codex", "exec", "resume", "--last", *flags, APPLY], env, project)
+        run(["codex", "exec", "resume", "--last", *flags, "/reflector list"], env, project)
 
     sent = "\n".join(t for request in REQUESTS for t in texts(request))
     states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
@@ -240,6 +256,14 @@ def main(agent):
         "the rule was injected into a later turn": f"r1. {RULE}" in sent,
         "the model was reminded before a matching call": "Rule r1 applies to this Bash call" in sent,
     }
+    listed = f"r1  {RULE}"
+    if agent == "claude":
+        results = [t for r in REQUESTS for m in r.get("messages", []) if isinstance(m.get("content"), list)
+                   for block in m["content"] if block.get("type") == "tool_result" for t in texts(block)]
+        checks["/reflector showed the session status"] = "Reflector: session" in sent
+        checks["/reflector list ran without a permission prompt"] = any(listed in t for t in results)
+    else:
+        checks["/reflector list was run by the prompt hook"] = "The user ran a Reflector command" in sent and listed in sent
     for name, passed in checks.items():
         print("ok  " if passed else "FAIL", name)
     if not all(checks.values()):
