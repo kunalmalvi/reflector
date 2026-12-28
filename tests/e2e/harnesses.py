@@ -295,7 +295,8 @@ def stored(data):
 
 def test(name, binary):
     seen_before = len(SEEN)
-    temp = Path(tempfile.mkdtemp(prefix=f"e2e-{name}-"))
+    # The full path: Windows may offer a shortened one, which not every agent accepts.
+    temp = Path(tempfile.mkdtemp(prefix=f"e2e-{name}-")).resolve()
     agent = Agent(name, temp, URL)
     target = "opencode" if name == "opencode1" else name
     installed = subprocess.run([str(binary), "install", target], env=agent.env, capture_output=True, text=True,
