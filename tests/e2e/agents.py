@@ -223,8 +223,16 @@ class Model(BaseHTTPRequestHandler):
 def run(command, env, cwd):
     print("$", " ".join(command), flush=True)
     program = shutil.which(command[0]) or command[0]  # npm installs `.cmd` shims on Windows
-    done = subprocess.run([program, *command[1:]], env=env, cwd=cwd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=240, stdin=subprocess.DEVNULL)
+    try:
+        done = subprocess.run([program, *command[1:]], env=env, cwd=cwd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=240, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as late:
+        for output in (late.stdout, late.stderr):
+            print(output[-3000:] if output else "(no output)")
+        for request in REQUESTS[-2:]:
+            print("request:", json.dumps(request.get("input") or request.get("messages"))[-3000:])
+        dump_transcripts(Path(env.get("CODEX_HOME") or env["CLAUDE_CONFIG_DIR"]))
+        sys.exit(f"FAIL {command[0]} did not finish within 240s, after {len(REQUESTS)} model requests")
     print(done.stdout[-3000:])
     if done.returncode != 0:
         print(done.stderr[-3000:])
