@@ -245,5 +245,6 @@ jobs:
         shell: bash
         run: |
           binary="$PWD/target/release/reflector"
-          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -w "$binary").exe"; fi
+          # The directory alone: MSYS may already add ".exe" to a program's path.
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -w "$PWD/target/release")\\reflector.exe"; fi
           E2E_REFLECTOR="$binary" python -u tests/e2e/harnesses.py ${{ matrix.name }}
