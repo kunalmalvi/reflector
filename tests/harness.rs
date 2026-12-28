@@ -284,3 +284,27 @@ fn junies_closing_call_is_not_a_tool_call() {
     assert_eq!(run(&env, "junie", "pre-tool", call), "");
     assert_eq!(env.session("s").state().clock.tool_calls, 0);
 }
+
+#[test]
+fn hermes_runs_reflector_from_its_skill_message() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    let say = |text: &str| {
+        run(
+            &env,
+            "hermes",
+            "user-prompt",
+            json!({ "session_id": "s", "cwd": cwd, "extra": { "user_message": text } }),
+        )
+    };
+    say("go");
+    let skill = "[IMPORTANT: The user has invoked the \"reflector\" skill, indicating they want you to follow its instructions.]\n\nbody\n\nUser instruction: list";
+    let out = json_of(&say(skill));
+    assert!(
+        out["context"]
+            .as_str()
+            .unwrap_or("")
+            .contains("The user ran a Reflector command"),
+        "{out}"
+    );
+}

@@ -74,6 +74,13 @@ fn every_harness_installs_and_uninstalls() {
         assert_eq!(before, after, "{name}");
 
         set_up(&places, name, &source(&home), false).unwrap();
+        for folder in [
+            ".openclaw/extensions/reflector",
+            ".agents/plugins/reflector",
+            ".hermes/skills/reflector",
+        ] {
+            assert!(!home.join(folder).exists(), "{name}: {folder} left behind");
+        }
         for file in files_under(home.path()) {
             let text = fs::read_to_string(&file).unwrap_or_default();
             assert!(!text.contains("--platform"), "{name}: {} still wired", file.display());

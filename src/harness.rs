@@ -397,6 +397,17 @@ fn openhands_editor(input: &mut Map<String, Value>) {
     input.insert("tool_input".to_owned(), Value::Object(arguments));
 }
 
+/// Hermes puts a skill's text where the user's `/reflector list` was. This is what they typed.
+fn invoked_skill(prompt: &str) -> Option<String> {
+    prompt
+        .trim_start()
+        .strip_prefix("[IMPORTANT: The user has invoked the \"reflector\" skill")?;
+    let instruction = prompt
+        .rsplit_once("User instruction: ")
+        .map_or("", |(_, rest)| rest.lines().next().unwrap_or(""));
+    Some(format!("/reflector {instruction}").trim_end().to_owned())
+}
+
 /// What Hermes' agent said since the user last spoke, oldest first.
 fn hermes_turn(extra: &Value) -> Vec<String> {
     let mut said = Vec::new();
@@ -539,7 +550,7 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
             match hook {
                 "user-prompt" => {
                     let prompt = extra.get("user_message").map(parts_text).unwrap_or_default();
-                    set(&mut input, "prompt", &prompt);
+                    set(&mut input, "prompt", &invoked_skill(&prompt).unwrap_or(prompt));
                 }
                 // A refused call, Reflector's own refusals included, is reported here too.
                 "post-tool" if text(extra, "status") == "blocked" => return None,

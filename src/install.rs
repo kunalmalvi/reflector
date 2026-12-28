@@ -340,6 +340,17 @@ fn apply(change: &Change, install: bool) -> io::Result<String> {
                 if e.kind() != io::ErrorKind::NotFound {
                     return Err(e);
                 }
+            } else {
+                // Folders that were only Reflector's go too; `remove_dir` leaves any that hold more.
+                let mine = |dir: &&Path| {
+                    dir.file_name()
+                        .is_some_and(|name| name == "reflector" || name == "hooks")
+                };
+                for dir in path.ancestors().skip(1).take_while(mine) {
+                    if fs::remove_dir(dir).is_err() {
+                        break;
+                    }
+                }
             }
             Ok(path.display().to_string())
         }
@@ -577,7 +588,15 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 let command = json!(run(Shell::Cmd, hook)?);
                 block.push_str(&format!("  {event}:\n    - command: {command}\n      timeout: 10\n"));
             }
-            vec![Change::Shared(dir.join("config.yaml"), Value::String(block))]
+            let program = command(places, Shell::Cmd, binary, "<instruction>")?;
+            vec![
+                // Hermes rejects a slash command it does not know; a skill makes one.
+                Change::Own(
+                    dir.join("skills").join("reflector").join("SKILL.md"),
+                    format!(
+                        "---\nname: reflector\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with the terminal tool, with `status` for an empty instruction, and show the output:\n\n{program}\n"
+                    ),
+                ),Change::Shared(dir.join("config.yaml"), Value::String(block))]
         }
         "opencode" => vec![Change::Own(
             dir.join("plugins").join("reflector.js"),
