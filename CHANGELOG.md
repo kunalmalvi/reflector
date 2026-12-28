@@ -6,6 +6,7 @@
 
 - A rule was lost when the agent wrote it and then carried on working, because only the final message was read. The whole turn is read now. Lines before the final message count only when Reflector asked for them.
 - A rule written as "When X, check Y because Z", without "always", was rejected. It is completed now, and "do not" is read as "never".
+- Many corrections went unnoticed. More ways of saying that something is wrong, missing or not what was asked are recognised.
 
 ### Added
 
