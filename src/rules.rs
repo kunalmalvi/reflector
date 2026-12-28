@@ -29,6 +29,22 @@ pub fn parse_rule(text: &str) -> Option<ParsedRule> {
     })
 }
 
+/// Models often write "When X, check Y because Z", leaving out the "always" the format asks for,
+/// or "do not" for "never". Those are completed; anything else is left as written.
+pub fn complete_rule(text: &str) -> String {
+    let negated = re!(r"(?i)^(when\s[^,]+,\s*)(?:do not|don't|don’t)\s+(.+\sbecause\s.+)$");
+    if let Some(g) = negated.captures(text) {
+        return format!("{}never {}", &g[1], &g[2]);
+    }
+    let imperative = re!(
+        r"(?i)^(when\s[^,]+,\s*)((?:first\s+)?(?:check|double-check|verify|ensure|confirm|make sure|read|run|use|list|search|inspect|set|pass|include|start|stop|install|create|add|test)\s.+\sbecause\s.+)$"
+    );
+    match imperative.captures(text) {
+        Some(g) => format!("{}always {}", &g[1], &g[2]),
+        None => text.to_owned(),
+    }
+}
+
 /// What a new rule is compared against.
 #[derive(Clone, Copy)]
 pub struct Existing<'a> {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.3
+
+### Fixed
+
+- A rule was lost when the agent wrote it and then carried on working, because only the final message was read. The whole turn is read now. Lines before the final message count only when Reflector asked for them.
+- A rule written as "When X, check Y because Z", without "always", was rejected. It is completed now, and "do not" is read as "never".
+
+### Added
+
+- A test that runs Claude Code and Codex against open-weight models served by Ollama.
+
 ## 1.0.2
 
 ### Fixed

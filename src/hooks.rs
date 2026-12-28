@@ -23,6 +23,7 @@ use crate::engine::{
     RuleSource,
 };
 use crate::memory::{load_into_session, sync_session};
+use crate::rules::{live, parse_rule};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, split_args, take_chars, truncate};
 
@@ -493,9 +494,22 @@ fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
 
 // ---------------------------------------------------------------- Stop
 
-/// The agent's last turn, for platforms that pass a transcript instead of the message.
-fn last_assistant_from_transcript(file: &str) -> String {
-    const TAIL: u64 = 512 * 1024;
+/// What the agent has said in the current turn, oldest first. The Stop payload holds only the final
+/// message, and a rule is often written before the agent goes on working.
+fn said_in_turn(transcript: &str, last: &str, subagent: bool) -> Vec<String> {
+    let mut said = match transcript {
+        "" => Vec::new(),
+        path => turn_from_transcript(path, subagent),
+    };
+    // The final message may not have reached the transcript yet.
+    if !last.is_empty() && !said.iter().any(|text| text.trim() == last.trim()) {
+        said.push(last.to_owned());
+    }
+    said
+}
+
+fn turn_from_transcript(file: &str, subagent: bool) -> Vec<String> {
+    const TAIL: u64 = 4 * 1024 * 1024;
     let read = || -> io::Result<Vec<u8>> {
         let mut handle = std::fs::File::open(file)?;
         let size = handle.metadata()?.len();
@@ -504,13 +518,22 @@ fn last_assistant_from_transcript(file: &str) -> String {
         handle.take(TAIL).read_to_end(&mut buf)?;
         Ok(buf)
     };
-    let Ok(buf) = read() else { return String::new() };
+    let Ok(buf) = read() else { return Vec::new() };
     let mut texts: Vec<String> = Vec::new();
     for line in String::from_utf8_lossy(&buf).lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let message = entry.get("message").filter(|m| m.is_object()).unwrap_or(&entry);
+        let flagged = |name: &str| entry.get(name) == Some(&Value::Bool(true));
+        // A subagent's entries inside the parent's transcript are not the parent's words.
+        if flagged("isSidechain") && !subagent {
+            continue;
+        }
+        // Claude Code nests the message in `message`, Codex in `payload`.
+        let message = ["message", "payload"]
+            .iter()
+            .find_map(|key| entry.get(*key).filter(|m| m.is_object()))
+            .unwrap_or(&entry);
         let role = message
             .get("role")
             .or_else(|| entry.get("type"))
@@ -521,41 +544,74 @@ fn last_assistant_from_transcript(file: &str) -> String {
             .and_then(Value::as_array)
             .map(|a| a.iter().collect())
             .unwrap_or_default();
-        let of_type = |kind: &str| {
-            parts
+        let kind = |part: &Value| part.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
+        let text = match message.get("content").and_then(Value::as_str) {
+            Some(s) => s.to_owned(),
+            None => parts
                 .iter()
-                .any(|c| c.get("type").and_then(Value::as_str) == Some(kind))
+                .filter(|c| matches!(kind(c).as_str(), "text" | "input_text" | "output_text"))
+                .filter_map(|c| c.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n"),
         };
         if role == "assistant" {
-            let text = match message.get("content").and_then(Value::as_str) {
-                Some(s) => s.to_owned(),
-                None => parts
-                    .iter()
-                    .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|c| c.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            };
-            texts.push(text);
-        } else if role == "user" && !of_type("tool_result") {
-            break;
+            if !text.is_empty() {
+                texts.push(text);
+            }
+        } else if role == "user" && !parts.iter().any(|c| kind(c) == "tool_result") {
+            // Stop hook feedback ends the part of the turn an earlier Stop has read. Other notes the
+            // agent adds by itself do not end the turn.
+            if text.starts_with("Stop hook feedback") || text.starts_with("<hook_prompt") || !flagged("isMeta") {
+                break;
+            }
         }
     }
     texts.reverse();
-    texts.join("\n")
+    texts
+}
+
+/// The rule lines of a turn. Lines before the final message count only when they answer an open
+/// request, so a rule the agent merely quoted while working is not saved.
+fn turn_reply(state: &State, said: &[String]) -> Reply {
+    let Some((last, earlier)) = said.split_last() else {
+        return Reply::default();
+    };
+    let pending =
+        |id: &str| pattern_index(state, id).is_some_and(|i| state.patterns[i].status == PatternStatus::Pending);
+    let mut reply = parse_agent_reply(&earlier.join("\n"));
+    reply.adds.retain(|(id, _)| match id {
+        Some(id) => pending(id),
+        None => pending_patterns(state).next().is_some(),
+    });
+    reply
+        .revisions
+        .retain(|(id, _)| rule_index(state, id).is_some_and(|i| state.rules[i].needs_revision));
+    reply.dismissals.retain(|id| pending(id));
+    reply.merge(parse_agent_reply(last));
+    reply
+}
+
+/// Whether an active or proposed rule already says this.
+fn already_saved(state: &State, text: &str) -> bool {
+    parse_rule(text).is_some_and(|parsed| live(&state.rules).iter().any(|r| r.text == parsed.text))
 }
 
 /// Saves the rule lines and dismissals of a reply. Returns what was saved and what was rejected.
 fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -> (Vec<String>, Vec<String>) {
     let from = if subagent { " (from subagent)" } else { "" };
-    let (mut saved, mut problems) = (Vec::new(), Vec::new());
+    let mut saved = Vec::new();
+    let mut problems: Vec<(Option<String>, String)> = Vec::new();
     for id in &reply.dismissals {
-        if let Some(p) = dismiss_pattern(state, id) {
+        let dismissed = pattern_index(state, id).is_some_and(|i| state.patterns[i].status == PatternStatus::Dismissed);
+        if let Some(p) = dismiss_pattern(state, id).filter(|_| !dismissed) {
             saved.push(format!("pattern {} dismissed", state.patterns[p].id));
         }
     }
     let off = cfg.mode == Mode::Off;
     for (pattern, text) in reply.adds.iter().filter(|_| !off) {
+        if pattern.is_none() && already_saved(state, text) {
+            continue;
+        }
         let pid = pattern.clone().or_else(|| {
             // A line without a pattern id belongs to the most recent request.
             pending_patterns(state)
@@ -585,15 +641,24 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                     truncate(&res.rule.text, length)
                 ));
             }
-            Err(errors) => problems.push(format!(
-                "[{}] \"{}\": {}",
-                pid.as_deref().unwrap_or("rule"),
-                truncate(text, 160),
-                errors.join(" ")
+            Err(errors) => problems.push((
+                pid.clone(),
+                format!(
+                    "[{}] \"{}\": {}",
+                    pid.as_deref().unwrap_or("rule"),
+                    truncate(text, 160),
+                    errors.join(" ")
+                ),
             )),
         }
     }
     for (id, text) in reply.revisions.iter().filter(|_| !off) {
+        let same = parse_rule(text).zip(rule_index(state, id)).is_some_and(|(parsed, r)| {
+            state.rules[r].text == parsed.text || state.rules[r].pending_revision.as_ref() == Some(&parsed.text)
+        });
+        if same {
+            continue;
+        }
         let held = cfg.mode == Mode::Confirm
             && rule_index(state, id).is_some_and(|r| state.rules[r].status == RuleStatus::Active);
         let result = if held {
@@ -610,10 +675,17 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             )),
             Ok(res) if subagent => saved.push(format!("{} revised{from}", res.rule.id)),
             Ok(res) => saved.push(format!("{} revised: {}", res.rule.id, truncate(&res.rule.text, 140))),
-            Err(errors) => problems.push(format!("[{id}] \"{}\": {}", truncate(text, 160), errors.join(" "))),
+            Err(errors) => problems.push((
+                None,
+                format!("[{id}] \"{}\": {}", truncate(text, 160), errors.join(" ")),
+            )),
         }
     }
-    (saved, problems)
+    problems.retain(|(pattern, _)| {
+        let ruled = pattern.as_deref().and_then(|id| pattern_index(state, id));
+        ruled.is_none_or(|i| state.patterns[i].status != PatternStatus::Ruled)
+    });
+    (saved, problems.into_iter().map(|(_, problem)| problem).collect())
 }
 
 fn stop(hook: &Hook) -> io::Result<Option<Value>> {
@@ -623,22 +695,18 @@ fn stop(hook: &Hook) -> io::Result<Option<Value>> {
     if !hook.exists() {
         return Ok(None);
     }
-    let message = match hook.input.get("last_assistant_message").filter(|m| !m.is_null()) {
-        Some(m) => m.as_str().unwrap_or("").to_owned(),
-        None => match hook.text("transcript_path") {
-            "" => String::new(),
-            path => last_assistant_from_transcript(path),
-        },
-    };
+    let said = said_in_turn(hook.text("transcript_path"), hook.text("last_assistant_message"), false);
     let already_continued = hook.input.get("stop_hook_active") == Some(&Value::Bool(true));
-    hook.update(|state| on_stop(hook, state, &message, already_continued))
+    hook.update(|state| on_stop(hook, state, &said, already_continued))
 }
 
-fn on_stop(hook: &Hook, state: &mut State, message: &str, already_continued: bool) -> Option<Value> {
+fn on_stop(hook: &Hook, state: &mut State, said: &[String], already_continued: bool) -> Option<Value> {
     let cfg = hook.settings(state);
     let turn = state.clock.turn;
     confirm_attempts(state, |_, _| true);
-    let reply = parse_agent_reply(message);
+    let reply = turn_reply(state, said);
+    let opening = said.first().map_or("", String::as_str);
+    let message = said.last().map_or("", String::as_str);
     // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
     let plain = message
         .lines()
@@ -650,8 +718,8 @@ fn on_stop(hook: &Hook, state: &mut State, message: &str, already_continued: boo
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
 
     // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
-    if state.last_prompt.turn == turn && !state.last_prompt.detected {
-        if let Some(ack) = detect_acknowledgement(message, &state.last_prompt.text) {
+    if !already_continued && state.last_prompt.turn == turn && !state.last_prompt.detected {
+        if let Some(ack) = detect_acknowledgement(opening, &state.last_prompt.text) {
             state.last_prompt.detected = true;
             record_mistake(state, &ack, &cfg);
         }
@@ -754,12 +822,14 @@ fn subagent_stop(hook: &Hook) -> io::Result<Option<Value>> {
     if !hook.exists() {
         return Ok(None);
     }
-    let reply = parse_agent_reply(hook.text("last_assistant_message"));
-    if reply.is_empty() {
+    let last = hook.text("last_assistant_message");
+    let said = said_in_turn(hook.text("agent_transcript_path"), last, true);
+    if parse_agent_reply(&said.join("\n")).is_empty() {
         return Ok(None);
     }
     let saved = hook.update(|state| {
         let cfg = hook.settings(state);
+        let reply = turn_reply(state, &said);
         apply_reply(state, &reply, &cfg, true).0
     })?;
     Ok((!saved.is_empty()).then(|| json!({ "systemMessage": format!("Reflector: {}", saved.join(" | ")) })))
