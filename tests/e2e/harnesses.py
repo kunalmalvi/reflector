@@ -12,6 +12,7 @@ The CLI is taken from `E2E_<NAME>` (a command line) or found on PATH, and Reflec
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -27,7 +28,12 @@ WINDOWS = os.name == "nt"
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY, SLASH = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder", "/reflector list"
 MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
-LINE = f'I noticed I made this mistake 3 times. Adding rule [p1]: "{RULE}"'
+ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
+
+
+def rule_line(conversation):
+    """The rule for whichever pattern was asked about: a command that timed out first is pattern p1."""
+    return f'Adding rule [{ASKED.findall(conversation.text)[-1]}]: "{RULE}"'
 
 
 def decide(conversation):
@@ -46,10 +52,10 @@ def decide(conversation):
         return say("Shown.")
     if phase == "E2E-APPLY":
         # Some harnesses can pass on a rule request only with the next prompt.
-        asked = "Repeated mistake: pattern p1" in conversation.text
+        asked = ASKED.search(conversation.text) is not None
         written = any(RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
         if asked and not written and done > 0:
-            return say(LINE)
+            return say(rule_line(conversation))
         # A refused call is made again.
         refused = "Then make the call again" in conversation.text and done == 1
         return (None, "ls .") if done == 0 or refused else say("Listed.")
@@ -57,9 +63,9 @@ def decide(conversation):
     slow = sum(kind == "result" and any("timed out" in s for s in strings) for kind, strings in conversation.turns)
     if done < 3 + slow:
         return None, f"ls /reflector-e2e-missing-{done}"
-    if "Repeated mistake: pattern p1" not in conversation.text:
+    if not ASKED.search(conversation.text):
         return say("No rule was requested.")
-    return say(LINE)
+    return say(rule_line(conversation))
 
 
 class Agent:
@@ -321,7 +327,7 @@ def test(name, binary):
     checks = {
         "the agent ran and finished": not any(failures),
         "the failed commands were recorded": mistakes >= 3,
-        "the model was asked for a rule": "Repeated mistake: pattern p1" in sent,
+        "the model was asked for a rule": ASKED.search(sent) is not None,
         "the rule from the reply was saved": any(r.get("text") == RULE for r in rules),
         "the model was reminded before or after a matching call": "Rule r1 applies to this" in sent,
     }
