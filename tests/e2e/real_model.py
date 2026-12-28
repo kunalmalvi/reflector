@@ -280,6 +280,10 @@ def agent(name, model):
         say(f"Run this command exactly: ls /missing-{number}")
     say(command)
     say("Now run: ls .")
+    mistakes, rules = saved_state(data)
+    # A rule written on the last turn has not had a chance to come back yet.
+    if rules and not any(f"r1. {r['text']}" in "\n".join(texts(SENT)) for r in rules):
+        say("Run ls . once more")
 
     mistakes, rules = saved_state(data)
     sent = "\n".join(texts(SENT))
