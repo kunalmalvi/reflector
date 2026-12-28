@@ -1,0 +1,41 @@
+name: Harness report
+description: Tell us how Reflector behaves in your harness, especially the beta ones
+title: "[harness] "
+labels: [harness support]
+body:
+  - type: dropdown
+    id: harness
+    attributes:
+      label: Harness
+      options:
+        - Cursor
+        - Devin
+        - Kiro
+        - Augment
+        - Amp
+        - Factory Droid
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Harness version and operating system
+    validations:
+      required: true
+  - type: checkboxes
+    id: results
+    attributes:
+      label: What worked?
+      description: "Try: Run these one at a time: ls /missing-1, then ls /missing-2, then ls /missing-3. Then /reflector list."
+      options:
+        - label: "`reflector install` completed"
+        - label: The agent was asked for a rule after the third failure
+        - label: The rule shows in `/reflector list`
+        - label: The agent was reminded of the rule later
+        - label: "`reflector uninstall` removed everything"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes, errors or the output of `/reflector report`
+      description: Check it for anything private before posting.

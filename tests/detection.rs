@@ -180,6 +180,34 @@ fn detects_corrections_by_type() {
 }
 
 #[test]
+fn corrections_are_recognised_by_their_shape() {
+    for text in [
+        "you removed the tests I wrote",
+        "why did the port change? put it back",
+        "I asked for a csv export, this prints json",
+        "the form is still blank",
+        "the footer is gone",
+        "since your last change the build takes forever",
+        "go back to the previous layout",
+        "that's not the file I meant",
+        "stop renaming my variables",
+        "the list was only supposed to show open items",
+    ] {
+        assert!(detect_correction(text).is_some(), "{text}");
+    }
+    for text in [
+        "great, you added the tests. now deploy",
+        "no worries, take your time",
+        "not yet, IT still has to give me access",
+        "yes that one is the file i meant",
+        "can you add a delete button to the list",
+        "keep going",
+    ] {
+        assert!(detect_correction(text).is_none(), "{text}");
+    }
+}
+
+#[test]
 fn neutral_messages_and_questions_are_not_corrections() {
     for prompt in [
         "No worries, that looks great",

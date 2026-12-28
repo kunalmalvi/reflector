@@ -1,7 +1,7 @@
 //! The text Reflector puts into the agent's context, and the reader for what the agent writes back.
 
 use super::{active_rules, latest_mistake, mistake};
-use crate::rules::{live, parse_rule, validate_rule};
+use crate::rules::{complete_rule, live, parse_rule, validate_rule};
 use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
 use crate::text::{strip_quotes, truncate, unique};
 
@@ -227,7 +227,14 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
         lines.push("Existing rules (do not contradict or duplicate):".to_owned());
         lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
     }
-    lines.push("Put this line in your reply, on its own line, so Reflector can save it when the turn ends:".to_owned());
+    let place = if crate::harness::get(&state.platform).whole_turn {
+        "your reply"
+    } else {
+        "the final message of your turn"
+    };
+    lines.push(format!(
+        "Put this line in {place}, on its own line, so Reflector can save it when the turn ends:"
+    ));
     lines.push(format!(
         "  I noticed I made this mistake {} times. {verb} [{}]: \"When …, always … because …\"",
         pattern.count, pattern.id
@@ -302,6 +309,20 @@ impl Reply {
     pub fn is_empty(&self) -> bool {
         self.adds.is_empty() && self.revisions.is_empty() && self.dismissals.is_empty()
     }
+
+    /// Adds the lines of `later` that are not here yet, so a repeated line is read once.
+    pub fn merge(&mut self, later: Reply) {
+        fn add<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
+            for item in from {
+                if !into.contains(&item) {
+                    into.push(item);
+                }
+            }
+        }
+        add(&mut self.adds, later.adds);
+        add(&mut self.revisions, later.revisions);
+        add(&mut self.dismissals, later.dismissals);
+    }
 }
 
 /// The rule in what follows the colon. Prose after the closing quote is not part of it, while quotes
@@ -316,7 +337,9 @@ fn quoted_rule(captured: &str) -> String {
         },
     };
     let complete = |inner: &str| {
-        inner.ends_with(['.', '!']) && inner.matches('"').count().is_multiple_of(2) && parse_rule(inner).is_some()
+        inner.ends_with(['.', '!'])
+            && inner.matches('"').count().is_multiple_of(2)
+            && parse_rule(&complete_rule(inner)).is_some()
     };
     let end = body
         .match_indices(close)
@@ -341,11 +364,15 @@ pub fn parse_agent_reply(message: &str) -> Reply {
         let add = re!(r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*\[\s*#?(p\d+)\s*\]\s*:\s*(.+)$");
         let loose = re!(r#"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*:\s*(["“].+)$"#);
         if let Some(g) = revise.captures(&line) {
-            reply.revisions.push((g[1].to_lowercase(), quoted_rule(g[2])));
+            reply
+                .revisions
+                .push((g[1].to_lowercase(), complete_rule(&quoted_rule(g[2]))));
         } else if let Some(g) = add.captures(&line) {
-            reply.adds.push((Some(g[2].to_lowercase()), quoted_rule(g[3])));
+            reply
+                .adds
+                .push((Some(g[2].to_lowercase()), complete_rule(&quoted_rule(g[3]))));
         } else if let Some(g) = loose.captures(&line) {
-            reply.adds.push((None, quoted_rule(g[2])));
+            reply.adds.push((None, complete_rule(&quoted_rule(g[2]))));
         }
         for g in re!(r"(?i)reflector:\s*dismiss\s+#?(p\d+)").captures_all(&line) {
             reply.dismissals.push(g[1].to_lowercase());

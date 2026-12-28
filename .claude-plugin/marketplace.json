@@ -1,6 +1,6 @@
 {
   "name": "reflector",
-  "description": "Reflector: the agent learns from its own repeated mistakes within a session.",
+  "description": "Reflector: your AI coding agent learns from its own repeated mistakes.",
   "owner": {
     "name": "Kunal Malvi",
     "url": "https://github.com/kunalmalvi"

@@ -1,4 +1,4 @@
-//! Reflector: a Claude Code and Codex plugin that makes the agent learn from mistakes it repeats
+//! Reflector: a plugin for AI coding harnesses that makes the agent learn from mistakes it repeats
 //! within a session. The binary in `main.rs` runs the hooks and the command-line interface.
 
 #[macro_use]
@@ -10,7 +10,9 @@ pub mod analytics;
 pub mod cli;
 pub mod detect;
 pub mod engine;
+pub mod harness;
 pub mod hooks;
+pub mod install;
 pub mod memory;
 pub mod packs;
 pub mod rules;

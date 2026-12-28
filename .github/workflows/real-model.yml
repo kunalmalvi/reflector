@@ -1,0 +1,54 @@
+name: Real model
+
+# Reflector against open-weight models on the runner's CPU. Slow, so it runs only when the text the
+# model reads or the way replies are read changes, and on demand.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/real-model.yml
+      - tests/e2e/real_model.py
+      - src/engine/messages.rs
+      - src/hooks.rs
+      - src/rules.rs
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5:7b", "llama3.1:8b"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      MODEL: ${{ matrix.model }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Reflector from this source
+        run: cargo build --release --locked && cp target/release/reflector dist/reflector-linux-x86_64
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install --global @anthropic-ai/claude-code @openai/codex
+      - name: Start Ollama and fetch the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.40.26 sh
+          sudo systemctl stop ollama || true
+          OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=24h OLLAMA_NUM_PARALLEL=1 \
+            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "$MODEL"
+      - name: How often the model's reply becomes a rule
+        run: python3 tests/e2e/real_model.py replies "$MODEL"
+      - name: Claude Code with the real model
+        if: success() || failure()
+        run: python3 tests/e2e/real_model.py claude "$MODEL"
+      - name: Codex with the real model
+        if: success() || failure()
+        run: python3 tests/e2e/real_model.py codex "$MODEL"
+      - name: Model server log
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/ollama.log"

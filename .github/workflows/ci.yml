@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the macOS checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,11 +19,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What to run: see .github/plan.py. macOS only for a new major version, or when asked.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
+      os: ${{ steps.plan.outputs.os }}
+      os_arm: ${{ steps.plan.outputs.os_arm }}
+      harnesses: ${{ steps.plan.outputs.harnesses }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          ASKED: ${{ inputs.macos }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 .github/plan.py
+
   test:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -76,11 +99,11 @@ jobs:
 
   # Runs the exact hook commands of the manifests with the binaries built above, on every platform.
   smoke:
-    needs: build
+    needs: [plan, build]
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os_arm) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -95,10 +118,11 @@ jobs:
 
   # The committed binaries: intact, the manifest version, and working.
   shipped:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os_arm) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -115,7 +139,8 @@ jobs:
 
   # Everything that needs Apple silicon, in one job: those runners often queue until GitHub gives up.
   apple-silicon:
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -138,12 +163,11 @@ jobs:
 
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
-    needs: build
+    needs: [plan, build]
     strategy:
       fail-fast: false
       matrix:
-        # Intel for macOS: Apple silicon runners can queue long enough for GitHub to cancel the job.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

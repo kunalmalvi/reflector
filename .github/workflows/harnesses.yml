@@ -1,0 +1,96 @@
+name: Harnesses
+
+# `reflector install <harness>` against every harness's real CLI, with a scripted model in place of
+# the API. Versions are pinned; raise them here and the run shows what a new release changed.
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the macOS checks
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/harnesses.yml
+      - .github/plan.py
+      - src/**
+      - plugins/**
+      - tests/e2e/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harnesses-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # What to run: see .github/plan.py. macOS only for a new major version, or when asked.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
+      os: ${{ steps.plan.outputs.os }}
+      os_arm: ${{ steps.plan.outputs.os_arm }}
+      harnesses: ${{ steps.plan.outputs.harnesses }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          ASKED: ${{ inputs.macos }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 .github/plan.py
+
+  harness:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.harnesses) }}
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Reflector
+        run: cargo build --release --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install ${{ matrix.name }}
+        shell: bash
+        run: |
+          export TOOLS="$HOME/tools" BIN="$HOME/.local/bin"
+          mkdir -p "$TOOLS" "$BIN"
+          # release <path on github.com> <program inside the archive> <name to run it by>
+          release() {
+            file="$TOOLS/${1##*/}"
+            curl -fsSL --retry 3 "https://github.com/$1" -o "$file"
+            case "$file" in
+              *.tar.gz) tar xzf "$file" -C "$TOOLS" ;;
+              *.tar.bz2) tar xjf "$file" -C "$TOOLS" ;;
+              *.zip) 7z x -y "-o$TOOLS" "$file" >/dev/null 2>&1 || unzip -qo "$file" -d "$TOOLS" ;;
+              *) cp "$file" "$BIN/$3"; chmod +x "$BIN/$3"; return ;;
+            esac
+            program=$(find "$TOOLS" -type f \( -path "*/$2" -o -name "$2" \) | head -1)
+            test -n "$program"
+            chmod +x "$program"
+            if [ "$RUNNER_OS" = Windows ]; then
+              cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
+              [ "$2" = "$3" ] || cp "$program" "$(dirname "$program")/$3"
+            else
+              ln -s "$program" "$BIN/$3"
+            fi
+          }
+          if [ "$RUNNER_OS" != Windows ]; then
+            echo "$BIN" >> "$GITHUB_PATH"
+            echo "$HOME/.grok/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$BIN:$PATH"
+          ${{ matrix.install }}
+      - name: Install, use and uninstall Reflector
+        shell: bash
+        run: |
+          binary="$PWD/target/release/reflector"
+          # The directory alone: MSYS may already add ".exe" to a program's path.
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -w "$PWD/target/release")\\reflector.exe"; fi
+          E2E_REFLECTOR="$binary" python -u tests/e2e/harnesses.py ${{ matrix.name }}

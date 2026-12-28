@@ -714,6 +714,123 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
             r"\b(same|another|new) (error|exception|failure|stack ?trace)\b",
         ),
     ];
+    // Shapes rather than phrases. A clause opener keeps "the chart you added" apart from "you added".
+    const OPEN: &str = r"(?:^|[.!?;:\n—]\s*|,\s*|\s-\s*)(?:(?:so|and|but|um|uh|hmm|wait|also)[, ]+)?";
+    // The agent is told what it did.
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:you|u)(?:'ve| have| had)?(?: just| also| only| completely| literally| even| still| went and)? (?:broke|broken|deleted|removed|overwrote|clobbered|wiped|skipped|ignored|invented|hard-?coded|swapped|force[- ]pushed|forgot|misread|misnamed|went ahead|made (?:that|it|this|them) up|left (?:out|off))\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        &format!(r"{OPEN}(?:you|u)(?:'ve| have| had)?(?: just| only| also| actually)? (?:replaced|added|changed|edited|renamed|moved|rewrote|ran|run|used|put|installed|closed|typed|translated|patched|answered|assumed|committed|pushed|stopped|updated|created|converted|wrote|made|dropped|left)\b"),
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\byou(?:'re| are) (?:still |now |just )?(?:editing|solving|parsing|looking|using|doing|changing|ignoring|guessing|overwriting|testing|reading|running|writing|going in circles)\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\byou (?:closed|ran|run|used|edited|picked|chose|changed|deleted|opened|have|got|took) (?:\S+ )?wrong\b",
+    ));
+    // The user points at what they asked for.
+    all.push(signal(
+        Recall,
+        2.0,
+        r"\bi (?:only |just |did |specifically |already )?(?:asked|said|told|meant|wanted|mentioned|described|specified|explained|requested)\b",
+    ));
+    all.push(signal(
+        Recall,
+        2.0,
+        r"\b(?:i (?:never|didn't|did not) (?:say|ask|tell)|nobody (?:said|asked)|i gave you|on purpose|(?:was|for) a reason|(?:was|were) (?:only )?(?:supposed|meant) to|supposed to be)\b",
+    ));
+    all.push(signal(
+        Recall,
+        2.0,
+        r"\b(?:we (?:don't|do not|never) use .{1,30}\bhere|everything else (?:here )?(?:is|uses)|the rest of (?:this|the) (?:repo|file|project|code(?:base)?) (?:is|uses))\b",
+    ));
+    // Put it the way it was.
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:put|change|switch|roll|bring) (?:that|it|them|this|those|these|the .{1,30}?) back\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:go|change|switch|revert) back to (?:the )?(?:previous|old|original|earlier|last|how)\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:scrap|undo|redo|revert) (?:all (?:of )?)?(?:that|this|it|those|these)\b|^\s*(?:please )?(?:revert|undo)\s*[.!]*\s*$|\brestore\b.{0,80}\b(?:gone|deleted|removed)\b",
+    ));
+    // Not the right thing.
+    all.push(signal(
+        Reasoning,
+        2.0,
+        &format!(r"{OPEN}(?:that's|thats|this is|it's|its) not\b|^\s*(?:wrong\b|not (?:quite|like that|this|the)\b)"),
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:(?:this|that|it)(?:'s| is)? (?:much |way |even )?(?:worse|over-?engineered)|worse than|there(?:'s| is) no such|that (?:method|function|flag|option|command) (?:doesn't|does not) exist)\b|^\s*too much\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        &format!(r"{OPEN}(?:please )?(?:stop|quit) [a-z]+ing\b"),
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"^\s*(?:(?:wait|um|uh|hmm)[, ]+)?(?:why (?:is|are) there\b|why did (?:the|my) .{1,60}?\b(?:change|jump|disappear|move)\b)|\bin (?:this|the) diff\b",
+    ));
+    // It does not work, or something is gone.
+    all.push(signal(
+        Code,
+        2.0,
+        r"\bstill (?:blank|white|empty|there|wrong|broken|missing|the same|showing|happening|getting|seeing|slow|not|no|does|doesn't|failing|crashing)\b",
+    ));
+    all.push(signal(
+        Code,
+        2.0,
+        r"\b(?:(?:same|identical) (?:\S+ )?(?:as|to) (?:before|last time)|stopped working|(?:no longer|can't|cannot|won't|doesn't) .{0,30}\banymore|worked .{0,30}\b(?:ago|before)|does (?:absolutely )?nothing)\b",
+    ));
+    all.push(signal(
+        Code,
+        2.0,
+        r"\b(?:(?:is|are) (?:just |now |all )?gone|vanished|disappeared|made .{1,40}?\bdisappear|got (?:clobbered|deleted|wiped|overwritten)|where did (?:the|my) .{1,30}?\bgo)\b",
+    ));
+    all.push(signal(
+        Code,
+        2.0,
+        r"\b(?:since|after|before|because of) (?:your|that|the last) (?:\S+ )?(?:change|edit|tweak|rename|update|commit|refactor|fix|reorgani[sz]ation|patch)\b|\byour (?:\S+ )?(?:change|edit|tweak|fix|rename|update|refactor|patch|regex|version|code) (?:made|broke|rejects|removed|deleted|doesn't|does not)\b",
+    ));
+    all.push(signal(
+        Recall,
+        2.0,
+        r"\b(?:told you|i did (?:ask|say|tell)|as (?:i )?(?:asked|requested))\b",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\b(?:did you (?:actually|even)|you just (?:put|added|deleted|removed|changed|ran|wrote|made|did|broke|committed|pushed|overwrote)|you(?:'ve| have) been [a-z]+ing|(?:and|but) you (?:wrote|wired|used|added|made|put|said|changed)|what you (?:told me|said) (?:it )?(?:would|will))\b",
+    ));
+    all.push(signal(
+        Code,
+        2.0,
+        r"\b(?:(?:it|this|that) (?:does ?n'?t|does not) (?:even )?(?:compile|solve|fix|match)|it keeps [a-z]+ing|still (?:references|uses|shows|says|returns|gets|has (?:the|a|an|no|that))|never (?:exits|renders|loads|stops|returns|finishes)|didn't (?:move|change|update) at all|spins forever)\b",
+    ));
+    all.push(signal(
+        Code,
+        2.0,
+        r"(?:^|[.!?;:\n]\s*)now (?:nothing\b|[^.?!\n]{1,40}\b(?:won't|doesn't|can't|cannot)\b)|\b(?:opens|fires|sends|shows|renders|submits|appears|runs|loads) twice now\b",
+    ));
     all.push(Signal {
         raw: true,
         ..signal(Code, 2.0, r"(?m)Traceback \(most recent call last\)|^\s*[A-Z](?-u:\w)*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at|Uncaught (?-u:\w)*Error")
@@ -755,9 +872,14 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     let lower = prompt.to_lowercase().replace(['’', '‘'], "'");
     let head = take_chars(&lower, 700);
     let neutral = re!(
-        r"^\s*(no (worries|problem|prob|rush|pressure|need to (apologi[sz]e|worry))|no,? (thanks|thank you|that's (fine|great|good|perfect|ok|okay|all))|not bad|nope,? (that's|looks) (fine|good|great))"
+        r"^\s*(no (worries|problem|prob|rush|pressure|deadline|preference|complaints|need to (apologi[sz]e|worry))|no,? (thanks|thank you|that's (fine|great|good|perfect|ok|okay|all)|not yet|nothing|we (don't|do not) have)|not bad|(nope|nah),? (no |nothing|not yet|(that's|looks) (fine|good|great)))"
     );
-    if neutral.is_match(head) && !re!(r"(?-u:\b)(but|however|wrong|again|still)(?-u:\b)").is_match(head) {
+    // "Great, you added the tests" reports what was done without faulting it.
+    let praise = re!(
+        r"^\s*(?:(?:oh|ok|okay|yes|yep)[,! ]+)?(?:great|thanks|thank you|nice|perfect|awesome|excellent|amazing|brilliant|love (?:it|this)|good (?:job|work)|great (?:job|work)|lgtm|looks (?:good|great))(?-u:\b)"
+    );
+    let complaint = re!(r"(?-u:\b)(but|however|wrong|again|still|not|broke|broken|except)(?-u:\b)");
+    if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
         return None;
     }
     if is_explanation_request(head) {
@@ -772,6 +894,11 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         _ => 2,
     };
     let raw = take_chars(prompt, 20_000);
+    // Phrases that contain a correction's words without being one.
+    let harmless = re!(
+        r"(?-u:\b)(?:i (?:just )?wanted to (?:ask|say|know|check|thank|see|let)|the one i (?:meant|mentioned|asked for|wanted)|(?:yes|yep|yeah)[,! ]+(?:that|this)(?: [a-z]+){0,4} i (?:meant|mentioned|asked for|wanted)|still not sure|that's not (?:a )?(?:problem|bad|urgent|necessary|needed|an issue))(?-u:\b)"
+    );
+    let head = &*harmless.replace_all(head, " ");
     let mut matched: Vec<String> = Vec::new();
     let mut stripped = head.to_owned();
     for s in SIGNALS.iter() {
