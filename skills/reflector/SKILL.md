@@ -42,7 +42,7 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
    I noticed I made this mistake 3 times. Adding rule [p4]: "When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with 'String to replace not found'."
    ```
 
-   In confirm mode the request says `Proposing rule [pN]` instead. Use that wording.
+   In confirm mode the request says `Proposing rule [pN]` instead. Use that wording. A revision you write in confirm mode also waits for the user to approve it.
 4. Follow the rule right away, including in the current task.
 
 If the occurrences are not really the same mistake (for example, failing tests you are deliberately driving red to green), write `Reflector: dismiss pN` instead of a rule.
@@ -99,7 +99,7 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 | `log` | Every logged mistake |
 | `add "<rule>"` | User-written rule, active immediately |
 | `remove <rN\|all>` | Remove rules |
-| `approve <rN\|all>`, `reject <rN>` | Decide on proposed rules (confirm mode) |
+| `approve <rN\|all>`, `reject <rN>` | Decide on proposed rules and revisions (confirm mode) |
 | `revise <rN> "<rule>"` | Replace a rule's text |
 | `dismiss <pN>` | Mark a pattern as a false positive |
 | `mode auto\|confirm\|off`, `enable`, `disable` | Rule generation for this session (`--global` changes the default) |

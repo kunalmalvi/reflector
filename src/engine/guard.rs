@@ -23,8 +23,8 @@ pub fn note_file_read(state: &mut State, files: &[String]) {
     }
 }
 
-/// Codex has no Read tool and agents often read through the shell, so `cat`, `sed -n`, `rg` and
-/// similar count as reading a file whose edit failed.
+/// Codex has no Read tool and agents often read through the shell, so `cat`, `sed -n`, `rg`,
+/// `Get-Content` and similar count as reading a file whose edit failed.
 pub fn note_shell_read(state: &mut State, command: &str) {
     if state.edit_failures.is_empty() || command.is_empty() {
         return;
@@ -33,7 +33,9 @@ pub fn note_shell_read(state: &mut State, command: &str) {
     for segment in re!(r"&&|\|\||[;|\n]").split(command) {
         let part = re!(r"\s*2>\s*(&1|/dev/null)").replace_all(segment, "");
         let part = part.trim();
-        let reads = re!(r"^(cat|head|tail|sed|nl|less|more|bat|rg|grep|awk|git\s+(diff|show))(?-u:\b)");
+        let reads = re!(
+            r"^(?:(?:cat|head|tail|sed|nl|less|more|bat|rg|grep|awk|git\s+(?:diff|show))|(?i:get-content|gc|type|select-string|sls))(?-u:\b)"
+        );
         if !reads.is_match(part) || part.contains('>') || re!(r"^sed(?-u:\b).*\s(-[a-z]*i|--in-place)").is_match(part) {
             continue;
         }
@@ -61,7 +63,7 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
     if cfg.preflight == Preflight::Off || !cfg.stale_edit_guard {
         return None;
     }
-    if !re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool) {
+    if !is_edit_tool(tool) {
         return None;
     }
     for file in call_targets(tool, input).files {
@@ -197,8 +199,9 @@ fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
 }
 
 /// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
-pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &str, command: &str) {
+pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &str, command: &str, input_hash: &str) {
     let call = Call {
+        input_hash: input_hash.to_owned(),
         id: id.to_owned(),
         call: state.clock.tool_calls,
         turn: state.clock.turn,
@@ -263,6 +266,25 @@ pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str) {
     }
 }
 
+/// A call that worked no longer counts as failed, and an edit that worked clears its file.
+fn forget_failures(state: &mut State, attempt: &Attempt) {
+    let Some(call) = state.recent_calls.iter().find(|c| c.call == attempt.call) else {
+        return;
+    };
+    let (hash, edited) = (
+        call.input_hash.clone(),
+        is_edit_tool(&call.tool).then(|| call.files.clone()),
+    );
+    state.failed_calls.remove(&hash);
+    for file in edited.unwrap_or_default() {
+        state.edit_failures.remove(&normalize_file_key(&file));
+    }
+}
+
+fn is_edit_tool(tool: &str) -> bool {
+    re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool)
+}
+
 /// Records as fixes the attempts `succeeded` accepts: they did not fail.
 pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) {
     let (confirmed, waiting): (Vec<Attempt>, Vec<Attempt>) = std::mem::take(&mut state.attempts)
@@ -271,6 +293,7 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
     state.attempts = waiting;
     let turn = state.clock.turn;
     for a in confirmed {
+        forget_failures(state, &a);
         let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
             continue;
         };

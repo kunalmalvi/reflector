@@ -11,7 +11,7 @@ use crate::json::Field;
 use crate::memory::{forget_rule, load_memory, project_root};
 use crate::packs::{self, detect_repo_stack, RULE_PACKS};
 use crate::selftest::selftest;
-use crate::state::{MemoryMode, MistakeType, Preflight, Store};
+use crate::state::{MemoryMode, MistakeType, Mode, Preflight, Store};
 use crate::sync::{audit_workspace, verify_workspace};
 use crate::text::plural;
 use crate::VERSION;
@@ -97,6 +97,33 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
     Ok(Some(output))
 }
 
+/// `--global` settings need no session.
+pub(super) fn global_setting(cmd: &Command) -> io::Result<Option<Output>> {
+    if !cmd.flags.global {
+        return Ok(None);
+    }
+    let (key, value, label) = match cmd.name.as_str() {
+        "threshold" => match to_int(cmd.arg(0)).filter(|n| (2..=20).contains(n)) {
+            Some(n) => ("threshold", json!(n), format!("Threshold set to {n}")),
+            None => return Ok(Some(Output::usage("Threshold must be an integer from 2 to 20."))),
+        },
+        "mode" | "enable" | "disable" => {
+            let wanted = match cmd.name.as_str() {
+                "enable" => "auto",
+                "disable" => "off",
+                _ => cmd.arg(0),
+            };
+            match Mode::parse(wanted) {
+                Some(mode) => ("mode", mode.encode(), format!("Mode set to {mode}")),
+                None => return Ok(Some(Output::usage("Mode must be one of: auto, confirm, off"))),
+            }
+        }
+        _ => return Ok(None),
+    };
+    cmd.store.save_config(vec![(key, value)])?;
+    Ok(Some(Output::ok(format!("{label} (global default)."))))
+}
+
 fn doctor(cmd: &Command) -> Output {
     let store: &Store = cmd.store;
     let mut lines = vec![format!(
@@ -116,7 +143,7 @@ fn doctor(cmd: &Command) -> Output {
         )),
     }
     let cwd = cmd.flags.cwd.clone().unwrap_or_else(crate::state::current_dir);
-    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd) {
+    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd, true) {
         Some(id) => format!("ok   session: {id}{}", if store.session_exists(&id) { "" } else { " (no state yet)" }),
         None => "warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).".to_owned(),
     });
@@ -252,7 +279,7 @@ fn list_memory(cmd: &Command) -> Output {
 fn audit(cmd: &Command) -> Output {
     let cwd = cmd.cwd();
     let state = cmd
-        .resolve_session(&cwd)
+        .resolve_session(&cwd, true)
         .map(|id| cmd.store.load_state(&id, &cmd.meta(&id)));
     let report = audit_workspace(cmd.store, &cwd, state.as_ref(), &cmd.store.load_config());
     if cmd.flags.json {

@@ -178,16 +178,38 @@ fn covering_rule(state: &State, det: &Detection) -> Option<usize> {
         .position(|r| r.status == RuleStatus::Active && r.pattern_id.is_none() && covers(r, det))
 }
 
+/// How specifically a rule's command names the one run: 4 with the subcommand, 3 without, 0 not at all.
+fn command_score(rule_command: &str, head: &str) -> i64 {
+    let mut wanted = rule_command.split(' ');
+    let mut run = head.split(' ');
+    if head.is_empty() || wanted.next() != run.next() {
+        return 0;
+    }
+    match wanted.next() {
+        None => 3,
+        sub if sub == run.next() => 4,
+        Some(_) => 0,
+    }
+}
+
+/// Windows paths match rules written with forward slashes.
+fn slashes(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+fn mentions(text: &str, path: &str) -> bool {
+    slashes(text).contains(slashes(path).trim_start_matches("./"))
+}
+
 fn covers(rule: &Rule, det: &Detection) -> bool {
     let t = &rule.triggers;
     if det.source == Source::Tool {
-        let exe = |head: &str| head.split(' ').next().unwrap_or("").to_owned();
-        let head_hit = !det.command_head.is_empty() && t.command_heads.iter().any(|h| exe(h) == exe(&det.command_head));
+        let head_hit = t.command_heads.iter().any(|h| command_score(h, &det.command_head) > 0);
         let tool_hit = t.tools.contains(&det.tool.to_lowercase());
         let file_hit = det
             .files
             .iter()
-            .any(|f| t.paths.iter().any(|p| f.contains(p.as_str())) || t.extensions.contains(&extension(f)));
+            .any(|f| t.paths.iter().any(|p| mentions(f, p)) || t.extensions.contains(&extension(f)));
         if !head_hit && !tool_hit && !file_hit {
             return false;
         }
@@ -321,13 +343,16 @@ fn advance(state: &mut State, index: usize, cfg: &Config) -> Event {
     let p = &mut state.patterns[index];
     if p.status == PatternStatus::Ruled {
         match rule {
+            // Not in force until the user approves it.
+            Some(r) if state.rules[r].status == RuleStatus::Proposed => {}
             Some(r) => {
                 let rule = &mut state.rules[r];
                 rule.recurrences += 1;
                 rule.last_recurrence_turn = Some(turn);
                 event = Event::Recurrence;
-                if rule.status == RuleStatus::Active && rule.recurrences >= 2 && !rule.needs_revision {
+                if rule.recurrences >= 2 && !rule.needs_revision && cfg.mode != Mode::Off {
                     rule.needs_revision = true;
+                    rule.revision_nudged = false;
                     rule.revision_requested_turn = Some(turn);
                     rule.revision_first_turn = Some(turn);
                     event = Event::Revise;
@@ -345,7 +370,7 @@ fn advance(state: &mut State, index: usize, cfg: &Config) -> Event {
     if p.status == PatternStatus::Tracking && p.count >= cfg.threshold_for(p.kind) && cfg.mode != Mode::Off {
         p.status = PatternStatus::Pending;
     }
-    if p.status == PatternStatus::Pending {
+    if p.status == PatternStatus::Pending && cfg.mode != Mode::Off {
         event = Event::Threshold;
         p.requested_turn = Some(turn);
         p.requests += 1;
@@ -430,8 +455,6 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
     let target = call_targets(tool, input);
     let tool = target.tool.to_lowercase();
     let turn = state.clock.turn;
-    let mut head = target.head.split(' ');
-    let (exe, sub) = (head.next().unwrap_or(""), head.next());
     let mut matches: Vec<(usize, i64)> = Vec::new();
     for (i, r) in state
         .rules
@@ -440,18 +463,13 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
         .filter(|(_, r)| r.status == RuleStatus::Active)
     {
         let t = &r.triggers;
-        let command_score = t
+        let by_command = t
             .command_heads
             .iter()
-            .filter(|_| !target.head.is_empty())
-            .filter_map(|h| {
-                let mut words = h.split(' ');
-                let (a, b) = (words.next().unwrap_or(""), words.next());
-                (a == exe && (b.is_none() || b == sub)).then_some(if b.is_some() { 4 } else { 3 })
-            })
+            .map(|h| command_score(h, &target.head))
             .max()
             .unwrap_or(0);
-        let mut score = command_score;
+        let mut score = by_command;
         if t.tools.contains(&tool) {
             score += 1;
         }
@@ -459,8 +477,7 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
             score += 2;
         }
         let path_hit = t.paths.iter().any(|p| {
-            target.files.iter().any(|f| f.contains(p.as_str()))
-                || (!target.command.is_empty() && target.command.contains(p.as_str()))
+            target.files.iter().any(|f| mentions(f, p)) || (!target.command.is_empty() && mentions(&target.command, p))
         });
         if path_hit {
             score += 4;
@@ -603,6 +620,7 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
     }
     rule.triggers = rule_triggers(&parsed, pattern.as_ref());
     rule.text = parsed.text;
+    rule.pending_revision = None;
     rule.recurrences = 0;
     rule.needs_revision = false;
     rule.created_turn = turn;
@@ -612,6 +630,15 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
         warnings: result.warnings,
         retired: None,
     })
+}
+
+/// Checks a rewrite and keeps it aside until the user approves it.
+pub fn propose_revision(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec<String>> {
+    let saved = revise_rule(&mut state.clone(), id, text)?;
+    if let Some(i) = rule_index(state, id) {
+        state.rules[i].pending_revision = Some(saved.rule.text.clone());
+    }
+    Ok(saved)
 }
 
 /// Recurrences since the rule was first added, across revisions.
@@ -652,9 +679,11 @@ pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
     let linked = rule.pattern_id.as_deref().and_then(|p| pattern_index(state, p));
     if let Some(p) = linked {
         if state.patterns[p].rule_id.as_deref() == Some(state.rules[index].id.as_str()) {
-            state.patterns[p].status = PatternStatus::Tracking;
             state.patterns[p].rule_id = None;
-            state.patterns[p].count = 0;
+            if state.patterns[p].status != PatternStatus::Dismissed {
+                state.patterns[p].status = PatternStatus::Tracking;
+                state.patterns[p].count = 0;
+            }
         }
     }
 }

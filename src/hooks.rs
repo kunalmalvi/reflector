@@ -19,7 +19,8 @@ use crate::engine::messages::{
 };
 use crate::engine::{
     active_rules, add_rule, dismiss_pattern, mark_injected, note_applied, pattern_index, pending_patterns,
-    record_mistake, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, Event, RuleSource,
+    propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, Event,
+    RuleSource,
 };
 use crate::memory::{load_into_session, sync_session};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
@@ -138,7 +139,8 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
             "Active rules for this session"
         };
         let mut parts = vec![rules_block(state, heading)];
-        for i in pending_patterns(state) {
+        let waiting: Vec<usize> = pending_patterns(state).filter(|_| settings.mode != Mode::Off).collect();
+        for i in waiting {
             parts.push(build_rule_request(state, &state.patterns[i], &settings));
         }
         mark_injected(state);
@@ -158,6 +160,43 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
 
 // ---------------------------------------------------------------- UserPromptSubmit
 
+/// The arguments of a `/reflector` prompt. Rule text is taken as typed: splitting it like a shell
+/// line would drop words that look like flags, apostrophes and backslashes.
+fn command_args(line: &str) -> Vec<String> {
+    let next = |s: &str| {
+        let s = s.trim_start();
+        let end = s.find(char::is_whitespace).unwrap_or(s.len());
+        (s[..end].to_owned(), s[end..].trim().to_owned())
+    };
+    let (name, rest) = next(line);
+    let leading = match name.to_lowercase().as_str() {
+        "" => return vec!["status".to_owned()],
+        "add" | "validate" => 0,
+        "revise" | "save-rule" => 1,
+        _ => return split_args(line),
+    };
+    let mut args = vec![name];
+    let mut text = rest;
+    for _ in 0..leading {
+        let (id, remainder) = next(&text);
+        args.push(id);
+        text = remainder;
+    }
+    for quote in ['"', '\''] {
+        if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
+            text = if quote == '"' {
+                inner.replace("\\\"", "\"")
+            } else {
+                inner.replace("'\\''", "'")
+            };
+            break;
+        }
+    }
+    args.push(text);
+    args.retain(|a| !a.is_empty());
+    args
+}
+
 fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
     if hook.is_subagent() {
         return Ok(None);
@@ -169,7 +208,7 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
     if matches!(hook.platform, "claude" | "codex") {
         let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
         if let Some(g) = command.captures(prompt) {
-            let mut args = split_args(if g[1].trim().is_empty() { "status" } else { g[1] });
+            let mut args = command_args(g[1]);
             args.extend(["--session".to_owned(), hook.session_id.clone()]);
             let ctx = cli::Context {
                 cwd: hook.cwd.clone(),
@@ -250,11 +289,14 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> String {
         let r = &mut state.rules[i];
         let due = r.status == RuleStatus::Active
             && r.needs_revision
+            && r.pending_revision.is_none()
+            && cfg.mode != Mode::Off
             && r.revision_requested_turn.unwrap_or(0) < turn
             && r.revision_requests < 2;
         if due {
             r.revision_requests += 1;
             r.revision_requested_turn = Some(turn);
+            r.revision_nudged = false; // each request may be enforced once
             let pattern = state.rules[i]
                 .pattern_id
                 .as_deref()
@@ -316,7 +358,8 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         } else {
             truncate(&one_line(&redact(&targets.command)), 200)
         };
-        note_call(state, id, &targets, &summarize_call(tool, tool_input), &command);
+        let hash = hash_input(tool, tool_input);
+        note_call(state, id, &targets, &summarize_call(tool, tool_input), &command, &hash);
         if targets.reads {
             note_file_read(state, &targets.files);
         } else {
@@ -375,8 +418,18 @@ fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
     let id = hook.text("tool_use_id");
     let Some(det) = detect_tool_failure(hook.input) else {
         // Codex also reports successes: confirm a retry as the fix right away.
-        if !id.is_empty() && hook.exists() && hook.load().attempts.iter().any(|a| a.id == id) {
-            hook.update(|state| confirm_attempts(state, |_, a| a.id == id))?;
+        if hook.exists() {
+            let state = hook.load();
+            let hash = hash_input(
+                hook.text("tool_name"),
+                hook.input.get("tool_input").unwrap_or(&Value::Null),
+            );
+            if state.failed_calls.contains_key(&hash) || state.attempts.iter().any(|a| !id.is_empty() && a.id == id) {
+                hook.update(|state| {
+                    confirm_attempts(state, |_, a| !id.is_empty() && a.id == id);
+                    state.failed_calls.remove(&hash);
+                })?;
+            }
         }
         return Ok(None);
     };
@@ -501,7 +554,8 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             saved.push(format!("pattern {} dismissed", state.patterns[p].id));
         }
     }
-    for (pattern, text) in &reply.adds {
+    let off = cfg.mode == Mode::Off;
+    for (pattern, text) in reply.adds.iter().filter(|_| !off) {
         let pid = pattern.clone().or_else(|| {
             // A line without a pattern id belongs to the most recent request.
             pending_patterns(state)
@@ -539,8 +593,21 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             )),
         }
     }
-    for (id, text) in &reply.revisions {
-        match revise_rule(state, id, text) {
+    for (id, text) in reply.revisions.iter().filter(|_| !off) {
+        let held = cfg.mode == Mode::Confirm
+            && rule_index(state, id).is_some_and(|r| state.rules[r].status == RuleStatus::Active);
+        let result = if held {
+            propose_revision(state, id, text)
+        } else {
+            revise_rule(state, id, text)
+        };
+        match result {
+            Ok(res) if held => saved.push(format!(
+                "{} revision proposed (approve with /reflector approve {}){from}: {}",
+                res.rule.id,
+                res.rule.id,
+                truncate(&res.rule.text, 140)
+            )),
             Ok(res) if subagent => saved.push(format!("{} revised{from}", res.rule.id)),
             Ok(res) => saved.push(format!("{} revised: {}", res.rule.id, truncate(&res.rule.text, 140))),
             Err(errors) => problems.push(format!("[{id}] \"{}\": {}", truncate(text, 160), errors.join(" "))),
@@ -648,6 +715,7 @@ fn nudges(state: &mut State, problems: &[String], turn: i64, cfg: &Config) -> Ve
         let r = &mut state.rules[i];
         let due = r.status == RuleStatus::Active
             && r.needs_revision
+            && r.pending_revision.is_none()
             && r.revision_requested_turn == Some(turn)
             && !r.revision_nudged;
         if due {

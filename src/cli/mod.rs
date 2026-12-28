@@ -134,9 +134,9 @@ impl Command<'_> {
             .unwrap_or_else(crate::state::current_dir)
     }
 
-    pub fn resolve_session(&self, cwd: &str) -> Option<String> {
+    pub fn resolve_session(&self, cwd: &str, anywhere: bool) -> Option<String> {
         let explicit = self.flags.session.as_deref().or(self.ctx.session_id.as_deref());
-        self.store.resolve_session(explicit, cwd)
+        self.store.resolve_session(explicit, cwd, anywhere)
     }
 
     /// An existing session keeps the directory its hooks recorded, wherever the CLI is run from.
@@ -222,9 +222,16 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         return Ok(output);
     }
     let cwd = cmd.flags.cwd.clone().unwrap_or_else(|| cmd.ctx.cwd.clone());
-    let Some(session_id) = cmd.resolve_session(&cwd) else {
+    let reads = matches!(
+        cmd.name.as_str(),
+        "status" | "list" | "stats" | "log" | "export" | "report" | "validate"
+    );
+    let Some(session_id) = cmd.resolve_session(&cwd, reads) else {
+        if let Some(output) = project::global_setting(&cmd)? {
+            return Ok(output);
+        }
         return Ok(Output::failed(
-            "No Reflector session found. Hooks record a session on the first prompt; check that the plugin is enabled, or pass --session <id>. Run \"reflector doctor\" for details.",
+            "No Reflector session found for this directory. Run the command from the project the agent works in, or pass --session <id>. Run \"reflector doctor\" for details.",
         ));
     };
     cmd.name = match cmd.name.as_str() {

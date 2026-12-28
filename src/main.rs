@@ -3,6 +3,9 @@
 
 use std::io::{IsTerminal, Read, Write};
 use std::panic;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use reflector::cli;
 use reflector::hooks::{detect_platform, run_hook};
@@ -16,6 +19,14 @@ fn read_stdin() -> String {
     let mut data = Vec::new();
     let _ = stdin.lock().read_to_end(&mut data);
     String::from_utf8_lossy(&data).into_owned()
+}
+
+/// Standard input, or nothing if it does not end in time. Some tool runners leave it open, and a
+/// bare `reflector` must not wait for them.
+fn read_stdin_within(limit: Duration) -> Option<String> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || send.send(read_stdin()));
+    receive.recv_timeout(limit).ok()
 }
 
 fn debug_enabled() -> bool {
@@ -79,7 +90,7 @@ fn main() {
         return;
     }
     if args.is_empty() {
-        let raw = read_stdin();
+        let raw = read_stdin_within(Duration::from_secs(2)).unwrap_or_default();
         if let Some(name) = event_of(&raw) {
             hook(name, &args, Some(raw));
             return;

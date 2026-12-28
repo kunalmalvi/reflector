@@ -36,7 +36,10 @@ pub(super) fn rule_line(state: &State, r: &Rule) -> String {
     if r.needs_revision {
         bits.push("NEEDS REVISION".to_owned());
     }
-    format!("  {}  {}\n      {}", r.id, r.text, bits.join(" · "))
+    let revision = r.pending_revision.as_ref().map_or_else(String::new, |text| {
+        format!("\n      proposed revision (approve or reject {}): {text}", r.id)
+    });
+    format!("  {}  {}\n      {}{revision}", r.id, r.text, bits.join(" · "))
 }
 
 fn count_of(state: &State, kind: MistakeType) -> usize {

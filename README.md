@@ -96,7 +96,7 @@ Update the plugin and restart the agent. Settings, session files and project mem
 
 ## Commands
 
-Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plugin has a `reflector` command). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. From a terminal: `dist/reflector <command>` in the plugin directory.
+Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plugin has a `reflector` command). Codex: type `/reflector <command>` or `$reflector <command>` as a prompt. From a terminal: `dist/reflector <command>` in the plugin directory. Run it from your project directory, or pass `--session <id>`: a command that changes a session only acts on the session of the current directory.
 
 | Command | Description |
 |---|---|
@@ -106,11 +106,11 @@ Claude Code: `/reflector <command>` (also `/reflector:reflector` if another plug
 | `log [--limit N]` | Full mistake log |
 | `add "<rule>"` | Add your own rule |
 | `remove <rN\|all>` | Remove rules |
-| `approve <rN\|all>` / `reject <rN>` | Decide on proposed rules (confirm mode) |
+| `approve <rN\|all>` / `reject <rN>` | Decide on proposed rules and revisions (confirm mode) |
 | `revise <rN> "<rule>"` | Replace a rule |
 | `validate "<rule>"` | Check a rule without saving it |
 | `dismiss <pN>` | Mark a pattern as a false positive |
-| `mode auto\|confirm\|off` | `auto`: rules activate at once. `confirm`: you approve each one. `off`: track only. |
+| `mode auto\|confirm\|off` | `auto`: rules activate at once. `confirm`: you approve each rule, and each revision the agent writes. `off`: track only. |
 | `enable` / `disable` | Same as `mode auto` / `mode off` |
 | `threshold <N>` | Occurrences before a rule is requested (2–20) |
 | `track <type> on\|off` | Stop or resume tracking one type |
@@ -197,7 +197,7 @@ hooks/codex-hooks.json   Codex hooks
 commands/reflector.md    /reflector slash command (Claude Code)
 skills/reflector/        Skill instructions and references
 dist/                    Launcher script and the prebuilt binaries, with checksums
-src/                     The program (see CLAUDE.md for the modules)
+src/                     The program (see .claude/CLAUDE.md for the modules)
 tests/                   Rust tests; tests/e2e/ drives real Claude Code and Codex
 scripts/                 smoke.py (runs the manifest hook commands), vendor.sh (updates dist/)
 .github/workflows/ci.yml Tests on Linux, macOS and Windows, builds and checks the binaries
@@ -218,7 +218,7 @@ python3 scripts/smoke.py   # runs the hook commands of both manifests
 ## Contributing
 
 1. Fork the repository and create a feature branch.
-2. Make your change. See [CLAUDE.md](CLAUDE.md) for the architecture and how to test hooks by hand.
+2. Make your change. See [.claude/CLAUDE.md](.claude/CLAUDE.md) for the architecture and how to test hooks by hand.
 3. Run `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test`.
 4. Update the docs, then open a pull request.
 

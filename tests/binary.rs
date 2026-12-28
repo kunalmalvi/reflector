@@ -97,6 +97,23 @@ fn a_hook_payload_without_arguments_still_runs_the_hook() {
 }
 
 #[test]
+fn a_bare_run_does_not_wait_for_standard_input_to_end() {
+    let data = TempDir::new();
+    let mut child = command(&data, &[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let held_open = child.stdin.take();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        assert!(started.elapsed().as_secs() < 30, "still waiting for standard input");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(held_open);
+}
+
+#[test]
 fn exit_codes_and_selftest() {
     let data = TempDir::new();
     for platform in ["claude", "codex"] {

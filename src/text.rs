@@ -61,8 +61,9 @@ impl Re {
         out
     }
 
-    /// Replaces the matches `decide` accepts. A rejected match is searched again from its second
-    /// character, so a later match that overlaps it is still found.
+    /// Replaces the matches `decide` accepts. After a rejected match the search resumes behind group 1
+    /// (the name or option before the value), so that a later match overlapping the value is still
+    /// found. Resuming one character later instead would take quadratic time on long names.
     fn replace_if(&self, s: &str, mut decide: impl FnMut(&[&str], usize) -> Option<String>) -> String {
         let mut out = String::with_capacity(s.len());
         let mut caps = self.0.create_captures();
@@ -78,7 +79,7 @@ impl Re {
                     copied = m.end();
                     from = m.end().max(m.start() + 1);
                 }
-                None => from = m.start() + s[m.start()..].chars().next().map_or(1, char::len_utf8),
+                None => from = caps.get_group(1).map_or(m.end(), |g| g.end).max(m.start() + 1),
             }
             while from < s.len() && !s.is_char_boundary(from) {
                 from += 1;
@@ -464,12 +465,30 @@ pub fn split_args(input: &str) -> Vec<String> {
     out
 }
 
+/// Removes quotes or emphasis wrapped around a rule. Only matching pairs go, so a rule that ends in
+/// `` `dist` `` or `__init__` keeps its ending.
 pub fn strip_quotes(s: &str) -> String {
-    s.trim()
-        .trim_matches(['*', '_', '`'])
-        .trim_matches(['"', '“', '”', '\'', '‘', '’'])
-        .trim()
-        .to_owned()
+    const PAIRS: [(&str, &str); 8] = [
+        ("**", "**"),
+        ("*", "*"),
+        ("_", "_"),
+        ("`", "`"),
+        ("\"", "\""),
+        ("'", "'"),
+        ("“", "”"),
+        ("‘", "’"),
+    ];
+    let mut s = s.trim();
+    while let Some((open, close)) = PAIRS.iter().find(|(open, _)| s.starts_with(open)) {
+        s = &s[open.len()..];
+        let unpunctuated = s.trim_end_matches(['.', '!']);
+        s = s
+            .strip_suffix(close)
+            .or_else(|| unpunctuated.strip_suffix(close))
+            .unwrap_or(s)
+            .trim();
+    }
+    s.to_owned()
 }
 
 /// ASCII word-boundary search, equivalent to `\bword\b`.
