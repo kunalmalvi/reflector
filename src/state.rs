@@ -341,6 +341,8 @@ record!(
     delivered: Vec<String>,
     // The turn whose end was last held back.
     continued_turn: i64 = -1,
+    // Replies of the turn, from a harness whose Stop hook does not carry them.
+    replies: Vec<String>,
 }
 );
 

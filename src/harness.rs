@@ -11,9 +11,10 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use crate::engine::guard::drop_call;
-use crate::hooks::run_hook;
-use crate::state::{Meta, Store};
-use crate::text::{fnv1a_hex, Re};
+use crate::hooks::{read_tail, run_hook, turn_from_transcript};
+use crate::install::{hooks_installed, Places};
+use crate::state::{current_dir, Meta, Store};
+use crate::text::{fnv1a_hex, redact, Re};
 
 /// What a harness lets a hook do.
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +55,11 @@ impl Harness {
     /// `/reflector` output cannot be shown when the prompt is sent, so the turn is held to show it.
     pub fn holds_commands(self) -> bool {
         self.continues && !self.injects.contains(&"user-prompt")
+    }
+
+    /// Their command files have the agent run `/reflector`, so the prompt hook must not run it too.
+    fn agent_runs_commands(self) -> bool {
+        matches!(self.name, "cursor" | "augment")
     }
 }
 
@@ -113,6 +119,37 @@ pub const ALL: &[Harness] = &[
         deny_to_inject: true,
         ..full("hermes", "Hermes Agent")
     },
+    // Cursor takes context when a session starts and after a call.
+    Harness {
+        injects: &["session-start", "post-tool"],
+        ..full("cursor", "Cursor")
+    },
+    // Devin does not show the model what a hook says before a call.
+    Harness {
+        injects: &["session-start", "user-prompt", "post-tool"],
+        whole_turn: false,
+        ..full("devin", "Devin")
+    },
+    // Kiro cannot either. Its Stop hook gets no reply; the session log has it.
+    Harness {
+        injects: &["session-start", "user-prompt", "post-tool"],
+        ..full("kiro", "Kiro")
+    },
+    // Augment runs its session, prompt and Stop hooks in the background.
+    Harness {
+        injects: &["post-tool"],
+        continues: false,
+        whole_turn: false,
+        ..full("augment", "Augment")
+    },
+    // Its plugin carries text to the next point Amp accepts it.
+    full("amp", "Amp"),
+    // Factory Droid has no event for a failed call, and none for context before a call.
+    Harness {
+        injects: &["session-start", "user-prompt", "post-tool"],
+        whole_turn: false,
+        ..full("droid", "Factory Droid")
+    },
 ];
 
 /// Unknown names behave like Claude Code, whose protocol several harnesses copy.
@@ -125,21 +162,72 @@ pub fn get(name: &str) -> Harness {
 
 /// Runs one hook event and returns what to print.
 pub fn run(store: &Store, hook: &str, payload: &Value, platform: &str) -> io::Result<Option<String>> {
-    let harness = get(platform);
-    // Grok Build also runs a Reflector plugin installed in Claude Code. With its own hooks in
-    // place, that second run would record everything twice.
+    let out = respond(store, hook, payload, platform)?;
+    // A Claude Code hook that Cursor runs is one of Cursor's hooks too.
+    let answerer = payload.get("cursor_version").map_or(platform, |_| "cursor");
+    Ok(out.or_else(|| silence(answerer, hook).map(str::to_owned)))
+}
+
+/// What a hook prints when there is nothing to say, or Reflector failed. Cursor blocks a call whose
+/// permission hook prints what it cannot read, so it is always answered.
+pub fn silence(platform: &str, hook: &str) -> Option<&'static str> {
+    (platform == "cursor").then_some(match hook {
+        "pre-tool" => r#"{"permission":"allow"}"#,
+        "user-prompt" => r#"{"continue":true}"#,
+        _ => "{}",
+    })
+}
+
+fn respond(store: &Store, hook: &str, payload: &Value, platform: &str) -> io::Result<Option<String>> {
+    let mut harness = get(platform);
+    // A harness with its own protocol is named in the answer's shape only; others keep the name
+    // they were given, which the session state records.
+    let mut platform = if platform.is_empty() { harness.name } else { platform };
+    let set = |name: &str| std::env::var_os(name).is_some();
+    let wired = |name: &str| hooks_installed(&Places::from_env(), name);
+    // Cursor also runs the hooks of Claude Code plugins, with its own payloads. With its own hooks
+    // in place, that second run would record everything twice.
+    let cursor = payload.get("cursor_version").is_some();
+    let imported = cursor && harness.name == "claude";
+    if imported {
+        if wired("cursor") {
+            return Ok(None);
+        }
+        harness = get("cursor");
+        platform = harness.name;
+    } else if !cursor && matches!(harness.name, "claude" | "cursor") && set("GROK_HOOK_EVENT") {
+        // Grok Build does the same, and runs Cursor's hooks too.
+        if wired("grok") {
+            return Ok(None);
+        }
+        if harness.name == "cursor" {
+            harness = get("grok");
+            platform = harness.name;
+        }
+    }
+    // Factory Droid and Devin can install Claude Code plugins as well.
     if harness.name == "claude"
-        && std::env::var_os("GROK_HOOK_EVENT").is_some()
-        && crate::install::grok_hooks_installed(&crate::install::Places::from_env())
+        && [("DROID_PLUGIN_ROOT", "droid"), ("DEVIN_PLUGIN_ROOT", "devin")]
+            .iter()
+            .any(|(var, name)| set(var) && wired(name))
     {
         return Ok(None);
     }
-    // A harness with its own protocol is named in the answer's shape only; others keep the name
-    // they were given, which the session state records.
-    let platform = if platform.is_empty() { harness.name } else { platform };
     let Some((hook, mut input)) = incoming(harness, hook, payload) else {
         return Ok(None);
     };
+    if hook == "agent-response" {
+        if harness.name == "cursor" {
+            keep_reply(store, &input)?;
+        }
+        return Ok(None);
+    }
+    // A turn that was stopped never reached Stop; its replies are not part of the next one.
+    if harness.name == "cursor" && hook == "user-prompt" && store.session_exists(text(&input, "session_id")) {
+        store.update_state(text(&input, "session_id"), &Meta::default(), |state| {
+            state.replies.clear()
+        })?;
+    }
     if hook == "stop" {
         before_stop(store, harness, &mut input);
     }
@@ -149,7 +237,11 @@ pub fn run(store: &Store, hook: &str, payload: &Value, platform: &str) -> io::Re
         run_hook(store, hook, &input, platform)?
     };
     let out = deliver(store, harness, hook, &input, out)?;
-    Ok(outgoing(harness, out))
+    // Cursor reads Claude Code's answers from a Claude Code hook.
+    if imported {
+        return Ok(out.map(|out| out.to_string()));
+    }
+    Ok(outgoing(harness, hook, out))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -166,12 +258,20 @@ fn tool_name(native: &str) -> &str {
         | "run_command"
         | "run_terminal_command"
         | "execute_bash"
-        | "terminal" => "Bash",
-        "powershell" => "PowerShell",
+        | "terminal"
+        | "exec"
+        | "shell_command"
+        | "launch-process"
+        | "Shell"
+        | "Execute" => "Bash",
+        "powershell" | "execute_pwsh" => "PowerShell",
         "read" | "read_file" | "view" | "open" | "open_entire_file" => "Read",
-        "edit" | "replace" | "edit_file" | "str_replace" | "search_replace" => "Edit",
-        "write" | "write_file" | "create" | "create_file" => "Write",
+        "edit" | "replace" | "edit_file" | "str_replace" | "search_replace" | "str-replace-editor" => "Edit",
+        "write" | "write_file" | "create" | "create_file" | "Create" | "fs_write" | "fs_append" | "save-file" => {
+            "Write"
+        }
         "multi_edit" | "multiedit" => "MultiEdit",
+        "ApplyPatch" => "apply_patch",
         other => other,
     }
 }
@@ -179,12 +279,16 @@ fn tool_name(native: &str) -> &str {
 const ARGUMENTS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine", "cmd"]),
     ("file_path", &["filePath", "path", "Path", "target_file"]),
-    ("old_string", &["oldString", "old_str", "before", "Target", "oldText"]),
+    (
+        "old_string",
+        &["oldString", "old_str", "oldStr", "before", "Target", "oldText"],
+    ),
     (
         "new_string",
-        &["newString", "new_str", "after", "Replacement", "newText"],
+        &["newString", "new_str", "newStr", "after", "Replacement", "newText"],
     ),
     ("content", &["file_text", "Content"]),
+    ("patch", &["patchText"]),
 ];
 
 /// The arguments of a tool call under the names Claude Code uses.
@@ -210,6 +314,9 @@ fn exit_code(harness: Harness, output: &str) -> Option<i64> {
         "antigravity" => re!(r"\ACommand exited with code (\d+)\."),
         "junie" => re!(r"\ACommand finished with exit code (\d+)\."),
         "crush" => re!(r"(?m)^Exit code (\d+)\s*$"),
+        // Only the closing line: a command may print such a line itself.
+        "devin" => re!(r"(?m)^Exit code: (\d+)\s*\z"),
+        "kiro" => re!(r"(?m)^Exit Code: (\d+)\s*\z"),
         _ => return None,
     };
     marker
@@ -221,7 +328,7 @@ fn exit_code(harness: Harness, output: &str) -> Option<i64> {
 /// The output without the harness's own report lines, so the same error reads the same each time.
 fn clean(output: &str) -> String {
     let report = re!(
-        r"(?m)^(?:</?untrusted_context>|Directory: .*|Signal: .*|Process Group PGID: .*|Execution Error: \(none\)|Exit Code: \d+|Exit code \d+|Command (?:exited|finished) with (?:exit )?code \d+\.?|Command output:|<cwd>.*</cwd>|<shellId: .*>)[ \t\r]*(?:\n|$)"
+        r"(?m)^(?:</?untrusted_context>|Directory: .*|Signal: .*|Process Group PGID: .*|Execution Error: \(none\)|Exit Code: \d+|Exit code:? \d+|Command (?:exited|finished) with (?:exit )?code \d+\.?|Command output:|<cwd>.*</cwd>|<shellId: .*>)[ \t\r]*(?:\n|$)"
     );
     let label = re!(r"(?m)^Output(?: \(stdout and stderr combined\))?: ");
     label.replace_all(&report.replace_all(output, ""), "").trim().to_owned()
@@ -314,6 +421,72 @@ fn hermes_result(extra: &Value) -> (String, bool) {
     (or_exit_code(output, code), failed)
 }
 
+/// A failed call that said nothing still needs an error text.
+fn or_failed(output: String, failed: bool) -> String {
+    if failed && output.trim().is_empty() {
+        "The tool call failed".to_owned()
+    } else {
+        output
+    }
+}
+
+/// Cursor's `tool_output` is a JSON string, `{"output": ..., "exitCode": N}` for a shell command.
+fn cursor_result(raw: &Value) -> (String, bool) {
+    let result = raw
+        .as_str()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_else(|| raw.clone());
+    let code = result.get("exitCode").and_then(Value::as_i64).filter(|c| *c != 0);
+    (or_exit_code(text(&result, "output").to_owned(), code), code.is_some())
+}
+
+/// `{"success": bool, "output": ..., "error": ...}`, as Devin and Factory Droid report a result.
+fn flagged_result(response: &Value) -> (String, bool) {
+    let failed = response.get("success") == Some(&Value::Bool(false));
+    let output = response.as_str().unwrap_or_else(|| {
+        ["output", "error"]
+            .iter()
+            .map(|key| text(response, key))
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+    });
+    (or_failed(output.to_owned(), failed), failed)
+}
+
+/// Kiro's CLI sends `{"success": bool, "result": ...}`; its IDE sends a string.
+fn kiro_result(response: &Value) -> (String, bool) {
+    let failed = response.get("success") == Some(&Value::Bool(false));
+    let result = if response.is_object() {
+        response.get("result")
+    } else {
+        Some(response)
+    };
+    let output = match result {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(output)) => output.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                let words = item.as_str().or_else(|| item.get("text").and_then(Value::as_str));
+                words.map_or_else(|| item.to_string(), str::to_owned)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(other) => other.to_string(),
+    };
+    (or_failed(output, failed), failed)
+}
+
+/// Augment reports a failure in `tool_error`, next to what the tool printed.
+fn augment_result(payload: &Value) -> (String, bool) {
+    let output = payload.get("tool_output").map(parts_text).unwrap_or_default();
+    let error = text(payload, "tool_error");
+    if error.trim().is_empty() {
+        return (output, false);
+    }
+    (format!("{output}\n{error}").trim().to_owned(), true)
+}
+
 /// The text of a tool result and whether the harness marked it as failed.
 fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
     let error = text(payload, "error");
@@ -325,6 +498,18 @@ fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
         "grok" => return grok_result(payload.get("tool_response").unwrap_or(&null)),
         "openhands" => return openhands_result(payload.get("tool_response").unwrap_or(&null)),
         "hermes" => return hermes_result(payload.get("extra").unwrap_or(&null)),
+        "devin" | "droid" => return flagged_result(payload.get("tool_response").unwrap_or(&null)),
+        "kiro" => return kiro_result(payload.get("tool_response").unwrap_or(&null)),
+        "augment" => return augment_result(payload),
+        "cursor" => {
+            let message = text(payload, "error_message");
+            if !message.is_empty() {
+                return (message.to_owned(), true);
+            }
+            if let Some(output) = payload.get("tool_output") {
+                return cursor_result(output);
+            }
+        }
         _ => {}
     }
     let response = match harness.name {
@@ -478,12 +663,83 @@ fn openhands_turn(session: &str) -> Vec<String> {
     said
 }
 
+/// The longest part of a reply that is kept.
+const MAX_REPLY: usize = 9000;
+
+/// Keeps what Cursor's `afterAgentResponse` reports, for the end of the turn.
+fn keep_reply(store: &Store, input: &Value) -> io::Result<()> {
+    let session = text(input, "session_id");
+    let reply = text(input, "text");
+    if reply.trim().is_empty() || !store.session_exists(session) {
+        return Ok(());
+    }
+    // A rule line comes at the end of a long reply.
+    let skipped = reply.chars().count().saturating_sub(MAX_REPLY);
+    let reply = redact(&reply.chars().skip(skipped).collect::<String>());
+    store.update_state(session, &Meta::default(), |state| {
+        state.replies.push(reply);
+        let excess = state.replies.len().saturating_sub(12);
+        state.replies.drain(..excess);
+    })
+}
+
+/// What Cursor's agent said in this turn, oldest first: the transcript, then any reply it lacks.
+fn cursor_turn(store: &Store, session: &str, transcript: &str) -> Vec<String> {
+    let mut said = turn_from_transcript(transcript, false);
+    if store.session_exists(session) {
+        let kept = store.update_state(session, &Meta::default(), |state| std::mem::take(&mut state.replies));
+        for reply in kept.unwrap_or_default() {
+            if !said.iter().any(|s| redact(s).trim() == reply.trim()) {
+                said.push(reply);
+            }
+        }
+    }
+    said
+}
+
+/// What Kiro's agent said in this turn, oldest first, from the log it keeps in
+/// `~/.kiro/sessions/<project>/<session>/messages.jsonl`.
+fn kiro_turn(session: &str) -> Vec<String> {
+    // The id names a directory.
+    let plain = session.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if session.is_empty() || session.starts_with('.') || !plain {
+        return Vec::new();
+    }
+    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) else {
+        return Vec::new();
+    };
+    let log = fs::read_dir(PathBuf::from(home).join(".kiro").join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|project| project.path().join(session).join("messages.jsonl"))
+        .find(|log| log.is_file());
+    let tail = log.and_then(|log| read_tail(&log).ok()).unwrap_or_default();
+    let mut said = Vec::new();
+    for line in tail.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(payload) = entry.get("payload") else {
+            continue;
+        };
+        match (text(payload, "type"), text(payload, "operationType")) {
+            ("turn_start", _) => break,
+            ("assistant", "Say") => said.extend(payload.get("content").map(parts_text)),
+            _ => {}
+        }
+    }
+    said.retain(|s| !s.trim().is_empty());
+    said.reverse();
+    said
+}
+
 /// The payload in Claude Code's shape and the hook that should read it.
 fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static str, Value)> {
     let mut hook = crate::hooks::HOOKS
         .iter()
         .copied()
-        .chain(["pre-invocation"])
+        .chain(["pre-invocation", "agent-response"])
         .find(|name| *name == hook)?;
     if matches!(harness.name, "claude" | "codex") {
         return Some((hook, payload.clone()));
@@ -506,6 +762,43 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
             set(&mut input, "tool_use_id", text(payload, "tool_call_id"));
         }
         "gemini" => set(&mut input, "last_assistant_message", text(payload, "prompt_response")),
+        "cursor" | "augment" => {
+            set(&mut input, "session_id", text(payload, "conversation_id"));
+            if let Some(root) = payload.pointer("/workspace_roots/0").and_then(Value::as_str) {
+                set(&mut input, "cwd", root);
+            }
+            if harness.name == "augment" {
+                set(&mut input, "prompt", text(payload, "user_prompt"));
+                if let Some(reply) = payload.pointer("/conversation/agentTextResponse") {
+                    set(&mut input, "last_assistant_message", reply.as_str().unwrap_or(""));
+                }
+            } else {
+                match hook {
+                    "stop" => {
+                        // Nothing follows a turn that the user stopped or that failed.
+                        if !matches!(text(payload, "status"), "" | "completed") {
+                            return None;
+                        }
+                        if payload.get("loop_count").and_then(Value::as_i64).is_some_and(|n| n > 0) {
+                            input.insert("stop_hook_active".to_owned(), json!(true));
+                        }
+                    }
+                    "subagent-stop" => set(&mut input, "last_assistant_message", text(payload, "summary")),
+                    // A refused call is a decision, Reflector's own refusals included.
+                    "post-tool" if text(payload, "failure_type") == "permission_denied" => return None,
+                    _ => {}
+                }
+            }
+        }
+        // Devin's payloads name no directory; its hooks get one in the environment.
+        "devin" if text(payload, "cwd").is_empty() => {
+            let project = std::env::var("DEVIN_PROJECT_DIR").ok().filter(|d| !d.is_empty());
+            set(&mut input, "cwd", &project.unwrap_or_else(current_dir));
+        }
+        // Some builds of the Kiro IDE send an empty prompt and set this instead.
+        "kiro" if hook == "user-prompt" && text(payload, "prompt").is_empty() => {
+            set(&mut input, "prompt", &std::env::var("USER_PROMPT").unwrap_or_default());
+        }
         "grok" => {
             // Stop also fires as the session closes, when there is no turn to act on.
             if hook == "stop" && !matches!(text(payload, "reason"), "" | "end_turn") {
@@ -623,6 +916,10 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
             if own_words(prompt) {
                 return None;
             }
+            // Counting it as a turn would ask again for rules the command may be about to settle.
+            if harness.agent_runs_commands() && re!(r"(?i)^[/$]reflector(?-u:\b)").is_match(prompt) {
+                return None;
+            }
             input.insert("prompt".to_owned(), json!(prompt));
         }
         "pre-tool" | "post-tool" => {
@@ -632,7 +929,15 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
                 return None;
             }
             input.insert("tool_name".to_owned(), json!(tool_name(&native)));
-            let arguments = tool_input(input.get("tool_input").unwrap_or(&Value::Null));
+            let mut arguments = tool_input(input.get("tool_input").unwrap_or(&Value::Null));
+            // Kiro's write tools call the new content `text`.
+            if harness.name == "kiro" && native.starts_with("fs_") {
+                if let Some(map) = arguments.as_object_mut() {
+                    if let Some(content) = map.get("text").cloned() {
+                        map.entry("content").or_insert(content);
+                    }
+                }
+            }
             input.insert("tool_input".to_owned(), arguments);
             if hook == "post-tool" {
                 outcome(harness, payload, &mut input);
@@ -666,13 +971,33 @@ fn before_stop(store: &Store, harness: Harness, input: &mut Value) {
         let said = openhands_turn(text(input, "session_id"));
         input["turn_messages"] = json!(said);
     }
-    // These do not say that they are already continuing because of a Stop hook.
+    // These do not say that they are already continuing because of a Stop hook. Cursor counts its
+    // follow-ups, but its CLI may not report the prompts that would start the count again.
     let after_turn = harness.name == "hermes" && input.get("stop_hook_active").is_some();
-    if matches!(harness.name, "goose" | "openhands" | "hermes") && !after_turn {
+    if matches!(harness.name, "goose" | "openhands" | "hermes" | "cursor" | "kiro") && !after_turn {
         let session = text(input, "session_id").to_owned();
         if store.session_exists(&session) {
             let state = store.load_state(&session, &Meta::default());
-            input["stop_hook_active"] = json!(state.continued_turn == state.clock.turn);
+            if state.continued_turn == state.clock.turn {
+                input["stop_hook_active"] = json!(true);
+            }
+        }
+    }
+    // Cursor and Kiro hand Stop no reply, and Droid only names a transcript.
+    if matches!(harness.name, "cursor" | "kiro" | "droid") {
+        let session = text(input, "session_id");
+        let transcript = text(input, "transcript_path");
+        let said = match harness.name {
+            "cursor" => cursor_turn(store, session, transcript),
+            "kiro" => kiro_turn(session),
+            _ => turn_from_transcript(transcript, false),
+        };
+        // Nothing is asked for where the answer could not be read.
+        if said.is_empty() {
+            input["stop_hook_active"] = json!(true);
+        }
+        if harness.name != "droid" {
+            input["turn_messages"] = json!(said);
         }
     }
 }
@@ -692,7 +1017,7 @@ fn deliver(
     let nonempty = |out: Map<String, Value>| (!out.is_empty()).then_some(Value::Object(out));
     let always = matches!(
         harness.name,
-        "claude" | "codex" | "qwen" | "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek"
+        "claude" | "codex" | "qwen" | "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek" | "amp"
     );
     if always || !store.session_exists(session) {
         return Ok(nonempty(out));
@@ -753,7 +1078,10 @@ fn deliver(
     if !inject.is_empty() {
         out.insert(
             "hookSpecificOutput".to_owned(),
-            json!({ "additionalContext": crate::hooks::cap_text(&inject.join("\n\n")) }),
+            json!({
+                "hookEventName": event_name(hook),
+                "additionalContext": crate::hooks::cap_text(&inject.join("\n\n")),
+            }),
         );
     }
     if !deny.is_empty() && hook == "stop" {
@@ -766,14 +1094,26 @@ fn deliver(
         );
         out.insert(
             "hookSpecificOutput".to_owned(),
-            json!({ "permissionDecision": "deny", "permissionDecisionReason": reason }),
+            json!({ "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason }),
         );
     }
     Ok(nonempty(out))
 }
 
+/// The Claude Code name of a hook's event.
+fn event_name(hook: &str) -> &str {
+    match hook {
+        "session-start" => "SessionStart",
+        "user-prompt" => "UserPromptSubmit",
+        "pre-tool" => "PreToolUse",
+        "post-tool" => "PostToolUse",
+        "stop" => "Stop",
+        other => other,
+    }
+}
+
 /// The answer in the harness's own shape, ready to print.
-fn outgoing(harness: Harness, out: Option<Value>) -> Option<String> {
+fn outgoing(harness: Harness, hook: &str, out: Option<Value>) -> Option<String> {
     let out = out?;
     let specific = |key: &str| {
         out.get("hookSpecificOutput")
@@ -865,6 +1205,55 @@ fn outgoing(harness: Harness, out: Option<Value>) -> Option<String> {
             if let Some(reason) = deny {
                 put("decision", json!("deny"));
                 put("reason", json!(reason));
+            }
+        }
+        // A permission hook's answer must always carry its verdict.
+        "cursor" => {
+            if let Some(context) = context {
+                put("additional_context", json!(context));
+            }
+            if hook == "pre-tool" {
+                put("permission", json!(if deny.is_some() { "deny" } else { "allow" }));
+            }
+            if hook == "user-prompt" {
+                put("continue", json!(true));
+            }
+            // Its models have been seen to read only one of the two.
+            if let Some(reason) = deny {
+                put("user_message", json!(reason));
+                put("agent_message", json!(reason));
+            }
+            if let Some(reason) = block {
+                put("followup_message", json!(reason));
+            }
+        }
+        // These two events take plain text; JSON would reach the model as it is.
+        "kiro" if matches!(hook, "session-start" | "user-prompt") => return context.map(str::to_owned),
+        "devin" => {
+            if context.is_some() {
+                put("hookSpecificOutput", out["hookSpecificOutput"].clone());
+            }
+            if let Some(reason) = deny.or(block) {
+                put("decision", json!("block"));
+                put("reason", json!(reason));
+            }
+        }
+        "kiro" => {
+            if let Some(specific) = out.get("hookSpecificOutput") {
+                put("hookSpecificOutput", specific.clone());
+            }
+            if let Some(reason) = block {
+                put("decision", json!("block"));
+                put("reason", json!(reason));
+            }
+        }
+        // Its Stop hook runs in the background and cannot hold the turn.
+        "augment" => {
+            if let Some(specific) = out.get("hookSpecificOutput") {
+                put("hookSpecificOutput", specific.clone());
+            }
+            if let Some(message) = message {
+                put("systemMessage", json!(message));
             }
         }
         _ => return Some(out.to_string()),

@@ -104,6 +104,30 @@ const TARGETS: &[Target] = &[
         name: "deepseek",
         programs: &["dsh"],
     },
+    Target {
+        name: "cursor",
+        programs: &["cursor", "cursor-agent"],
+    },
+    Target {
+        name: "devin",
+        programs: &["devin"],
+    },
+    Target {
+        name: "kiro",
+        programs: &["kiro", "kiro-cli"],
+    },
+    Target {
+        name: "augment",
+        programs: &["auggie"],
+    },
+    Target {
+        name: "amp",
+        programs: &["amp"],
+    },
+    Target {
+        name: "droid",
+        programs: &["droid"],
+    },
 ];
 
 /// Where things are on this machine. Read once, so tests can point it anywhere.
@@ -192,6 +216,18 @@ impl Places {
             }),
             "cline" => self.or_home("CLINE_DIR", ".cline"),
             "deepseek" => self.or_home("DSH_HOME", ".dsh"),
+            "cursor" => self.home.join(".cursor"),
+            "devin" => match self.var("APPDATA").filter(|_| self.windows) {
+                Some(data) => data.join("devin"),
+                None => self.home.join(".config").join("devin"),
+            },
+            "kiro" => self.home.join(".kiro"),
+            // Auggie's own order.
+            "augment" => self
+                .var("AUGGIE_CODING_AGENT_DIR")
+                .unwrap_or_else(|| self.or_home("AUGMENT_CACHE_DIR", ".augment")),
+            "amp" => self.home.join(".config").join("amp"),
+            "droid" => self.home.join(".factory"),
             _ => self.home.clone(),
         }
     }
@@ -238,6 +274,39 @@ fn command(places: &Places, shell: Shell, binary: &Path, args: &str) -> io::Resu
         Shell::Pwsh if places.windows => format!("& \"{path}\" {args}"),
         Shell::Pwsh => format!("\"{path}\" {args}"),
     })
+}
+
+/// The path, if no shell needs it quoted, with forward slashes: the one form that starts a program in
+/// cmd, PowerShell and bash alike.
+fn plain_path(binary: &Path) -> io::Result<String> {
+    let path = binary.to_string_lossy().replace('\\', "/");
+    if path.chars().all(|c| c.is_alphanumeric() || "/:._-~".contains(c)) {
+        return Ok(path);
+    }
+    Err(io::Error::other(format!(
+        "{path} would need quoting, which differs between the shells this harness may use. Set REFLECTOR_HOME to a directory without spaces or special characters."
+    )))
+}
+
+/// A command for a harness that may use one of several shells on Windows. A wrong guess there can end
+/// in the exit status that blocks a call.
+fn any_shell(places: &Places, binary: &Path, args: &str) -> io::Result<String> {
+    if places.windows {
+        Ok(format!("{} {args}", plain_path(binary)?))
+    } else {
+        command(places, Shell::Posix, binary, args)
+    }
+}
+
+/// Kiro blocks a call or a prompt when its hook exits with anything but 0, as a missing program
+/// would. This command always succeeds.
+fn never_failing(places: &Places, binary: &Path, args: &str) -> io::Result<String> {
+    if !places.windows {
+        return Ok(format!("{} || true", command(places, Shell::Posix, binary, args)?));
+    }
+    // Which shell runs it on Windows is not documented: this starts in cmd and in PowerShell.
+    let path = plain_path(binary)?.replace('/', "\\");
+    Ok(format!("cmd /c \"{path} {args} & exit /b 0\""))
 }
 
 // ---------------------------------------------------------------- files
@@ -411,6 +480,17 @@ const CLAUDE_EVENTS: &[(&str, &str)] = &[
 ];
 
 const ABOUT: &str = "Show or manage the rules Reflector learned";
+
+/// A skill that makes `/reflector` work, whether or not the prompt hook has seen the command.
+fn skill(places: &Places, skills: PathBuf, shell: Shell, binary: &Path) -> io::Result<Change> {
+    let program = command(places, shell, binary, "<instruction>")?;
+    Ok(Change::Own(
+        skills.join("reflector").join("SKILL.md"),
+        format!(
+            "---\nname: reflector\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with your shell tool, with `status` for an empty instruction, and show the output:\n\n{program}\n"
+        ),
+    ))
+}
 
 fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>> {
     let dir = places.config_dir(name);
@@ -648,6 +728,128 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 Change::Shared(dir.join("cordis.patch.yml"), Value::String(patch)),
             ]
         }
+        "cursor" => {
+            let mut hooks = Map::new();
+            for (event, hook) in [
+                ("sessionStart", "session-start"),
+                ("beforeSubmitPrompt", "user-prompt"),
+                ("preToolUse", "pre-tool"),
+                ("postToolUse", "post-tool"),
+                ("postToolUseFailure", "post-tool"),
+                // Stop does not say what the agent answered.
+                ("afterAgentResponse", "agent-response"),
+                ("stop", "stop"),
+                ("subagentStop", "subagent-stop"),
+                ("sessionEnd", "session-end"),
+            ] {
+                let command = any_shell(places, binary, &format!("hook {hook} --platform {name}"))?;
+                hooks.insert(event.to_owned(), json!([{ "command": command, "timeout": 10 }]));
+            }
+            let cli = command(places, Shell::Pwsh, binary, "<arguments>")?;
+            vec![
+                Change::Shared(dir.join("hooks.json"), json!({ "version": 1, "hooks": hooks })),
+                Change::Own(
+                    dir.join("commands").join("reflector.md"),
+                    format!("Run this with your terminal tool and show its output in a code block, with no other commentary. The words after `/reflector` are the arguments; use `status` when there are none.\n\n{cli}\n"),
+                ),
+            ]
+        }
+        "devin" => {
+            let mut hooks = Map::new();
+            // Devin has no event for a failed call or for a subagent.
+            for (event, hook) in CLAUDE_EVENTS
+                .iter()
+                .filter(|(event, _)| !event.starts_with("Subagent") && *event != "PostToolUseFailure")
+            {
+                let command = any_shell(places, binary, &format!("hook {hook} --platform {name}"))?;
+                let entry = json!({ "type": "command", "command": command, "timeout": 10 });
+                hooks.insert((*event).to_owned(), json!([{ "hooks": [entry] }]));
+            }
+            vec![
+                Change::Shared(dir.join("config.json"), json!({ "hooks": hooks })),
+                skill(places, dir.join("skills"), Shell::Pwsh, binary)?,
+            ]
+        }
+        "kiro" => {
+            let hooks = [
+                ("SessionStart", "session-start"),
+                ("UserPromptSubmit", "user-prompt"),
+                ("PreToolUse", "pre-tool"),
+                ("PostToolUse", "post-tool"),
+                ("Stop", "stop"),
+            ]
+            .iter()
+            .map(|(trigger, hook)| {
+                let command = never_failing(places, binary, &format!("hook {hook} --platform {name}"))?;
+                Ok(json!({
+                    "name": format!("reflector-{hook}"),
+                    "trigger": trigger,
+                    "action": { "type": "command", "command": command },
+                    "timeout": 10,
+                }))
+            })
+            .collect::<io::Result<Vec<Value>>>()?;
+            vec![
+                Change::Own(
+                    dir.join("hooks").join("reflector.json"),
+                    pretty(&json!({ "version": "v1", "hooks": hooks })),
+                ),
+                skill(places, dir.join("skills"), Shell::Pwsh, binary)?,
+            ]
+        }
+        "augment" => {
+            let events = [
+                ("SessionStart", "session-start"),
+                ("PromptSubmit", "user-prompt"),
+                ("PreToolUse", "pre-tool"),
+                ("PostToolUse", "post-tool"),
+                ("Stop", "stop"),
+                ("SessionEnd", "session-end"),
+            ];
+            // Augment counts hook timeouts in milliseconds.
+            let mut settings = nested(places, Shell::Cmd, binary, name, &events, 10_000)?;
+            // Without this, Stop does not say what the agent answered.
+            settings["hooks"]["Stop"][0]["metadata"] = json!({ "includeConversationData": true });
+            let cli = command(places, Shell::Pwsh, binary, "$ARGUMENTS")?;
+            vec![
+                Change::Shared(dir.join("settings.json"), settings),
+                Change::Own(
+                    dir.join("commands").join("reflector.md"),
+                    format!("---\ndescription: {ABOUT}\n---\nRun this with your shell tool and show its output in a code block, with no other commentary. Use `status` when there are no arguments.\n\n{cli}\n"),
+                ),
+            ]
+        }
+        "amp" => vec![
+            Change::Own(
+                dir.join("plugins").join("reflector.ts"),
+                plugin(include_str!("../plugins/amp.ts"), name, binary),
+            ),
+            // Where Amp reads a user's skills.
+            skill(
+                places,
+                places.home.join(".config").join("agents").join("skills"),
+                Shell::Pwsh,
+                binary,
+            )?,
+        ],
+        "droid" => {
+            let events: Vec<(&str, &str)> = CLAUDE_EVENTS
+                .iter()
+                .copied()
+                .filter(|(event, _)| !event.starts_with("Subagent") && *event != "PostToolUseFailure")
+                .collect();
+            let cli = command(places, Shell::Cmd, binary, "$ARGUMENTS")?;
+            vec![
+                Change::Shared(
+                    dir.join("settings.json"),
+                    nested(places, Shell::Cmd, binary, name, &events, 10)?,
+                ),
+                Change::Own(
+                    dir.join("commands").join("reflector.md"),
+                    format!("---\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with your shell tool, with `status` when there are no arguments, and show the output:\n\n{cli}\n"),
+                ),
+            ]
+        }
         _ => Vec::new(),
     })
 }
@@ -672,6 +874,12 @@ fn apply_openhands(change: &Change, install: bool) -> io::Result<String> {
     if !flat {
         return apply(change, install);
     }
+    edit_flat(path, addition, install, "openhands")
+}
+
+/// Adds or removes Reflector's entries in a file that has the events at its top level.
+fn edit_flat(path: &Path, addition: &Value, install: bool, name: &str) -> io::Result<String> {
+    let before = read_settings(path)?;
     let mut settings = before.clone();
     if let Some(events) = settings.as_object_mut() {
         strip_hooks(events);
@@ -693,7 +901,7 @@ fn apply_openhands(change: &Change, install: bool) -> io::Result<String> {
     if settings != before {
         let mut backup = path.as_os_str().to_owned();
         backup.push(".reflector-backup");
-        if install && !Path::new(&backup).exists() && !before.to_string().contains("--platform openhands") {
+        if install && !Path::new(&backup).exists() && !before.to_string().contains(&format!("--platform {name}")) {
             fs::copy(path, backup)?;
         }
         write_atomically(path, &pretty(&settings))?;
@@ -710,6 +918,47 @@ fn snake_case(event: &str) -> String {
         snake.push(c.to_ascii_lowercase());
     }
     snake
+}
+
+/// Cursor's file also states a version. An empty list of hooks is kept rather than none.
+fn apply_cursor(change: &Change, install: bool) -> io::Result<String> {
+    let done = apply(change, install)?;
+    let Change::Shared(path, _) = change else {
+        return Ok(done);
+    };
+    if path.exists() {
+        let mut settings = read_settings(path)?;
+        let before = settings.clone();
+        if let Some(root) = settings.as_object_mut() {
+            root.entry("version").or_insert_with(|| json!(1));
+            root.entry("hooks").or_insert_with(|| json!({}));
+        }
+        if settings != before {
+            write_atomically(path, &pretty(&settings))?;
+        }
+    }
+    Ok(done)
+}
+
+/// Droid ignores the hooks in `settings.json` once there is a `hooks.json`. Reflector never creates
+/// that file, so as not to hide the user's hooks, and joins it where it exists.
+fn apply_droid(change: &Change, install: bool) -> io::Result<String> {
+    let Change::Shared(path, addition) = change else {
+        return apply(change, install);
+    };
+    let hooks_file = path.with_file_name("hooks.json");
+    if !hooks_file.exists() {
+        return apply(change, install);
+    }
+    // An earlier install may be in `settings.json`.
+    if fs::read_to_string(path).is_ok_and(|text| text.contains("--platform droid")) {
+        apply(change, false)?;
+    }
+    if read_settings(&hooks_file)?.get("hooks").is_some() {
+        apply(&Change::Shared(hooks_file, addition.clone()), install)
+    } else {
+        edit_flat(&hooks_file, addition, install, "droid")
+    }
 }
 
 const YAML_BEGIN: &str = "# >>> reflector: added by `reflector install hermes`";
@@ -926,9 +1175,18 @@ fn installed(places: &Places, name: &str) -> bool {
     })
 }
 
-/// Whether `reflector install grok` has been run.
-pub fn grok_hooks_installed(places: &Places) -> bool {
-    places.config_dir("grok").join("hooks").join("reflector.json").is_file()
+/// Whether `reflector install <name>` has wired the hooks of that harness.
+pub fn hooks_installed(places: &Places, name: &str) -> bool {
+    let files: &[&str] = match name {
+        "grok" => &["hooks/reflector.json"],
+        "devin" => &["config.json"],
+        "droid" => &["settings.json", "hooks.json"],
+        _ => &["hooks.json"],
+    };
+    let flag = format!("--platform {name}");
+    files
+        .iter()
+        .any(|file| fs::read_to_string(places.config_dir(name).join(file)).is_ok_and(|text| text.contains(&flag)))
 }
 
 /// Wires Reflector into one harness, or removes it. `source` is the binary to copy.
@@ -946,6 +1204,8 @@ pub fn set_up(places: &Places, name: &str, source: &Path, install: bool) -> io::
             "deepseek" => apply_patch_list(change, install),
             "openhands" => apply_openhands(change, install),
             "hermes" => apply_hermes(change, install),
+            "cursor" => apply_cursor(change, install),
+            "droid" => apply_droid(change, install),
             _ => apply(change, install),
         })
         .collect()
@@ -1017,6 +1277,9 @@ pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]
                     lines.extend(files.iter().map(|f| format!("  {f}")));
                     if install && name == "hermes" {
                         lines.push("Hermes asks you to approve each command once. A run with no terminal needs --accept-hooks.".to_owned());
+                    }
+                    if install && name == "kiro" {
+                        lines.push("Kiro CLI reads these hooks in V3 (--v3). Kiro IDE reads hooks only from a project: copy the .json file into its .kiro/hooks folder, unless you also run the CLI there.".to_owned());
                     }
                 }
                 Err(e) => {

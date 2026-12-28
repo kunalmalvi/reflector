@@ -3,6 +3,7 @@
 //! swallows errors from here.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
@@ -515,19 +516,23 @@ fn said_in_turn(transcript: &str, last: &str, subagent: bool) -> Vec<String> {
     said
 }
 
-fn turn_from_transcript(file: &str, subagent: bool) -> Vec<String> {
+/// The end of a session log, where the current turn is.
+pub(crate) fn read_tail(file: &Path) -> io::Result<String> {
     const TAIL: u64 = 4 * 1024 * 1024;
-    let read = || -> io::Result<Vec<u8>> {
-        let mut handle = std::fs::File::open(file)?;
-        let size = handle.metadata()?.len();
-        handle.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
-        let mut buf = Vec::new();
-        handle.take(TAIL).read_to_end(&mut buf)?;
-        Ok(buf)
+    let mut handle = std::fs::File::open(file)?;
+    let size = handle.metadata()?.len();
+    handle.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
+    let mut buf = Vec::new();
+    handle.take(TAIL).read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+pub(crate) fn turn_from_transcript(file: &str, subagent: bool) -> Vec<String> {
+    let Ok(tail) = read_tail(Path::new(file)) else {
+        return Vec::new();
     };
-    let Ok(buf) = read() else { return Vec::new() };
     let mut texts: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(&buf).lines().rev() {
+    for line in tail.lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -567,7 +572,12 @@ fn transcript_entry(entry: &Value, subagent: bool) -> Entry {
         "user.message" | "USER_INPUT" => "user",
         "SYSTEM_MESSAGE" => "system",
         "tool_result" | "system" => "",
-        _ => message.get("role").and_then(Value::as_str).unwrap_or(kind),
+        // Cursor puts the role beside `message`.
+        _ => message
+            .get("role")
+            .or_else(|| entry.get("role"))
+            .and_then(Value::as_str)
+            .unwrap_or(kind),
     };
     let content = message.get("content").or_else(|| message.get("parts"));
     let parts: Vec<&Value> = content

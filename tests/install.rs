@@ -26,6 +26,12 @@ const HARNESSES: &[&str] = &[
     "openclaw",
     "cline",
     "deepseek",
+    "cursor",
+    "devin",
+    "kiro",
+    "augment",
+    "amp",
+    "droid",
 ];
 
 fn source(dir: &TempDir) -> PathBuf {
@@ -78,6 +84,9 @@ fn every_harness_installs_and_uninstalls() {
             ".openclaw/extensions/reflector",
             ".agents/plugins/reflector",
             ".hermes/skills/reflector",
+            ".config/devin/skills/reflector",
+            ".config/agents/skills/reflector",
+            ".kiro/skills/reflector",
         ] {
             assert!(!home.join(folder).exists(), "{name}: {folder} left behind");
         }
@@ -86,7 +95,7 @@ fn every_harness_installs_and_uninstalls() {
             assert!(!text.contains("--platform"), "{name}: {} still wired", file.display());
             let own = file
                 .extension()
-                .is_some_and(|e| e == "js" || e == "mjs" || e == "toml" || e == "md");
+                .is_some_and(|e| e == "js" || e == "mjs" || e == "ts" || e == "toml" || e == "md");
             assert!(!own, "{name}: {} left behind", file.display());
         }
     }
@@ -114,6 +123,62 @@ fn a_users_settings_survive_and_are_backed_up() {
     set_up(&places, "gemini", &source(&home), false).unwrap();
     let restored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(restored, theirs);
+}
+
+#[test]
+fn cursor_and_droid_keep_the_users_hooks() {
+    let home = TempDir::new();
+    let places = Places::at(home.path());
+    let read = |rel: &str| serde_json::from_str::<Value>(&fs::read_to_string(home.join(rel)).unwrap()).unwrap();
+    let cursor = json!({ "version": 1, "hooks": { "stop": [{ "command": "mine.sh" }] } });
+    let settings = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "mine" }] }] } });
+    for (file, theirs) in [(".cursor/hooks.json", &cursor), (".factory/settings.json", &settings)] {
+        fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+        fs::write(home.join(file), theirs.to_string()).unwrap();
+    }
+
+    set_up(&places, "cursor", &source(&home), true).unwrap();
+    assert_eq!(read(".cursor/hooks.json")["hooks"]["stop"].as_array().unwrap().len(), 2);
+    set_up(&places, "cursor", &source(&home), false).unwrap();
+    assert_eq!(read(".cursor/hooks.json"), cursor);
+
+    // A new `hooks.json` would hide the hooks in `settings.json`.
+    set_up(&places, "droid", &source(&home), true).unwrap();
+    assert!(!home.join(".factory/hooks.json").exists());
+    assert_eq!(
+        read(".factory/settings.json")["hooks"]["Stop"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Once the user has one, Reflector moves there, in the layout the file has.
+    let flat = json!({ "PreToolUse": [{ "hooks": [{ "type": "command", "command": "mine" }] }] });
+    fs::write(home.join(".factory/hooks.json"), flat.to_string()).unwrap();
+    set_up(&places, "droid", &source(&home), true).unwrap();
+    assert_eq!(read(".factory/settings.json"), settings);
+    assert_eq!(read(".factory/hooks.json")["PreToolUse"].as_array().unwrap().len(), 2);
+    assert!(read(".factory/hooks.json").get("hooks").is_none());
+    set_up(&places, "droid", &source(&home), false).unwrap();
+    assert_eq!(read(".factory/hooks.json"), flat);
+    assert_eq!(read(".factory/settings.json"), settings);
+}
+
+#[test]
+fn a_windows_path_with_spaces_is_refused_where_the_shell_is_not_known() {
+    let home = TempDir::new();
+    let spaced = home.join("a user");
+    fs::create_dir_all(&spaced).unwrap();
+    let mut places = Places::at(&spaced);
+    places.windows = true;
+    for name in ["cursor", "devin", "kiro"] {
+        let error = set_up(&places, name, &source(&home), true).unwrap_err().to_string();
+        assert!(error.contains("REFLECTOR_HOME"), "{name}: {error}");
+    }
+    for name in ["augment", "amp", "droid"] {
+        set_up(&places, name, &source(&home), true).unwrap();
+    }
 }
 
 #[test]
