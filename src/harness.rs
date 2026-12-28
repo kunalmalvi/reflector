@@ -325,7 +325,13 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
         "user-prompt" => {
             let added = re!(r"(?s)<hook_context>.*?</hook_context>");
             let prompt = added.replace_all(input.get("prompt").and_then(Value::as_str).unwrap_or(""), "");
-            let prompt = prompt.trim();
+            let mut prompt = prompt.trim();
+            // `opencode run` hands over an argument with spaces in quotes.
+            if let Some(inner) = prompt.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+                if inner.starts_with('/') {
+                    prompt = inner;
+                }
+            }
             if own_words(prompt) {
                 return None;
             }

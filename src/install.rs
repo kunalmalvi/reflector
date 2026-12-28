@@ -244,6 +244,13 @@ fn is_ours(entry: &Value) -> bool {
     text.contains("reflector") && text.contains(" hook ") && text.contains("--platform ")
 }
 
+fn settings_are_ours(settings: &Value) -> bool {
+    settings
+        .get("hooks")
+        .and_then(Value::as_object)
+        .is_some_and(|events| events.values().filter_map(Value::as_array).flatten().any(is_ours))
+}
+
 /// Removes Reflector's entries from `{event: [entry, ...]}` and drops what that leaves empty.
 fn strip_hooks(events: &mut Map<String, Value>) {
     for entries in events.values_mut() {
@@ -306,7 +313,8 @@ fn apply(change: &Change, install: bool) -> io::Result<String> {
             if settings != before {
                 let mut backup = path.as_os_str().to_owned();
                 backup.push(".reflector-backup");
-                if path.exists() && !Path::new(&backup).exists() {
+                // What the user had before Reflector first touched it.
+                if install && path.exists() && !Path::new(&backup).exists() && !settings_are_ours(&before) {
                     fs::copy(path, backup)?;
                 }
                 write_atomically(path, &pretty(&settings))?;
