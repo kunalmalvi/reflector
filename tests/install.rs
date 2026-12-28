@@ -20,6 +20,12 @@ const HARNESSES: &[&str] = &[
     "opencode",
     "kilo",
     "pi",
+    "grok",
+    "openhands",
+    "hermes",
+    "openclaw",
+    "cline",
+    "deepseek",
 ];
 
 fn source(dir: &TempDir) -> PathBuf {
@@ -71,7 +77,9 @@ fn every_harness_installs_and_uninstalls() {
         for file in files_under(home.path()) {
             let text = fs::read_to_string(&file).unwrap_or_default();
             assert!(!text.contains("--platform"), "{name}: {} still wired", file.display());
-            let own = file.extension().is_some_and(|e| e == "js" || e == "toml" || e == "md");
+            let own = file
+                .extension()
+                .is_some_and(|e| e == "js" || e == "mjs" || e == "toml" || e == "md");
             assert!(!own, "{name}: {} left behind", file.display());
         }
     }
@@ -99,6 +107,45 @@ fn a_users_settings_survive_and_are_backed_up() {
     set_up(&places, "gemini", &source(&home), false).unwrap();
     let restored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(restored, theirs);
+}
+
+#[test]
+fn openclaw_and_deepseek_settings_keep_what_the_user_had() {
+    let home = TempDir::new();
+    let places = Places::at(home.path());
+    let claw = home.join(".openclaw/openclaw.json");
+    let patch = home.join(".dsh/cordis.patch.yml");
+    for file in [&claw, &patch] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    let theirs = json!({ "plugins": { "allow": ["mine"] }, "theme": "dark" });
+    fs::write(&claw, theirs.to_string()).unwrap();
+    fs::write(&patch, "- remove:\n    - id: other\n").unwrap();
+
+    set_up(&places, "openclaw", &source(&home), true).unwrap();
+    set_up(&places, "deepseek", &source(&home), true).unwrap();
+    let merged: Value = serde_json::from_str(&fs::read_to_string(&claw).unwrap()).unwrap();
+    assert_eq!(merged["plugins"]["allow"], json!(["mine", "reflector"]));
+    assert_eq!(
+        merged["plugins"]["entries"]["reflector"]["hooks"]["allowConversationAccess"],
+        true
+    );
+    let listed = fs::read_to_string(&patch).unwrap();
+    assert!(
+        listed.starts_with("- remove:") && listed.contains("id: reflector"),
+        "{listed}"
+    );
+
+    set_up(&places, "openclaw", &source(&home), false).unwrap();
+    set_up(&places, "deepseek", &source(&home), false).unwrap();
+    let restored: Value = serde_json::from_str(&fs::read_to_string(&claw).unwrap()).unwrap();
+    assert_eq!(restored, theirs);
+    assert_eq!(fs::read_to_string(&patch).unwrap(), "- remove:\n    - id: other\n");
+
+    // A file that is not a list is not touched.
+    fs::write(&patch, "key: value\n").unwrap();
+    assert!(set_up(&places, "deepseek", &source(&home), true).is_err());
+    assert_eq!(fs::read_to_string(&patch).unwrap(), "key: value\n");
 }
 
 #[test]

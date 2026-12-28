@@ -1,0 +1,6 @@
+{
+  "name": "reflector",
+  "private": true,
+  "type": "module",
+  "openclaw": { "extensions": ["./index.js"] }
+}

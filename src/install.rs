@@ -80,6 +80,30 @@ const TARGETS: &[Target] = &[
         name: "pi",
         programs: &["pi"],
     },
+    Target {
+        name: "grok",
+        programs: &["grok"],
+    },
+    Target {
+        name: "openhands",
+        programs: &["openhands"],
+    },
+    Target {
+        name: "hermes",
+        programs: &["hermes"],
+    },
+    Target {
+        name: "openclaw",
+        programs: &["openclaw"],
+    },
+    Target {
+        name: "cline",
+        programs: &["cline"],
+    },
+    Target {
+        name: "deepseek",
+        programs: &["dsh"],
+    },
 ];
 
 /// Where things are on this machine. Read once, so tests can point it anywhere.
@@ -151,6 +175,23 @@ impl Places {
             "opencode" => self.config_home().join("opencode"),
             "kilo" => self.config_home().join("kilo"),
             "pi" => self.or_home("PI_CODING_AGENT_DIR", ".pi/agent"),
+            "grok" => self.or_home("GROK_HOME", ".grok"),
+            // The CLI reads hooks from the home directory whatever else it keeps elsewhere.
+            "openhands" => self.home.join(".openhands"),
+            "hermes" => {
+                self.var("HERMES_HOME")
+                    .unwrap_or_else(|| match self.var("LOCALAPPDATA").filter(|_| self.windows) {
+                        Some(local) => local.join("hermes"),
+                        None => self.home.join(".hermes"),
+                    })
+            }
+            "openclaw" => self.var("OPENCLAW_STATE_DIR").unwrap_or_else(|| {
+                self.var("OPENCLAW_HOME")
+                    .unwrap_or_else(|| self.home.clone())
+                    .join(".openclaw")
+            }),
+            "cline" => self.or_home("CLINE_DIR", ".cline"),
+            "deepseek" => self.or_home("DSH_HOME", ".dsh"),
             _ => self.home.clone(),
         }
     }
@@ -485,6 +526,52 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 ),
             ]
         }
+        "grok" => {
+            // A subagent's start cannot be told anything: Grok ignores what that hook prints.
+            let events: Vec<(&str, &str)> = CLAUDE_EVENTS
+                .iter()
+                .copied()
+                .filter(|(event, _)| *event != "SubagentStart")
+                .collect();
+            // Grok runs hooks in PowerShell on Windows, unless GROK_SHELL says otherwise.
+            vec![Change::Own(
+                dir.join("hooks").join("reflector.json"),
+                pretty(&nested(places, Shell::Pwsh, binary, name, &events, 10)?),
+            )]
+        }
+        "openhands" => {
+            let mut hooks = Map::new();
+            // An unknown event name makes OpenHands reject the whole file.
+            for (event, hook) in [
+                ("SessionStart", "session-start"),
+                ("UserPromptSubmit", "user-prompt"),
+                ("PreToolUse", "pre-tool"),
+                ("PostToolUse", "post-tool"),
+                ("Stop", "stop"),
+            ] {
+                // Python's `shell=True`: `sh`, or `cmd` on Windows.
+                let entry = json!({ "type": "command", "command": run(Shell::Cmd, hook)?, "timeout": 10 });
+                hooks.insert(event.to_owned(), json!([{ "matcher": "*", "hooks": [entry] }]));
+            }
+            vec![Change::Shared(dir.join("hooks.json"), json!({ "hooks": hooks }))]
+        }
+        "hermes" => {
+            let mut block = String::from("hooks:\n");
+            for (event, hook) in [
+                ("on_session_start", "session-start"),
+                ("pre_llm_call", "user-prompt"),
+                ("pre_tool_call", "pre-tool"),
+                ("post_tool_call", "post-tool"),
+                ("pre_verify", "stop"),
+                ("post_llm_call", "stop"),
+            ] {
+                // Hermes splits the command itself and starts it without a shell. A JSON string is
+                // also a YAML one.
+                let command = json!(run(Shell::Cmd, hook)?);
+                block.push_str(&format!("  {event}:\n    - command: {command}\n      timeout: 10\n"));
+            }
+            vec![Change::Shared(dir.join("config.yaml"), Value::String(block))]
+        }
         "opencode" => vec![Change::Own(
             dir.join("plugins").join("reflector.js"),
             plugin(include_str!("../plugins/opencode.js"), name, binary),
@@ -497,6 +584,44 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             dir.join("extensions").join("reflector.js"),
             plugin(include_str!("../plugins/pi.js"), name, binary),
         )],
+        "openclaw" => {
+            let plugin_dir = dir.join("extensions").join("reflector");
+            let config = places
+                .var("OPENCLAW_CONFIG_PATH")
+                .unwrap_or_else(|| dir.join("openclaw.json"));
+            vec![
+                Change::Own(
+                    plugin_dir.join("index.js"),
+                    plugin(include_str!("../plugins/openclaw/index.js"), name, binary),
+                ),
+                Change::Own(
+                    plugin_dir.join("openclaw.plugin.json"),
+                    include_str!("../plugins/openclaw/openclaw.plugin.json").to_owned(),
+                ),
+                Change::Own(
+                    plugin_dir.join("package.json"),
+                    include_str!("../plugins/openclaw/package.json").to_owned(),
+                ),
+                Change::Shared(
+                    config,
+                    json!({ "enabled": true, "hooks": { "allowConversationAccess": true } }),
+                ),
+            ]
+        }
+        "cline" => vec![Change::Own(
+            dir.join("plugins").join("reflector.js"),
+            plugin(include_str!("../plugins/cline.js"), name, binary),
+        )],
+        "deepseek" => {
+            let file = dir.join("plugins").join("reflector.mjs");
+            // A YAML single-quoted string takes every character but the quote, which is doubled.
+            let quoted = file.to_string_lossy().replace('\'', "''");
+            let patch = format!("- insert:\n    - id: reflector\n      name: '{quoted}'\n");
+            vec![
+                Change::Own(file, plugin(include_str!("../plugins/deepseek.mjs"), name, binary)),
+                Change::Shared(dir.join("cordis.patch.yml"), Value::String(patch)),
+            ]
+        }
         _ => Vec::new(),
     })
 }
@@ -506,6 +631,213 @@ fn plugin(source: &str, name: &str, binary: &Path) -> String {
     source
         .replace("__REFLECTOR_BINARY__", &json!(binary.to_string_lossy()).to_string())
         .replace("__REFLECTOR_PLATFORM__", &json!(name).to_string())
+}
+
+/// OpenHands reads either `{"hooks": {...}}` or the events at the top level. A wrapper added to a
+/// file of the second kind would hide the user's own hooks, so that kind is edited in place.
+fn apply_openhands(change: &Change, install: bool) -> io::Result<String> {
+    let Change::Shared(path, addition) = change else {
+        return apply(change, install);
+    };
+    let before = read_settings(path)?;
+    let flat = before
+        .as_object()
+        .is_some_and(|root| !root.is_empty() && !root.contains_key("hooks"));
+    if !flat {
+        return apply(change, install);
+    }
+    let mut settings = before.clone();
+    if let Some(events) = settings.as_object_mut() {
+        strip_hooks(events);
+        let added = addition.get("hooks").and_then(Value::as_object);
+        for (event, entries) in added.into_iter().flatten().filter(|_| install) {
+            // The file may spell an event `pre_tool_use`; having both spellings is an error.
+            let snake = snake_case(event);
+            let key = if events.contains_key(&snake) {
+                snake
+            } else {
+                event.clone()
+            };
+            let list = events.entry(key).or_insert_with(|| json!([]));
+            if let (Some(list), Some(entries)) = (list.as_array_mut(), entries.as_array()) {
+                list.extend(entries.iter().cloned());
+            }
+        }
+    }
+    if settings != before {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".reflector-backup");
+        if install && !Path::new(&backup).exists() && !before.to_string().contains("--platform openhands") {
+            fs::copy(path, backup)?;
+        }
+        write_atomically(path, &pretty(&settings))?;
+    }
+    Ok(path.display().to_string())
+}
+
+fn snake_case(event: &str) -> String {
+    let mut snake = String::new();
+    for c in event.chars() {
+        if c.is_ascii_uppercase() && !snake.is_empty() {
+            snake.push('_');
+        }
+        snake.push(c.to_ascii_lowercase());
+    }
+    snake
+}
+
+const YAML_BEGIN: &str = "# >>> reflector: added by `reflector install hermes`";
+const YAML_END: &str = "# <<< reflector";
+
+/// Hermes keeps its hooks in `config.yaml`. Reflector adds a marked block and never rewrites the
+/// rest; a file that already has hooks is left alone.
+fn apply_hermes(change: &Change, install: bool) -> io::Result<String> {
+    let Change::Shared(path, Value::String(block)) = change else {
+        return apply(change, install);
+    };
+    let before = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut kept = String::new();
+    let mut inside = false;
+    for line in before.split_inclusive('\n') {
+        match line.trim_end() {
+            YAML_BEGIN => inside = true,
+            YAML_END if inside => inside = false,
+            // `hooks: {}` is the empty default; a second `hooks:` key would break the file.
+            "hooks: {}" if install && !inside => {}
+            _ if !inside => kept.push_str(line),
+            _ => {}
+        }
+    }
+    let ours_left = kept.contains("--platform hermes");
+    let other_hooks = kept.lines().any(|line| line.starts_with("hooks:"));
+    if inside || (install && other_hooks) || (!install && ours_left) {
+        return Err(io::Error::other(format!(
+            "{} was left unchanged. {}:\n\n{block}",
+            path.display(),
+            if install {
+                "It already has a `hooks:` section; add these events to it"
+            } else {
+                "Remove Reflector's commands from its `hooks:` section; they are"
+            }
+        )));
+    }
+    if install {
+        if !kept.is_empty() && !kept.ends_with('\n') {
+            kept.push('\n');
+        }
+        kept.push_str(&format!("{YAML_BEGIN}\n{block}{YAML_END}\n"));
+    }
+    if kept != before && (install || path.exists()) {
+        write_atomically(path, &kept)?;
+    }
+    Ok(path.display().to_string())
+}
+
+/// OpenClaw's settings name the plugins that may run. Reflector adds its own entry, and joins the
+/// allow list only if the user already keeps one, since creating it would restrict other plugins.
+fn apply_openclaw(change: &Change, install: bool) -> io::Result<String> {
+    let Change::Shared(path, entry) = change else {
+        return apply(change, install);
+    };
+    if !install && !path.exists() {
+        return Ok(path.display().to_string());
+    }
+    let before = read_settings(path)?;
+    let mut settings = before.clone();
+    let Some(root) = settings.as_object_mut() else {
+        return Ok(path.display().to_string());
+    };
+    let plugins = root.entry("plugins").or_insert_with(|| json!({}));
+    let Some(plugins) = plugins.as_object_mut() else {
+        return Err(io::Error::other(format!(
+            "{}: `plugins` is not an object",
+            path.display()
+        )));
+    };
+    if let Some(entries) = plugins.entry("entries").or_insert_with(|| json!({})).as_object_mut() {
+        if install {
+            entries.insert("reflector".to_owned(), entry.clone());
+        } else {
+            entries.remove("reflector");
+        }
+    }
+    if let Some(allow) = plugins.get_mut("allow").and_then(Value::as_array_mut) {
+        let restricted = !allow.is_empty();
+        allow.retain(|name| name != "reflector");
+        if install && restricted {
+            allow.push(json!("reflector"));
+        }
+    }
+    if plugins
+        .get("entries")
+        .and_then(Value::as_object)
+        .is_some_and(Map::is_empty)
+    {
+        plugins.remove("entries");
+    }
+    if plugins.is_empty() {
+        root.remove("plugins");
+    }
+    if settings != before {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".reflector-backup");
+        if install && path.exists() && !Path::new(&backup).exists() {
+            fs::copy(path, backup)?;
+        }
+        write_atomically(path, &pretty(&settings))?;
+    }
+    Ok(path.display().to_string())
+}
+
+/// DeepSeek Harness reads a YAML list of changes to its setup. Reflector appends a marked item, only
+/// to a file whose top level is such a list: a broken file would stop the harness from starting.
+fn apply_patch_list(change: &Change, install: bool) -> io::Result<String> {
+    let Change::Shared(path, Value::String(block)) = change else {
+        return apply(change, install);
+    };
+    let before = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut kept = String::new();
+    let mut inside = false;
+    for line in before.split_inclusive('\n') {
+        match line.trim_end() {
+            YAML_BEGIN => inside = true,
+            YAML_END if inside => inside = false,
+            _ if !inside => kept.push_str(line),
+            _ => {}
+        }
+    }
+    let list = kept
+        .lines()
+        .all(|line| line.trim().is_empty() || line.starts_with(['-', ' ', '\t', '#']));
+    if inside || (install && !list) {
+        return Err(io::Error::other(format!(
+            "{} was left unchanged because it is not a plain list. Add this item to it:\n\n{block}",
+            path.display()
+        )));
+    }
+    if install {
+        if !kept.is_empty() && !kept.ends_with('\n') {
+            kept.push('\n');
+        }
+        kept.push_str(&format!("{YAML_BEGIN}\n{block}{YAML_END}\n"));
+    }
+    if kept != before && (install || path.exists()) {
+        // An empty file would be read as no list at all.
+        if kept.trim().is_empty() {
+            fs::remove_file(path)?;
+        } else {
+            write_atomically(path, &kept)?;
+        }
+    }
+    Ok(path.display().to_string())
 }
 
 /// Antigravity's file is keyed by hook name, not by event.
@@ -568,6 +900,11 @@ fn installed(places: &Places, name: &str) -> bool {
     })
 }
 
+/// Whether `reflector install grok` has been run.
+pub fn grok_hooks_installed(places: &Places) -> bool {
+    places.config_dir("grok").join("hooks").join("reflector.json").is_file()
+}
+
 /// Wires Reflector into one harness, or removes it. `source` is the binary to copy.
 pub fn set_up(places: &Places, name: &str, source: &Path, install: bool) -> io::Result<Vec<String>> {
     let binary = if install {
@@ -577,12 +914,13 @@ pub fn set_up(places: &Places, name: &str, source: &Path, install: bool) -> io::
     };
     changes(places, name, &binary)?
         .iter()
-        .map(|change| {
-            if name == "antigravity" {
-                apply_named(change, install)
-            } else {
-                apply(change, install)
-            }
+        .map(|change| match name {
+            "antigravity" => apply_named(change, install),
+            "openclaw" => apply_openclaw(change, install),
+            "deepseek" => apply_patch_list(change, install),
+            "openhands" => apply_openhands(change, install),
+            "hermes" => apply_hermes(change, install),
+            _ => apply(change, install),
         })
         .collect()
 }
@@ -651,6 +989,9 @@ pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]
                     let done = if install { "Added to" } else { "Removed from" };
                     lines.push(format!("{done} {title}:"));
                     lines.extend(files.iter().map(|f| format!("  {f}")));
+                    if install && name == "hermes" {
+                        lines.push("Hermes asks you to approve each command once. A run with no terminal needs --accept-hooks.".to_owned());
+                    }
                 }
                 Err(e) => {
                     ok = false;

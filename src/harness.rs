@@ -2,7 +2,9 @@
 //! accept different answers. This module turns their hook payloads into the Claude Code shapes the
 //! hooks are written against, and turns each answer back.
 
+use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -49,8 +51,9 @@ const fn full(name: &'static str, title: &'static str) -> Harness {
 }
 
 impl Harness {
-    pub fn deny_to_inject(self) -> bool {
-        self.deny_to_inject
+    /// `/reflector` output cannot be shown when the prompt is sent, so the turn is held to show it.
+    pub fn holds_commands(self) -> bool {
+        self.continues && !self.injects.contains(&"user-prompt")
     }
 }
 
@@ -88,6 +91,28 @@ pub const ALL: &[Harness] = &[
     full("opencode", "OpenCode"),
     full("kilo", "Kilo Code"),
     full("pi", "Pi"),
+    // Their plugins carry text to the next point the harness accepts it.
+    full("openclaw", "OpenClaw"),
+    full("cline", "Cline"),
+    full("deepseek", "DeepSeek Harness"),
+    // Grok Build ignores what hooks print when a session starts and a prompt is sent.
+    Harness {
+        injects: &["pre-tool", "post-tool"],
+        whole_turn: false,
+        ..full("grok", "Grok Build")
+    },
+    // OpenHands reads context only when a prompt is sent; a tool call can only be refused.
+    Harness {
+        injects: &["user-prompt"],
+        deny_to_inject: true,
+        ..full("openhands", "OpenHands")
+    },
+    // Hermes reads context only from `pre_llm_call`. Its `pre_verify` holds a turn that edited files.
+    Harness {
+        injects: &["user-prompt"],
+        deny_to_inject: true,
+        ..full("hermes", "Hermes Agent")
+    },
 ];
 
 /// Unknown names behave like Claude Code, whose protocol several harnesses copy.
@@ -101,6 +126,14 @@ pub fn get(name: &str) -> Harness {
 /// Runs one hook event and returns what to print.
 pub fn run(store: &Store, hook: &str, payload: &Value, platform: &str) -> io::Result<Option<String>> {
     let harness = get(platform);
+    // Grok Build also runs a Reflector plugin installed in Claude Code. With its own hooks in
+    // place, that second run would record everything twice.
+    if harness.name == "claude"
+        && std::env::var_os("GROK_HOOK_EVENT").is_some()
+        && crate::install::grok_hooks_installed(&crate::install::Places::from_env())
+    {
+        return Ok(None);
+    }
     // A harness with its own protocol is named in the answer's shape only; others keep the name
     // they were given, which the session state records.
     let platform = if platform.is_empty() { harness.name } else { platform };
@@ -127,7 +160,13 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn tool_name(native: &str) -> &str {
     match native {
-        "bash" | "shell" | "run_shell_command" | "run_command" | "run_terminal_command" | "execute_bash" => "Bash",
+        "bash"
+        | "shell"
+        | "run_shell_command"
+        | "run_command"
+        | "run_terminal_command"
+        | "execute_bash"
+        | "terminal" => "Bash",
         "powershell" => "PowerShell",
         "read" | "read_file" | "view" | "open" | "open_entire_file" => "Read",
         "edit" | "replace" | "edit_file" | "str_replace" | "search_replace" => "Edit",
@@ -139,7 +178,7 @@ fn tool_name(native: &str) -> &str {
 
 const ARGUMENTS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine", "cmd"]),
-    ("file_path", &["filePath", "path", "Path"]),
+    ("file_path", &["filePath", "path", "Path", "target_file"]),
     ("old_string", &["oldString", "old_str", "before", "Target", "oldText"]),
     (
         "new_string",
@@ -188,11 +227,105 @@ fn clean(output: &str) -> String {
     label.replace_all(&report.replace_all(output, ""), "").trim().to_owned()
 }
 
+/// The strings of `[{"type": "text", "text": ...}]`, or the string itself.
+fn parts_text(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A failed command that printed nothing still needs an error text.
+fn or_exit_code(output: String, code: Option<i64>) -> String {
+    match code {
+        Some(code) if code != 0 && output.trim().is_empty() => format!("Command failed with status {code}"),
+        _ => output,
+    }
+}
+
+/// Grok Build reports a result as `{"type": <tool>, ...}`. One over 128 KiB arrives as a cut string.
+fn grok_result(response: &Value) -> (String, bool) {
+    match text(response, "type") {
+        "Bash" => {
+            let code = response.get("exit_code").and_then(Value::as_i64);
+            let shown = text(response, "output_for_prompt");
+            // The first line is Grok's own `exit: N`.
+            let output = match shown.split_once('\n') {
+                Some((first, rest)) if first.starts_with("exit: ") => rest,
+                _ => shown,
+            };
+            let failed = code.is_some_and(|c| c != 0) && text(response, "signal") != "backgrounded";
+            (or_exit_code(output.to_owned(), code.filter(|_| failed)), failed)
+        }
+        "SearchReplace" | "ReadFile" => {
+            let error = response.as_object().into_iter().flatten().find(|(kind, _)| {
+                !matches!(
+                    kind.as_str(),
+                    "type" | "EditsApplied" | "FileContent" | "ImageContent" | "PdfPageImages"
+                )
+            });
+            match error {
+                Some((kind, value)) => (
+                    format!(
+                        "{kind}: {}",
+                        value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+                    ),
+                    true,
+                ),
+                None => (String::new(), false),
+            }
+        }
+        _ => (response.as_str().unwrap_or("").to_owned(), false),
+    }
+}
+
+/// An OpenHands observation: `{"content": [...], "is_error": bool, "exit_code": N}`.
+fn openhands_result(response: &Value) -> (String, bool) {
+    let code = response.get("exit_code").and_then(Value::as_i64);
+    // -1 marks a command that is still running.
+    let failed_code = code.filter(|c| *c != 0 && *c != -1);
+    let failed = failed_code.is_some() || response.get("is_error") == Some(&Value::Bool(true));
+    let output = response.get("content").map(parts_text).unwrap_or_default();
+    (or_exit_code(output, failed_code), failed)
+}
+
+/// Hermes puts a JSON string in `extra.result` and its own verdict in `extra.status`.
+fn hermes_result(extra: &Value) -> (String, bool) {
+    let raw = text(extra, "result");
+    let result = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+    let code = result.get("exit_code").and_then(Value::as_i64).filter(|c| *c != 0);
+    let failed = text(extra, "status") == "error" || code.is_some();
+    let listed = ["output", "error"]
+        .iter()
+        .map(|key| text(&result, key))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let output = if result.is_object() && (!listed.is_empty() || code.is_some()) {
+        listed
+    } else {
+        raw.to_owned()
+    };
+    (or_exit_code(output, code), failed)
+}
+
 /// The text of a tool result and whether the harness marked it as failed.
 fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
     let error = text(payload, "error");
     if !error.trim().is_empty() {
         return (error.to_owned(), true);
+    }
+    let null = Value::Null;
+    match harness.name {
+        "grok" => return grok_result(payload.get("tool_response").unwrap_or(&null)),
+        "openhands" => return openhands_result(payload.get("tool_response").unwrap_or(&null)),
+        "hermes" => return hermes_result(payload.get("extra").unwrap_or(&null)),
+        _ => {}
     }
     let response = match harness.name {
         "antigravity" => payload.get("result"),
@@ -250,6 +383,90 @@ fn own_words(prompt: &str) -> bool {
     start.starts_with("[Reflector]") || start.starts_with("Reflector could not save")
 }
 
+/// OpenHands has one tool for reading and changing files; its `command` says which is meant.
+fn openhands_editor(input: &mut Map<String, Value>) {
+    let Some(mut arguments) = input.get("tool_input").and_then(Value::as_object).cloned() else {
+        return;
+    };
+    let name = match arguments.remove("command").as_ref().and_then(Value::as_str) {
+        Some("view") => "read",
+        Some("create") => "write",
+        _ => "edit",
+    };
+    input.insert("tool_name".to_owned(), json!(name));
+    input.insert("tool_input".to_owned(), Value::Object(arguments));
+}
+
+/// What Hermes' agent said since the user last spoke, oldest first.
+fn hermes_turn(extra: &Value) -> Vec<String> {
+    let mut said = Vec::new();
+    let history = extra.get("conversation_history").and_then(Value::as_array);
+    for message in history.into_iter().flatten().rev() {
+        let words = message.get("content").map(parts_text).unwrap_or_default();
+        match text(message, "role") {
+            "assistant" if !words.is_empty() => said.push(words),
+            // Reflector's own request to continue arrives as a user message.
+            "user" if !own_words(&words) => break,
+            _ => {}
+        }
+    }
+    said.reverse();
+    said
+}
+
+/// Where the OpenHands CLI saves the events of a conversation.
+fn openhands_events(session: &str) -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let conversations = var("OPENHANDS_CONVERSATIONS_DIR").or_else(|| {
+        var("OPENHANDS_PERSISTENCE_DIR")
+            .or_else(|| var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| h.join(".openhands")))
+            .map(|dir| dir.join("conversations"))
+    })?;
+    // The directory is the conversation id without its dashes.
+    let id: String = session.chars().filter(char::is_ascii_alphanumeric).collect();
+    (!id.is_empty()).then(|| conversations.join(id).join("events"))
+}
+
+/// What the agent said in this turn, oldest first. The Stop payload of OpenHands has none of it.
+fn openhands_turn(session: &str) -> Vec<String> {
+    let Some(entries) = openhands_events(session).and_then(|dir| fs::read_dir(dir).ok()) else {
+        return Vec::new();
+    };
+    // `event-00012-<id>.json`: the names sort in the order of the conversation.
+    let mut files: Vec<PathBuf> = entries.filter_map(|e| Some(e.ok()?.path())).collect();
+    files.sort();
+    let mut said = Vec::new();
+    for file in files.iter().rev() {
+        let Some(event) = fs::read_to_string(file)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        else {
+            continue;
+        };
+        let message = event
+            .pointer("/llm_message/content")
+            .map(parts_text)
+            .unwrap_or_default();
+        match (text(&event, "kind"), text(&event, "source")) {
+            ("MessageEvent", "agent") => said.push(message),
+            ("MessageEvent", "user") => break,
+            // An earlier Stop has read what comes before its own feedback.
+            ("MessageEvent", _) if message.starts_with("[Stop hook feedback]") => break,
+            ("ActionEvent", "agent") => {
+                if text(&event, "tool_name") == "finish" {
+                    let closing = event.pointer("/action/message").and_then(Value::as_str);
+                    said.extend(closing.map(str::to_owned));
+                }
+                said.extend(event.get("thought").map(parts_text));
+            }
+            _ => {}
+        }
+    }
+    said.retain(|s| !s.trim().is_empty());
+    said.reverse();
+    said
+}
+
 /// The payload in Claude Code's shape and the hook that should read it.
 fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static str, Value)> {
     let mut hook = crate::hooks::HOOKS
@@ -278,6 +495,66 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
             set(&mut input, "tool_use_id", text(payload, "tool_call_id"));
         }
         "gemini" => set(&mut input, "last_assistant_message", text(payload, "prompt_response")),
+        "grok" => {
+            // Stop also fires as the session closes, when there is no turn to act on.
+            if hook == "stop" && !matches!(text(payload, "reason"), "" | "end_turn") {
+                return None;
+            }
+            set(
+                &mut input,
+                "last_assistant_message",
+                text(payload, "lastAssistantMessage"),
+            );
+            input.insert(
+                "stop_hook_active".to_owned(),
+                json!(payload.get("stopHookActive") == Some(&Value::Bool(true))),
+            );
+            // Set only inside a subagent, which has a session of its own.
+            set(&mut input, "agent_id", text(payload, "subagentType"));
+            // The transcript is a log of editor protocol updates, which Reflector does not read.
+            input.remove("transcript_path");
+            if text(payload, "source") == "load" {
+                set(&mut input, "source", "resume");
+            }
+        }
+        "openhands" => {
+            set(&mut input, "cwd", text(payload, "working_dir"));
+            set(&mut input, "prompt", text(payload, "message"));
+            if matches!(hook, "pre-tool" | "post-tool") {
+                match text(payload, "tool_name") {
+                    // Neither does anything, and refusing `finish` would only delay the answer.
+                    "finish" | "think" => return None,
+                    "file_editor" => openhands_editor(&mut input),
+                    _ => {}
+                }
+            }
+        }
+        "hermes" => {
+            let null = Value::Null;
+            let extra = payload.get("extra").unwrap_or(&null);
+            if text(extra, "platform") == "subagent" {
+                set(&mut input, "agent_id", text(payload, "session_id"));
+            }
+            set(&mut input, "tool_use_id", text(extra, "tool_call_id"));
+            match hook {
+                "user-prompt" => {
+                    let prompt = extra.get("user_message").map(parts_text).unwrap_or_default();
+                    set(&mut input, "prompt", &prompt);
+                }
+                // A refused call, Reflector's own refusals included, is reported here too.
+                "post-tool" if text(extra, "status") == "blocked" => return None,
+                "stop" if text(payload, "hook_event_name") == "post_llm_call" => {
+                    // The turn is over: save its rules, but ask for nothing.
+                    input.insert("turn_messages".to_owned(), json!(hermes_turn(extra)));
+                    input.insert("stop_hook_active".to_owned(), json!(true));
+                }
+                "stop" => set(&mut input, "last_assistant_message", text(extra, "final_response")),
+                _ => {}
+            }
+            if text(payload, "tool_name") == "patch" {
+                set(&mut input, "tool_name", "edit");
+            }
+        }
         "antigravity" => {
             let conversation = text(payload, "conversationId");
             let root = text(payload, "rootConversationId");
@@ -374,8 +651,13 @@ fn before_stop(store: &Store, harness: Harness, input: &mut Value) {
     if harness.name == "copilot" {
         wait_for_transcript(text(input, "transcript_path"));
     }
-    // Goose does not say that it is already continuing because of a Stop hook.
-    if harness.name == "goose" {
+    if harness.name == "openhands" {
+        let said = openhands_turn(text(input, "session_id"));
+        input["turn_messages"] = json!(said);
+    }
+    // These do not say that they are already continuing because of a Stop hook.
+    let after_turn = harness.name == "hermes" && input.get("stop_hook_active").is_some();
+    if matches!(harness.name, "goose" | "openhands" | "hermes") && !after_turn {
         let session = text(input, "session_id").to_owned();
         if store.session_exists(&session) {
             let state = store.load_state(&session, &Meta::default());
@@ -397,7 +679,10 @@ fn deliver(
     let session = text(input, "session_id");
     let mut out = out.and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let nonempty = |out: Map<String, Value>| (!out.is_empty()).then_some(Value::Object(out));
-    let always = matches!(harness.name, "claude" | "codex" | "qwen" | "opencode" | "kilo" | "pi");
+    let always = matches!(
+        harness.name,
+        "claude" | "codex" | "qwen" | "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek"
+    );
     if always || !store.session_exists(session) {
         return Ok(nonempty(out));
     }
@@ -428,7 +713,7 @@ fn deliver(
             return (std::mem::take(&mut state.deferred), Vec::new());
         }
         // A command's output cannot wait for a tool call: hold the turn open to show it.
-        if harness.deny_to_inject && hook == "stop" {
+        if harness.holds_commands() && hook == "stop" {
             let (commands, rest) = std::mem::take(&mut state.deferred)
                 .into_iter()
                 .partition::<Vec<_>, _>(|t| t.starts_with(crate::hooks::COMMAND_RAN));
@@ -538,6 +823,25 @@ fn outgoing(harness: Harness, out: Option<Value>) -> Option<String> {
             }
         }
         "goose" => {
+            if let Some(reason) = deny.or(block) {
+                put("decision", json!("block"));
+                put("reason", json!(reason));
+            }
+        }
+        // Grok Build reads Claude Code's shape, so it takes the default below.
+        "openhands" => {
+            if let Some(context) = context {
+                put("additionalContext", json!(context));
+            }
+            if let Some(reason) = deny.or(block) {
+                put("decision", json!("deny"));
+                put("reason", json!(reason));
+            }
+        }
+        "hermes" => {
+            if let Some(context) = context {
+                put("context", json!(context));
+            }
             if let Some(reason) = deny.or(block) {
                 put("decision", json!("block"));
                 put("reason", json!(reason));

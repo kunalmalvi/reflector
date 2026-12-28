@@ -47,9 +47,12 @@ def shell_call(tools, command):
                 for required in (schema or {}).get("required", []):
                     if required in arguments:
                         continue
-                    kind = str((schema["properties"].get(required) or {}).get("type", "string")).lower()
+                    wanted_spec = schema["properties"].get(required) or {}
+                    kind = str(wanted_spec.get("type", "string")).lower()
                     arguments[required] = {"boolean": False, "integer": 10000, "number": 10000,
                                            "array": [], "object": {}}.get(kind, "list files")
+                    if wanted_spec.get("enum"):  # OpenHands requires a `security_risk` level
+                        arguments[required] = wanted_spec["enum"][0]
                 return name, arguments
         return name, {"command": command}
     sys.exit(f"FAIL no shell tool offered: {[name for name, _ in tools]}")

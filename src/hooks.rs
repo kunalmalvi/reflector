@@ -222,7 +222,7 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
             let res = cli::run(hook.store, &args, &ctx);
             hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
             // The session must exist for a harness that shows the output later.
-            if crate::harness::get(hook.platform).deny_to_inject() {
+            if crate::harness::get(hook.platform).holds_commands() {
                 hook.update(|_| ())?;
             }
             let text = format!(
@@ -725,7 +725,11 @@ fn stop(hook: &Hook) -> io::Result<Option<Value>> {
     if !hook.exists() {
         return Ok(None);
     }
-    let said = said_in_turn(hook.text("transcript_path"), hook.text("last_assistant_message"), false);
+    // A harness with no transcript to read may have gathered the turn's messages itself.
+    let said = match hook.input.get("turn_messages").and_then(Value::as_array) {
+        Some(list) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        None => said_in_turn(hook.text("transcript_path"), hook.text("last_assistant_message"), false),
+    };
     let already_continued = hook.input.get("stop_hook_active") == Some(&Value::Bool(true));
     hook.update(|state| on_stop(hook, state, &said, already_continued))
 }

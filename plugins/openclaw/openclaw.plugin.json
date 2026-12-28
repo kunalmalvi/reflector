@@ -1,0 +1,8 @@
+{
+  "id": "reflector",
+  "name": "Reflector",
+  "description": "Learns a rule from a repeated mistake and reminds the agent of it",
+  "activation": { "onStartup": true },
+  "contracts": { "agentToolResultMiddleware": ["openclaw"] },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

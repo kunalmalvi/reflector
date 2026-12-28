@@ -36,6 +36,8 @@ def decide(conversation):
     names = [name for name, _ in conversation.tools]
 
     def say(text):
+        if "submit_and_exit" in names:  # an unattended Cline run ends with a tool call
+            return None, ("submit_and_exit", {"summary": f"{text}\nTask complete.", "verified": True})
         if "submit" in names:  # Junie ends a turn with a tool call
             return None, ("submit", {"solution_summary": text, "summary": text})
         return text, None
@@ -170,8 +172,61 @@ class Agent:
         self.first = base
         self.then = ["--continue"] + base
 
+    def grok(self):
+        self.write(".grok/config.toml", f'''[models]
+default = "fake"
+
+[model.fake]
+model = "fake-model"
+base_url = "{self.url}/v1"
+api_key = "fake"
+api_backend = "chat_completions"
+context_window = 128000
+''')
+        # Everything Grok would otherwise ask of x.ai goes to the fake server. No login is needed.
+        for name in ("CLI_CHAT_PROXY", "XAI_API", "MODELS", "FEEDBACK"):
+            self.env[f"GROK_{name}_BASE_URL"] = self.url + "/v1"
+        self.env.update(XAI_API_KEY="fake", GROK_HOME=str(self.home / ".grok"), GROK_TELEMETRY_ENABLED="false",
+                        GROK_DISABLE_AUTOUPDATER="1", GROK_PROMPT_SUGGESTIONS="false", GROK_TURN_SUMMARY="0")
+        self.first = ["--yolo", "-p"]
+        self.then = ["--continue", "--yolo", "-p"]
+
+    def openhands(self):
+        self.env.update(LLM_API_KEY="fake", LLM_BASE_URL=self.url + "/v1", LLM_MODEL="openai/fake-model",
+                        OPENHANDS_SUPPRESS_BANNER="1")
+        base = ["--headless", "--override-with-envs"]
+        self.first = base + ["-t"]
+        self.then = base + ["--resume", "--last", "-t"]
+
+    def hermes(self):
+        # JSON is YAML. `reflector install` appends its `hooks:` block, so end with a newline.
+        self.write(".hermes/config.yaml",
+                   "model:\n  provider: custom\n  default: fake-model\n"
+                   f"  base_url: {self.url}/v1\n  api_key: fake\n  context_length: 131072\n"
+                   "hooks_auto_accept: true\n")
+        self.env.update(HERMES_HOME=str(self.home / ".hermes"))
+        self.first = ["--accept-hooks", "-z"]
+        self.then = ["--continue", "--accept-hooks", "-z"]
+
+    def openclaw(self):
+        self.write(".openclaw/openclaw.json", {
+            "models": {"providers": {"fake": {
+                "baseUrl": self.url + "/v1", "apiKey": "fake", "api": "openai-completions",
+                "models": [{"id": "m", "name": "m", "contextWindow": 128000, "maxTokens": 4096}]}}},
+            # The agent works in its workspace, not in the directory it was started from.
+            "agents": {"defaults": {"model": {"primary": "fake/m"}, "workspace": str(self.project),
+                                    "skipBootstrap": True}},
+            "tools": {"codeMode": False, "exec": {"security": "full", "ask": "off"}}})
+        # The same session id continues the session.
+        self.first = self.then = ["agent", "--local", "--agent", "main", "--session-id", "e2e", "--message"]
+
+
+
+
+
     def say(self, prompt, first=False):
-        command = [*self.cli, *(self.first if first else self.then), prompt]
+        then = self.then() if callable(self.then) and not first else self.then
+        command = [*self.cli, *(self.first if first else then), prompt]
         print("$", " ".join(command), flush=True)
         try:
             done = subprocess.run(command, env=self.env, cwd=self.project, capture_output=True, text=True,
@@ -188,7 +243,8 @@ class Agent:
 
 PROGRAMS = {"gemini": "gemini", "antigravity": "agy", "copilot": "copilot", "qwen": "qwen", "junie": "junie",
             "goose": "goose", "crush": "crush", "opencode": "opencode", "opencode1": "opencode", "kilo": "kilo",
-            "pi": "pi"}
+            "pi": "pi", "grok": "grok", "openhands": "openhands", "hermes": "hermes", "openclaw": "openclaw",
+            "cline": "cline", "deepseek": "dsh"}
 
 
 def stored(data):
@@ -231,7 +287,9 @@ def test(name, binary):
                                  timeout=60)
     left = [p for p in agent.home.rglob("*reflector*") if p.suffix in (".json", ".js", ".ts", ".toml", ".md")
             and ".local" not in p.parts and not p.name.endswith(".reflector-backup")]
-    shared = [p for p in agent.home.rglob("*.json") if "--platform " in p.read_text(errors="replace")
+    shared = [p for p in [*agent.home.rglob("*.json"), *agent.home.rglob("config.yaml")]
+              if "--platform " in p.read_text(errors="replace")
+              and "conversations" not in p.parts  # OpenHands logs each hook command it ran
               and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")]
     checks["reflector uninstall leaves nothing behind"] = uninstalled.returncode == 0 and not left and not shared
 
