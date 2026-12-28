@@ -68,7 +68,7 @@ The plugin ships prebuilt binaries in [`dist/`](dist), so there is nothing to co
 | macOS 11 or newer | Apple silicon, Intel |
 | Windows 10 or newer | x86_64 (also runs on arm64 through emulation) |
 
-With Claude Code 2.1.139 or newer, Git for Windows is not needed: the hooks start the program directly. Older versions run it through Git Bash.
+Claude Code 2.1.139 or newer is required. Older versions fail to start the hooks when the plugin path contains a space. Git for Windows is not needed.
 
 ### Claude Code
 

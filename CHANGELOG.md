@@ -4,10 +4,11 @@
 
 ### Fixed
 
-- Claude Code on Windows no longer needs Git for Windows. Its hooks start the program directly, without a shell (Claude Code 2.1.139 or newer).
+- Claude Code on Windows no longer needs Git for Windows. Its hooks start the program directly, without a shell.
 
 ### Changed
 
+- Claude Code 2.1.139 or newer is required. Older versions fail to start the hooks when the plugin path contains a space.
 - The Windows binary is named `reflector.exe`.
 - `/reflector` is run by the prompt hook on Claude Code too, so it needs no shell and no permission.
 
