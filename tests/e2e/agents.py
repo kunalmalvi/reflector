@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end test with a real agent CLI: `agents.py claude` or `agents.py codex`.
 
-`--installed` installs the plugin with Claude Code's own plugin commands, as a user does, instead
-of loading it from the checkout with `--plugin-dir`.
+`--installed` installs the plugin with the agent's own plugin commands instead of loading it from
+the checkout, and `--from-github` installs what is published on GitHub, exactly as the README says.
 
 `--without-git` is for Claude Code on a Windows machine with no Git: it has no Bash tool then and
 runs commands in PowerShell.
@@ -25,7 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WITHOUT_GIT = "--without-git" in sys.argv
-INSTALLED = "--installed" in sys.argv
+FROM_GITHUB = "--from-github" in sys.argv
+INSTALLED = FROM_GITHUB or "--installed" in sys.argv
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
 SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
@@ -227,6 +228,7 @@ def main(agent):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
 
+    source = "kunalmalvi/reflector" if FROM_GITHUB else str(ROOT)
     temp = Path(tempfile.mkdtemp())
     project, data = temp / "project", temp / "data"
     project.mkdir()
@@ -246,7 +248,7 @@ def main(agent):
             env.pop("CLAUDE_CODE_GIT_BASH_PATH", None)
         plugin = ["--plugin-dir", str(ROOT)]
         if INSTALLED:
-            run(["claude", "plugin", "marketplace", "add", str(ROOT)], env, project)
+            run(["claude", "plugin", "marketplace", "add", source], env, project)
             run(["claude", "plugin", "install", "reflector@reflector"], env, project)
             run(["claude", "plugin", "list"], env, project)
             plugin = []
@@ -262,7 +264,7 @@ def main(agent):
             f'base_url = "{url}/v1"\nenv_key = "E2E_KEY"\nwire_api = "responses"\n'
         )
         env.update(CODEX_HOME=str(home), E2E_KEY="e2e-key")
-        run(["codex", "plugin", "marketplace", "add", str(ROOT)], env, project)
+        run(["codex", "plugin", "marketplace", "add", source], env, project)
         run(["codex", "plugin", "add", "reflector@reflector"], env, project)
         flags = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
         run(["codex", "exec", *flags, LEARN], env, project)

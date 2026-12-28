@@ -93,4 +93,4 @@ $R --session s1 stats
 
 1. Bump `version` in `Cargo.toml`, `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, and add a `CHANGELOG.md` entry. `cargo test` fails if the versions differ.
 2. Push and let CI finish. Run `scripts/vendor.sh <run-id>` to put that run's binaries into `dist/`, then commit. The marketplaces install from the repository, so this commit is what users get.
-3. After merging, publish the GitHub release `vX.Y.Z`. `.github/workflows/release.yml` attaches the binaries and checksums from `dist/`.
+3. After merging, publish the GitHub release `vX.Y.Z`. `.github/workflows/release.yml` attaches the binaries and checksums from `dist/`, then installs the plugin from GitHub and runs it in real Claude Code and Codex.
