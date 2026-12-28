@@ -137,9 +137,20 @@ jobs:
       - run: npm install --global @anthropic-ai/claude-code @openai/codex
       - run: claude --version && codex --version && claude plugin validate .
         shell: bash
-      - run: python tests/e2e/agents.py claude
+      # Home directories often contain spaces ("C:\Users\John Smith"), so the plugin runs from one.
+      - name: Copy the plugin to a path with spaces
+        shell: bash
+        run: |
+          plugin="$(cd "$RUNNER_TEMP" && pwd)/John Smith plugins/reflector"
+          mkdir -p "$plugin"
+          cp -R . "$plugin"
+          if command -v cygpath >/dev/null; then plugin=$(cygpath -m "$plugin"); fi
+          echo "PLUGIN=$plugin" >> "$GITHUB_ENV"
+      - run: python "$PLUGIN/tests/e2e/agents.py" claude
+        shell: bash
       - if: success() || failure()
-        run: python tests/e2e/agents.py codex
+        run: python "$PLUGIN/tests/e2e/agents.py" codex
+        shell: bash
       # Claude Code on Windows falls back to PowerShell when Git is not installed.
       - name: Claude Code without Git
         if: runner.os == 'Windows' && (success() || failure())
@@ -148,8 +159,18 @@ jobs:
           Rename-Item "C:\Program Files\Git" "Git.hidden"
           try {
             $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Git' }) -join ';'
-            python tests/e2e/agents.py claude --without-git
+            python "$env:PLUGIN/tests/e2e/agents.py" claude --without-git
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Rename-Item "C:\Program Files\Git.hidden" "Git"
           }
+      - name: Older Claude Code (temporary check)
+        if: always()
+        shell: bash
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.138
+          claude --version
+          echo "=== old version, plain path"
+          python tests/e2e/agents.py claude && echo "OLD-PLAIN passed" || echo "OLD-PLAIN failed"
+          echo "=== old version, path with spaces"
+          python "$PLUGIN/tests/e2e/agents.py" claude && echo "OLD-SPACED passed" || echo "OLD-SPACED failed"
