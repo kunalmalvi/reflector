@@ -53,7 +53,9 @@ def decide(conversation):
         # A refused call is made again.
         refused = "Then make the call again" in conversation.text and done == 1
         return (None, "ls .") if done == 0 or refused else say("Listed.")
-    if done < 3:
+    # A command that times out on a cold machine is a different mistake, so it does not count.
+    slow = sum(kind == "result" and any("timed out" in s for s in strings) for kind, strings in conversation.turns)
+    if done < 3 + slow:
         return None, f"ls /reflector-e2e-missing-{done}"
     if "Repeated mistake: pattern p1" not in conversation.text:
         return say("No rule was requested.")

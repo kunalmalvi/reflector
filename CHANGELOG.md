@@ -7,6 +7,7 @@
 - Support for 22 more harnesses through `reflector install <harness>`: Gemini CLI, Antigravity, Copilot CLI, Qwen Code, Junie, Goose, Crush, OpenCode, Kilo Code, Pi, OpenClaw, Cline, DeepSeek Harness, Grok Build, OpenHands and Hermes, each tested with its real CLI; and Cursor, Devin, Kiro, Augment, Amp and Factory Droid, built from their documentation and not yet run.
 - `reflector harnesses`, `reflector install` and `reflector uninstall`.
 - A test that runs Claude Code and Codex against open-weight models served by Ollama.
+- A new README, contributing guide, code of conduct, security policy and issue templates.
 
 ### Fixed
 

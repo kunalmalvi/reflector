@@ -36,10 +36,10 @@ RELEASE = {
         "macos": (ANTIGRAVITY + "agy_cli_mac_x64.tar.gz", "antigravity", "agy"),
         "windows": (ANTIGRAVITY + "agy_cli_windows_x64.zip", "antigravity.exe", "agy.exe"),
     },
+    # No Windows: Junie itself stops with "Incorrect function" on the runner, with or without Reflector.
     "junie": {
         "linux": (JUNIE + "linux-amd64.zip", "junie-app/bin/junie", "junie"),
         "macos": (JUNIE + "macos-amd64.zip", "MacOS/junie", "junie"),
-        "windows": (JUNIE + "windows-amd64.zip", "junie.exe", "junie.exe"),
     },
     "goose": {
         "linux": (GOOSE + "unknown-linux-gnu.tar.bz2", "goose", "goose"),
