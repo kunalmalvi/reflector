@@ -1,7 +1,7 @@
 //! The text Reflector puts into the agent's context, and the reader for what the agent writes back.
 
 use super::{active_rules, latest_mistake, mistake};
-use crate::rules::{live, validate_rule};
+use crate::rules::{live, parse_rule, validate_rule};
 use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
 use crate::text::{strip_quotes, truncate, unique};
 
@@ -304,10 +304,35 @@ impl Reply {
     }
 }
 
+/// The rule in what follows the colon. Prose after the closing quote is not part of it, while quotes
+/// inside the rule are.
+fn quoted_rule(captured: &str) -> String {
+    let captured = captured.trim();
+    let (close, body) = match captured.strip_prefix('"') {
+        Some(body) => ('"', body),
+        None => match captured.strip_prefix('“') {
+            Some(body) => ('”', body),
+            None => return strip_quotes(captured),
+        },
+    };
+    let complete = |inner: &str| {
+        inner.ends_with(['.', '!']) && inner.matches('"').count().is_multiple_of(2) && parse_rule(inner).is_some()
+    };
+    let end = body
+        .match_indices(close)
+        .map(|(i, _)| i)
+        .find(|&i| complete(&body[..i]))
+        .or_else(|| body.rfind(close));
+    strip_quotes(end.map_or(body, |i| &body[..i]))
+}
+
 pub fn parse_agent_reply(message: &str) -> Reply {
     let mut reply = Reply::default();
     for raw in message.lines() {
-        let line = re!(r"^[\s>*+-]+|\*\*").replace_all(raw, " ");
+        // Markdown bold goes from the lead-in only: a quoted rule may hold a glob such as `src/**/*.ts`.
+        let (lead, rule) = raw.split_at(raw.find(['"', '“']).unwrap_or(raw.len()));
+        let lead = re!(r"^[\s>*+-]+|\*\*").replace_all(lead, " ");
+        let line = format!("{lead}{rule}");
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
         if line.is_empty() {
             continue;
@@ -316,11 +341,11 @@ pub fn parse_agent_reply(message: &str) -> Reply {
         let add = re!(r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*\[\s*#?(p\d+)\s*\]\s*:\s*(.+)$");
         let loose = re!(r#"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*:\s*(["“].+)$"#);
         if let Some(g) = revise.captures(&line) {
-            reply.revisions.push((g[1].to_lowercase(), strip_quotes(g[2])));
+            reply.revisions.push((g[1].to_lowercase(), quoted_rule(g[2])));
         } else if let Some(g) = add.captures(&line) {
-            reply.adds.push((Some(g[2].to_lowercase()), strip_quotes(g[3])));
+            reply.adds.push((Some(g[2].to_lowercase()), quoted_rule(g[3])));
         } else if let Some(g) = loose.captures(&line) {
-            reply.adds.push((None, strip_quotes(g[2])));
+            reply.adds.push((None, quoted_rule(g[2])));
         }
         for g in re!(r"(?i)reflector:\s*dismiss\s+#?(p\d+)").captures_all(&line) {
             reply.dismissals.push(g[1].to_lowercase());

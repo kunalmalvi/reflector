@@ -408,6 +408,20 @@ fn credentials_are_redacted() {
 }
 
 #[test]
+fn a_secret_behind_a_name_that_is_not_one_is_still_redacted() {
+    for (text, expected) in [
+        ("author=password=hunter2", "author=password=[redacted]"),
+        ("author-author: token=hunter2", "author-author: token=[redacted]"),
+        (
+            "authorization-note=x api_key=hunter2",
+            "authorization-note=x api_key=[redacted]",
+        ),
+    ] {
+        assert_eq!(redact(text), expected);
+    }
+}
+
+#[test]
 fn ordinary_text_is_not_redacted() {
     let prose = [
         "tokenize the input",
@@ -437,10 +451,14 @@ fn large_or_hostile_text_cannot_stall_a_hook() {
         "-----BEGIN ",
         "token=",
         "Authorization: ",
+        "author-",
+        "sudo ",
     ] {
         let text = chunk.repeat(100_000);
         let started = Instant::now();
         redact(&chunk.repeat(5_000));
+        redact(&format!("{}=x", chunk.repeat(20_000))); // a long name in front of a value
+        command_head(&text);
         shell("x", "error", &text);
         detect_correction(&text);
         // Debug builds are many times slower than the shipped binary.

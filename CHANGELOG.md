@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.2
+
+### Fixed
+
+- Running `reflector` without arguments hung when the caller kept standard input open.
+- A long name containing `author` before `=` or `:` could run a hook past its timeout.
+- A command repeating `sudo` thousands of times added a second to each call.
+- `clear`, `remove` and other commands run in a directory without a session changed the latest session of another project.
+- A rule about one subcommand (`git push`) counted failures of others (`git checkout`), which could delete a remembered rule.
+- `/reflector add` and `revise` dropped flags, apostrophes and backslashes from rule text.
+- Confirm mode enforced proposed rules and applied the agent's revisions without approval. A revision now waits for `/reflector approve`.
+- With mode `off`, pending patterns still asked for rules and saved them.
+- Path rules did not match Windows paths.
+- A rule saved from a reply could include the prose after it, lost a closing backtick or underscore, and lost the `**` of a glob.
+- Removing a rule undid `dismiss` on its pattern.
+- Only the first request to revise a rule was enforced at the end of the turn.
+- Project memory kept rules you added but never applied, and `remember` did nothing after `forget`.
+- On Codex, a call that had since succeeded was still flagged as failed.
+- `threshold` and `mode` with `--global` failed without a session.
+- PowerShell reads and writes (`Get-Content`, `Set-Content`) were not noticed.
+
 ## 1.0.1
 
 ### Fixed

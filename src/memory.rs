@@ -224,7 +224,10 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
         .iter()
         .enumerate()
         .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
-        .filter(|(_, r)| verdict(state, r) == Verdict::Worked && (r.baseline >= 2 || r.source == "user" || r.remember))
+        .filter(|(_, r)| {
+            verdict(state, r) == Verdict::Worked
+                && (r.baseline >= 2 || (r.source == "user" && r.applied > 0) || r.remember)
+        })
         .map(|(i, _)| i)
         .collect();
     for i in promote {

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """End-to-end test with a real agent CLI: `agents.py claude` or `agents.py codex`.
 
+`--installed` installs the plugin with Claude Code's own plugin commands, as a user does, instead
+of loading it from the checkout with `--plugin-dir`.
+
 `--without-git` is for Claude Code on a Windows machine with no Git: it has no Bash tool then and
 runs commands in PowerShell.
 
@@ -22,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WITHOUT_GIT = "--without-git" in sys.argv
+INSTALLED = "--installed" in sys.argv
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
 SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
@@ -238,10 +242,16 @@ def main(agent):
                    CLAUDE_CONFIG_DIR=str(temp / "claude"))
         if WITHOUT_GIT:
             env.pop("CLAUDE_CODE_GIT_BASH_PATH", None)
-        base = ["claude", "--plugin-dir", str(ROOT), "--dangerously-skip-permissions", "-p"]
+        plugin = ["--plugin-dir", str(ROOT)]
+        if INSTALLED:
+            run(["claude", "plugin", "marketplace", "add", str(ROOT)], env, project)
+            run(["claude", "plugin", "install", "reflector@reflector"], env, project)
+            run(["claude", "plugin", "list"], env, project)
+            plugin = []
+        base = ["claude", *plugin, "--dangerously-skip-permissions", "-p"]
         run(base + [LEARN], env, project)
         run(base + [APPLY, "--continue"], env, project)
-        run(["claude", "--plugin-dir", str(ROOT), "-p", "/reflector:reflector list", "--continue"], env, project)
+        run(["claude", *plugin, "-p", "/reflector:reflector list", "--continue"], env, project)
     else:
         home = temp / "codex"
         home.mkdir()

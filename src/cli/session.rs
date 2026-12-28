@@ -255,13 +255,7 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         }
         "remove" => remove(state, &first),
         "approve" => approve(state, &first),
-        "reject" => match rule_index(state, &first).filter(|&i| state.rules[i].status == RuleStatus::Proposed) {
-            Some(i) => {
-                set_rule_status(state, i, RuleStatus::Rejected);
-                Output::ok(format!("Rejected {}.", state.rules[i].id))
-            }
-            None => Output::failed(format!("No proposed rule {first}.")),
-        },
+        "reject" => reject(state, &first),
         "remember" => remember(cmd, state, &first)?,
         "dismiss" => match dismiss_pattern(state, &first) {
             Some(i) => {
@@ -326,21 +320,50 @@ fn remove(state: &mut State, id: &str) -> Output {
 fn approve(state: &mut State, id: &str) -> Output {
     let all = id.is_empty() || id == "all";
     let wanted = rule_index(state, id);
-    let mut activated = Vec::new();
+    let mut done = Vec::new();
+    let mut revisions = Vec::new();
     for (i, r) in state.rules.iter_mut().enumerate() {
-        if r.status == RuleStatus::Proposed && (all || wanted == Some(i)) {
+        if !(all || wanted == Some(i)) {
+            continue;
+        }
+        if r.status == RuleStatus::Proposed {
             r.status = RuleStatus::Active;
-            activated.push(format!("Activated {}: {}", r.id, r.text));
+            done.push(format!("Activated {}: {}", r.id, r.text));
+        } else if r.status == RuleStatus::Active {
+            revisions.extend(r.pending_revision.take().map(|text| (r.id.clone(), text)));
         }
     }
-    if activated.is_empty() {
+    for (rule, text) in revisions {
+        match revise_rule(state, &rule, &text) {
+            Ok(res) => done.push(format!("Revised {rule}: {}", res.rule.text)),
+            Err(errors) => done.push(format!("Revision of {rule} not applied: {}", errors.join(" "))),
+        }
+    }
+    if done.is_empty() {
         return Output::failed(if id.is_empty() {
             "No proposed rules.".to_owned()
         } else {
             format!("No proposed rule {id}.")
         });
     }
-    Output::ok(activated.join("\n"))
+    Output::ok(done.join("\n"))
+}
+
+fn reject(state: &mut State, id: &str) -> Output {
+    let Some(i) = rule_index(state, id) else {
+        return Output::failed(format!("No proposed rule {id}."));
+    };
+    if state.rules[i].status == RuleStatus::Proposed {
+        set_rule_status(state, i, RuleStatus::Rejected);
+        return Output::ok(format!("Rejected {}.", state.rules[i].id));
+    }
+    match state.rules[i].pending_revision.take() {
+        Some(_) => Output::ok(format!(
+            "Rejected the revision of {}; the rule is unchanged.",
+            state.rules[i].id
+        )),
+        None => Output::failed(format!("No proposed rule {id}.")),
+    }
 }
 
 fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
@@ -348,13 +371,16 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
         return Ok(Output::failed(format!("No active rule {id}. See /reflector list.")));
     };
     let rule = &state.rules[i];
-    if let Some(k) = &rule.memory_id {
-        return Ok(Output::ok(format!(
-            "{} is already kept for this project as {k}.",
-            rule.id
-        )));
-    }
     let cwd = project_cwd(cmd, state);
+    if let Some(k) = &rule.memory_id {
+        // It may have been forgotten since.
+        if load_memory(cmd.store, &cwd).rules.iter().any(|x| &x.id == k) {
+            return Ok(Output::ok(format!(
+                "{} is already kept for this project as {k}.",
+                rule.id
+            )));
+        }
+    }
     let cfg = cmd.store.load_config();
     let candidate = Remember {
         text: &rule.text,

@@ -220,6 +220,8 @@ record!(
         revision_first_turn: Option<i64>,
         revision_requests: i64,
         revision_nudged: bool,
+        // A rewrite by the agent that waits for the user (confirm mode).
+        pending_revision: Option<String>,
         revised_text_pending: bool,
         memory_applied_synced: i64,
         memory_recurrences_synced: i64,
@@ -245,6 +247,7 @@ record!(
         summary: String,
         command: String,
         failed: bool,
+        input_hash: String,
     }
 );
 
@@ -864,24 +867,36 @@ impl Store {
         });
     }
 
-    /// Session resolution for CLI calls: explicit flag, environment, then the latest session for
-    /// this directory (walking up to parent directories), then the latest session anywhere.
-    pub fn resolve_session(&self, explicit: Option<&str>, cwd: &str) -> Option<String> {
+    /// Session resolution for CLI calls: explicit flag, environment, then the latest session for this
+    /// directory (walking up to parent directories). With `anywhere`, the latest session of any
+    /// directory is the last resort; that is for commands that only read.
+    pub fn resolve_session(&self, explicit: Option<&str>, cwd: &str, anywhere: bool) -> Option<String> {
         let explicit = explicit.filter(|s| !(s.is_empty() || s.starts_with("${") && s.ends_with('}')));
         if let Some(id) = explicit.map(str::to_owned).or_else(|| self.session.clone()) {
             return Some(id);
         }
         let data = read_json_object(&self.latest_path())?;
         let id_of = |v: &Value| v.get("session_id")?.as_str().map(str::to_owned);
+        let by_cwd = data.get("by_cwd").and_then(Value::as_object);
+        // Hooks and shells may spell the same directory differently (symlinks).
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let mut dir = Some(resolve(cwd));
         while let Some(current) = dir {
-            let key = current.to_string_lossy().into_owned();
-            if let Some(found) = data.get("by_cwd").and_then(|m| m.get(&key)).and_then(id_of) {
-                return Some(found);
+            let found = by_cwd.and_then(|m| {
+                m.get(current.to_string_lossy().as_ref()).or_else(|| {
+                    let target = real(&current);
+                    m.iter()
+                        .filter(|(key, _)| real(Path::new(key)) == target)
+                        .max_by_key(|(_, v)| v["at"].as_str().unwrap_or_default().to_owned())
+                        .map(|(_, v)| v)
+                })
+            });
+            if let Some(id) = found.and_then(id_of) {
+                return Some(id);
             }
             dir = current.parent().map(Path::to_path_buf);
         }
-        data.get("any").and_then(id_of)
+        data.get("any").filter(|_| anywhere).and_then(id_of)
     }
 
     pub fn prune_sessions(&self, ttl_hours: i64) -> usize {

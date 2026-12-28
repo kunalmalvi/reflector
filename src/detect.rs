@@ -131,17 +131,17 @@ pub fn command_head(command: &str) -> String {
     else {
         return String::new();
     };
-    let mut words: Vec<&str> = segment
+    let words: Vec<&str> = segment
         .split_whitespace()
         .filter(|w| !re!(r"^[A-Z_][A-Z0-9_]*=").is_match(w))
         .collect();
+    // Sliced rather than removed from the front, which would be quadratic on a very long command.
+    let mut words = &words[..];
     while words.first().is_some_and(|w| WRAPPERS.contains(w)) {
-        words.remove(0);
-        while words.first().is_some_and(|w| w.starts_with('-')) {
-            words.remove(0);
-        }
+        let options = words[1..].iter().take_while(|w| w.starts_with('-')).count();
+        words = &words[1 + options..];
         if words.first().is_some_and(|w| re!(r"^\d+[smh]?$").is_match(w)) {
-            words.remove(0);
+            words = &words[1..];
         }
     }
     let Some(first) = words.first() else {
@@ -213,7 +213,7 @@ pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
     let writes = is_patch
         || re!(r"(?i)^(edit|multiedit|write|notebookedit|str_replace|create_file|apply_patch)$").is_match(tool);
     let change_command = re!(
-        r"(^|[\s;&|(])(sed -i|perl -p?i|tee|mv|cp|rm|mkdir|touch|chmod|ln|patch|git (apply|am|checkout|switch|restore|reset|stash|pull|merge|rebase|cherry-pick)|npm (i|install|ci|uninstall|update)|pnpm (i|install|add|remove|update)|yarn( add| install| remove)?(?-u:\b)|bun (i|install|add)|pip3? install|uv (add|sync|pip)|poetry (add|install|lock)|bundle( install)?(?-u:\b)|go (get|mod)|cargo (add|update)|brew install|apt(-get)? install|make (clean|install))(\s|$)|[^<>&0-9]>{1,2}\s*[^\s&>]"
+        r"(^|[\s;&|(])(sed -i|perl -p?i|tee|mv|cp|rm|mkdir|touch|chmod|ln|patch|git (apply|am|checkout|switch|restore|reset|stash|pull|merge|rebase|cherry-pick)|npm (i|install|ci|uninstall|update)|pnpm (i|install|add|remove|update)|yarn( add| install| remove)?(?-u:\b)|bun (i|install|add)|pip3? install|uv (add|sync|pip)|poetry (add|install|lock)|bundle( install)?(?-u:\b)|go (get|mod)|cargo (add|update)|brew install|apt(-get)? install|make (clean|install)|(?i:set-content|add-content|out-file|new-item|remove-item|move-item|copy-item|rename-item|clear-content))(\s|$)|[^<>&0-9]>{1,2}\s*[^\s&>]"
     );
     let changes = writes || (!is_patch && change_command.is_match(&command));
     CallTargets {

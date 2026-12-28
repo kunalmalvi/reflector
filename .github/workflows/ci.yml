@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -112,6 +112,29 @@ jobs:
             echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
           fi
           python scripts/smoke.py
+
+  # Everything that needs Apple silicon, in one job: those runners often queue until GitHub gives up.
+  apple-silicon:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the committed binaries
+        if: hashFiles('dist/SHA256SUMS') != ''
+        shell: bash
+        run: |
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
+          test "$(dist/reflector version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$(git rev-parse HEAD:src HEAD:Cargo.lock)" != "$(cat dist/SOURCE)" ]; then
+            echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
+          fi
+          python scripts/smoke.py
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist
+      - run: chmod +x dist/reflector-* && python scripts/smoke.py
 
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
@@ -147,6 +170,10 @@ jobs:
           if command -v cygpath >/dev/null; then plugin=$(cygpath -m "$plugin"); fi
           echo "PLUGIN=$plugin" >> "$GITHUB_ENV"
       - run: python "$PLUGIN/tests/e2e/agents.py" claude
+        shell: bash
+      - name: Claude Code with the plugin installed as a user installs it
+        if: success() || failure()
+        run: python "$PLUGIN/tests/e2e/agents.py" claude --installed
         shell: bash
       - if: success() || failure()
         run: python "$PLUGIN/tests/e2e/agents.py" codex
