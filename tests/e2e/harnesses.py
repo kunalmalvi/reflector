@@ -333,7 +333,8 @@ def test(name, binary):
               if "--platform" in p.read_text(errors="replace")
               and "conversations" not in p.parts  # OpenHands logs each hook command it ran
               and p.name != "shell-hooks-allowlist.json" and "cache" not in p.parts
-              and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")]
+              and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")
+              and "node_modules" not in p.parts]  # packages the harness installs for itself
     checks["reflector uninstall leaves nothing behind"] = uninstalled.returncode == 0 and not left and not shared
 
     if not all(checks.values()):
@@ -344,6 +345,8 @@ def test(name, binary):
         for conversation in requests[-2:]:
             print("request turns:", [(kind, " ".join(s)[:300]) for kind, s in conversation.turns[-6:]])
         print("tools offered:", [n for n, _ in requests[0].tools] if requests else None)
+    if failures[0] and not requests:  # is it the agent, on this machine, whatever is installed?
+        print("without Reflector:", agent.say(LEARN, first=True) or "the agent runs")
     return checks
 
 
