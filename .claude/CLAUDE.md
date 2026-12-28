@@ -1,6 +1,6 @@
 # CLAUDE.md: developer guide
 
-One repository serves as both a Claude Code plugin and a Codex plugin. Both share the program (`src/`), the skill (`skills/`) and the icons (`assets/`). Each platform has its own manifest and its own hooks file.
+One repository serves as a Claude Code plugin, a Codex plugin and, through `reflector install`, the integration for other harnesses. They share the program (`src/`), the skill (`skills/`) and the icons (`assets/`). Each platform has its own manifest and its own hooks file.
 
 ## Architecture
 
@@ -26,6 +26,10 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `cli/` | `run()` returns an exit code and text and never prints. The prompt hook reuses it. |
 | `sync.rs`, `packs.rs`, `analytics.rs` | Managed block in `CLAUDE.md` / `AGENTS.md`, rule import, `verify`, `audit`; starter rule packs; per-project rollup |
 | `selftest.rs` | `reflector selftest`: a scripted session through the real handlers |
+| `harness.rs` | One `Harness` entry per supported harness. Turns its payloads into Claude Code's shapes, moves text to an event that can deliver it, and writes answers in its protocol. |
+| `install.rs` | `reflector install` / `uninstall` / `harnesses`: each harness's configuration files. `plugins/` holds the JavaScript and TypeScript plugins it writes. |
+
+To add a harness: add the entry in `harness.rs` and its files in `install.rs`, record real payloads in `tests/harness.rs`, add it to `tests/e2e/harnesses.py` and `.github/workflows/harnesses.yml`.
 
 ### Hook events
 

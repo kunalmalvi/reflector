@@ -56,6 +56,14 @@ jobs:
             os: ubuntu-latest
             install: >-
               release JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-linux-amd64.zip 'junie-app/bin/junie' junie
+          - name: junie
+            os: macos-15-intel
+            install: >-
+              release JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-macos-amd64.zip 'MacOS/junie' junie
+          - name: junie
+            os: windows-latest
+            install: >-
+              release JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-windows-amd64.zip 'junie.exe' junie.exe
           - name: goose
             os: ubuntu-latest
             install: >-

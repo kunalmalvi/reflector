@@ -330,7 +330,7 @@ def test(name, binary):
             and ".local" not in p.parts and not p.name.endswith(".reflector-backup")]
     # Hermes keeps its own record of the commands the user approved.
     shared = [p for p in [*agent.home.rglob("*.json"), *agent.home.rglob("config.yaml")]
-              if "--platform " in p.read_text(errors="replace")
+              if "--platform" in p.read_text(errors="replace")
               and "conversations" not in p.parts  # OpenHands logs each hook command it ran
               and p.name != "shell-hooks-allowlist.json" and "cache" not in p.parts
               and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")]

@@ -1,6 +1,6 @@
 # Reflector
 
-A Claude Code and Codex plugin that makes the agent learn from mistakes it repeats within a session.
+A plugin for AI coding harnesses that makes the agent learn from mistakes it repeats within a session. It works with Claude Code, Codex, Gemini CLI, Copilot, OpenCode, Cline, OpenClaw and [many more](#supported-harnesses). It is not a standalone tool: the harness runs it through hooks, and the harness's own model writes the rules.
 
 Hooks watch for failed tool calls, failing builds and tests, and user corrections ("no, that's wrong", "I already told you", "still failing"). When the same mistake happens 3 times, the agent is asked to write one specific rule:
 
@@ -28,7 +28,47 @@ always Read the file first and copy old_string from that output because edits fr
 with 'String to replace not found'."
 ```
 
-By default, rules apply only to the current conversation. With [project memory](#project-memory-opt-in) turned on, rules that proved themselves carry over to later sessions in the same project. Reflector is a single native program written in Rust. It needs no network access, no API key and no language runtime.
+By default, rules apply only to the current conversation. With [project memory](#project-memory-opt-in) turned on, rules that proved themselves carry over to later sessions in the same project. Reflector is a single native program written in Rust. It needs no network access, no API key and no language runtime of its own.
+
+## Supported harnesses
+
+Claude Code and Codex install Reflector as a plugin. For every other harness, one command wires it in (see [Other harnesses](#other-harnesses)).
+
+**Tested with the real CLI.** CI installs Reflector, drives the harness through a failing task against a scripted model, and checks that a rule is requested, saved and applied, then uninstalls.
+
+| Harness | Name | What differs |
+|---|---|---|
+| Claude Code | plugin | |
+| Codex CLI | plugin | |
+| Gemini CLI | `gemini` | A rule reminder arrives just after the matching call. |
+| Antigravity CLI | `antigravity` | A reminder arrives just after the call. No "rule saved" messages. |
+| GitHub Copilot CLI | `copilot` | |
+| Qwen Code | `qwen` | |
+| JetBrains Junie CLI | `junie` | Only rules written in the final answer are read. |
+| Goose | `goose` | Goose takes text only from a refused call or a held turn, so a reminder refuses the call once. |
+| Crush | `crush` | No corrections from your messages, and a turn cannot be held to ask again. |
+| OpenCode 1 and 2 | `opencode` | |
+| Kilo Code | `kilo` | |
+| Pi | `pi` | |
+| OpenClaw | `openclaw` | After a shell command OpenClaw gives no extra turn, so a missing rule is asked for with your next prompt. |
+| Cline CLI | `cline` | |
+| DeepSeek Harness | `deepseek` | |
+| Grok Build | `grok` | Grok ignores text at session start and prompt time, so rules arrive with tool results. |
+| OpenHands | `openhands` | Context arrives with prompts. A reminder refuses the call once. |
+| Hermes Agent | `hermes` | As OpenHands. A rule request may arrive with your next prompt. Approve the hooks when Hermes asks. |
+
+**Built from the vendor's documentation, not run.** These need a paid account, so nothing here has been tried against the real product. Treat them as beta.
+
+| Harness | Name | Known limits |
+|---|---|---|
+| Cursor | `cursor` | No text can be added with a prompt or before a tool call. |
+| Devin CLI and Devin Desktop (formerly Windsurf) | `devin` | Failed file reads and edits are not reported. |
+| Kiro | `kiro` | CLI engine V3. The IDE reads hooks only from the project, so copy the file there. |
+| Augment (Auggie) | `augment` | A turn cannot be held, and text arrives only after tool calls. |
+| Amp | `amp` | Text for a call arrives with its result. |
+| Factory Droid | `droid` | **Droid reports no failed calls**, so only your corrections are learned from. |
+
+Aider, Zed and Warp have no hooks, so Reflector cannot run in them.
 
 ## How it works
 
@@ -89,6 +129,20 @@ codex plugin add reflector@reflector
 ```
 
 Start a new session, open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks without any message. Then type `/reflector doctor` as a prompt to confirm that the hooks are running, and `/reflector selftest codex` to check the full flow.
+
+### Other harnesses
+
+Get the repository (it contains the prebuilt program), then name the harness:
+
+```bash
+git clone https://github.com/kunalmalvi/reflector
+reflector/dist/reflector harnesses          # what is on this machine
+reflector/dist/reflector install gemini     # one harness, or: install all
+```
+
+On Windows, run `reflector\dist\reflector.exe` instead. Restart the harness afterwards.
+
+`install` copies the program to `~/.reflector/bin` and adds its hooks or plugin to the harness's own configuration. Your settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. `reflector uninstall <harness>` removes only what was added. To update, pull and run `install` again.
 
 ### Upgrading from 0.x
 

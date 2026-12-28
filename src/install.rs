@@ -351,7 +351,7 @@ fn read_settings(path: &Path) -> io::Result<Value> {
 
 fn is_ours(entry: &Value) -> bool {
     let text = entry.to_string();
-    text.contains("reflector") && text.contains(" hook ") && text.contains("--platform ")
+    text.contains("reflector") && text.contains("hook") && text.contains("--platform")
 }
 
 fn settings_are_ours(settings: &Value) -> bool {
@@ -467,6 +467,21 @@ fn nested(
     Ok(json!({ "hooks": hooks }))
 }
 
+/// The hooks of a harness that starts a program with a list of arguments, without a shell.
+fn direct(binary: &Path, name: &str, events: &[(&str, &str)], timeout: u64) -> Value {
+    let mut hooks = Map::new();
+    for (event, hook) in events {
+        let entry = json!({
+            "type": "command",
+            "command": binary.to_string_lossy(),
+            "args": ["hook", hook, "--platform", name],
+            "timeout": timeout,
+        });
+        hooks.insert((*event).to_owned(), json!([{ "hooks": [entry] }]));
+    }
+    json!({ "hooks": hooks })
+}
+
 const CLAUDE_EVENTS: &[(&str, &str)] = &[
     ("SessionStart", "session-start"),
     ("UserPromptSubmit", "user-prompt"),
@@ -548,10 +563,8 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             )]
         }
         "qwen" => vec![
-            Change::Shared(
-                dir.join("settings.json"),
-                nested(places, Shell::Cmd, binary, name, CLAUDE_EVENTS, 10)?,
-            ),
+            // Qwen starts the program itself when given `args`, so Windows quoting cannot get in the way.
+            Change::Shared(dir.join("settings.json"), direct(binary, name, CLAUDE_EVENTS, 10)),
             Change::Own(
                 dir.join("commands").join("reflector.md"),
                 format!("---\ndescription: {ABOUT}\n---\n/reflector {{{{args}}}}\n"),
@@ -1169,8 +1182,13 @@ fn installed(places: &Places, name: &str) -> bool {
     changes(places, name, &places.binary()).is_ok_and(|changes| {
         changes.iter().any(|change| match change {
             Change::Own(path, _) => path.exists(),
-            Change::Shared(path, _) => fs::read_to_string(path)
-                .is_ok_and(|text| text.contains(&format!("--platform {name}")) && text.contains("reflector")),
+            // The flag and name are one string in a shell command, two in a list of arguments.
+            Change::Shared(path, _) => fs::read_to_string(path).is_ok_and(|text| {
+                let squeezed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                text.contains("reflector")
+                    && (squeezed.contains(&format!("--platform{name}"))
+                        || squeezed.contains(&format!("--platform\",\"{name}\"")))
+            }),
         })
     })
 }

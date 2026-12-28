@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHELL_TOOLS = ("Bash", "PowerShell", "bash", "powershell", "shell", "exec_command", "shell_command",
                "local_shell", "run_shell_command", "run_command", "run_terminal_command", "execute_bash",
-               "execute_command", "terminal", "Execute", "exec", "run_commands")
+               "execute_command", "terminal", "Execute", "exec", "run_commands", "pwsh")
 COMMAND_ARGS = ("command", "cmd", "CommandLine", "commands")
 
 
