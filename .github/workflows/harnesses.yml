@@ -1,0 +1,99 @@
+name: Harnesses
+
+# `reflector install <harness>` against every harness's real CLI, with a scripted model in place of
+# the API. Versions are pinned; raise them here and the run shows what a new release changed.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/harnesses.yml
+      - src/**
+      - plugins/**
+      - tests/e2e/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harnesses-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gemini
+            install: npm install --global @google/gemini-cli@0.74.1
+          - name: antigravity
+            install: >-
+              fetch google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz |
+              tar xz -C "$TOOLS" && ln -s "$TOOLS/antigravity" "$BIN/agy"
+          - name: copilot
+            install: npm install --global @github/copilot@1.0.129
+          - name: qwen
+            install: npm install --global @qwen-code/qwen-code@0.33.1
+          - name: junie
+            install: >-
+              fetch JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-linux-amd64.zip > "$TOOLS/junie.zip" &&
+              unzip -q "$TOOLS/junie.zip" -d "$TOOLS" && ln -s "$TOOLS/junie-app/bin/junie" "$BIN/junie"
+          - name: goose
+            install: >-
+              fetch aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.bz2 |
+              tar xj -C "$TOOLS" && ln -s "$TOOLS/goose" "$BIN/goose"
+          - name: crush
+            install: >-
+              fetch charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Linux_x86_64.tar.gz |
+              tar xz -C "$TOOLS" && ln -s "$TOOLS/crush_1.2.1_Linux_x86_64/crush" "$BIN/crush"
+          - name: opencode
+            install: >-
+              fetch anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz | tar xz -C "$BIN"
+          - name: opencode1
+            install: >-
+              fetch anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64.tar.gz | tar xz -C "$BIN"
+          - name: kilo
+            install: >-
+              fetch Kilo-Org/kilocode/releases/download/v7.11.3/kilo-linux-x64.tar.gz |
+              tar xz -C "$TOOLS" && ln -s "$TOOLS/kilo" "$BIN/kilo"
+          - name: pi
+            install: >-
+              fetch earendil-works/pi/releases/download/v1.12.0/pi-linux-x64.tar.gz |
+              tar xz -C "$TOOLS" && ln -s "$TOOLS/pi/pi" "$BIN/pi"
+          - name: openclaw
+            install: npm install --global openclaw@2026.12.21
+          - name: cline
+            install: npm install --global cline@3.0.77
+          - name: deepseek
+            install: npm install --global @deepseek-ai/dsh@0.4.0-rc.1
+          - name: grok
+            install: curl -fsSL https://x.ai/cli/install.sh | bash
+          - name: hermes
+            install: >-
+              curl -fsSL https://hermesagent.com/install.sh |
+              bash -s -- --skip-setup --no-gateway-service --skip-browser --skip-computer-use --branch v1.1.2
+          - name: openhands
+            install: >-
+              fetch OpenHands/OpenHands-CLI/releases/download/1.16.0/openhands-linux-x86_64 > "$BIN/openhands" &&
+              chmod +x "$BIN/openhands"
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Reflector
+        run: cargo build --release --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install ${{ matrix.name }}
+        run: |
+          fetch() { curl -fsSL --retry 3 "https://github.com/$1"; }
+          export TOOLS="$RUNNER_TEMP/tools" BIN="$HOME/.local/bin"
+          mkdir -p "$TOOLS" "$BIN"
+          echo "$BIN" >> "$GITHUB_PATH"
+          echo "$HOME/.grok/bin" >> "$GITHUB_PATH"
+          export PATH="$BIN:$PATH"
+          ${{ matrix.install }}
+      - name: Install, use and uninstall Reflector
+        run: E2E_REFLECTOR="$PWD/target/release/reflector" python3 tests/e2e/harnesses.py ${{ matrix.name }}
