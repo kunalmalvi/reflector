@@ -71,6 +71,17 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
                 None => Output::usage("Usage: preflight <warn|block|off>"),
             },
         },
+        "smart" => match cmd.arg(0) {
+            "" => Output::ok(format!(
+                "Smart learning: {}",
+                if store.load_config().smart { "on" } else { "off" }
+            )),
+            value @ ("on" | "off") => {
+                store.save_config(vec![("smart", json!(value == "on"))])?;
+                Output::ok(format!("Smart learning {value} (global)."))
+            }
+            _ => Output::usage("Usage: smart <on|off>"),
+        },
         "stale-guard" => match cmd.arg(0) {
             "" => Output::ok(format!(
                 "Stale-edit guard: {}",

@@ -19,14 +19,24 @@ use crate::engine::messages::{
     build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
 };
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, mark_injected, note_applied, pattern_index, pending_patterns,
-    propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, Event,
-    RuleSource,
+    active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, note_applied, pattern_index,
+    pending_patterns, propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call,
+    rules_relevant_to_prompt, Event, RuleSource,
 };
 use crate::memory::{load_into_session, sync_session};
 use crate::rules::{live, parse_rule};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, split_args, take_chars, truncate};
+
+/// The note shown to the user for rules learned from fixes.
+fn announce(learned: &[String]) -> Map<String, Value> {
+    let mut out = Map::new();
+    if !learned.is_empty() {
+        let message = format!("Reflector: {}", learned.join(" | "));
+        out.insert("systemMessage".to_owned(), Value::String(message));
+    }
+    out
+}
 
 const FULL_REFRESH_TURNS: i64 = 20;
 /// Claude Code caps injected context at 10,000 characters; stay well under it.
@@ -234,14 +244,17 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
         }
     }
 
-    let text = hook.update(|state| on_prompt(hook, state, prompt))?;
+    let (text, learned) = hook.update(|state| on_prompt(hook, state, prompt))?;
     hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
-    Ok(context("UserPromptSubmit", &text, Map::new()))
+    Ok(context("UserPromptSubmit", &text, announce(&learned)))
 }
 
-fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> String {
+/// The text for the model, and the rules learned because the last turn's retries held.
+fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<String>) {
     let cfg = hook.settings(state);
-    confirm_attempts(state, |_, _| true); // a new prompt means the previous turn's retries did not fail
+    // A new prompt means the previous turn's retries did not fail.
+    let fixed = confirm_attempts(state, |_, _| true);
+    let learned = learn_from_fixes(state, &fixed, &cfg);
     let reply_before = if state.last_reply.turn == state.clock.turn {
         state.last_reply.excerpt.clone()
     } else {
@@ -347,7 +360,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> String {
         }
     }
     parts.retain(|p| !p.is_empty());
-    parts.join("\n\n")
+    (parts.join("\n\n"), learned)
 }
 
 // ---------------------------------------------------------------- PreToolUse
@@ -359,7 +372,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
     let tool = hook.text("tool_name");
     let tool_input = hook.input.get("tool_input").unwrap_or(&Value::Null);
     let id = hook.text("tool_use_id");
-    let (text, blocked) = hook.update(|state| {
+    let (text, blocked, learned) = hook.update(|state| {
         state.clock.tool_calls += 1;
         let targets = call_targets(tool, tool_input);
         let command = if targets.command.is_empty() {
@@ -368,13 +381,14 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             truncate(&one_line(&redact(&targets.command)), 200)
         };
         let hash = hash_input(tool, tool_input);
-        note_call(state, id, &targets, &summarize_call(tool, tool_input), &command, &hash);
+        let fixed = note_call(state, id, &targets, &summarize_call(tool, tool_input), &command, &hash);
         if targets.reads {
             note_file_read(state, &targets.files);
         } else {
             note_shell_read(state, &targets.command);
         }
         let cfg = hook.settings(state);
+        let learned = learn_from_fixes(state, &fixed, &cfg);
         let mut parts = Vec::new();
         let mut blocked = false;
         let guard = preflight_check(state, &hash_input(tool, tool_input), &cfg)
@@ -404,7 +418,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 ));
             }
         }
-        (parts.join("\n\n"), blocked)
+        (parts.join("\n\n"), blocked, learned)
     })?;
     if blocked {
         let reason = format!(
@@ -418,7 +432,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             }
         })));
     }
-    Ok(context("PreToolUse", &text, Map::new()))
+    Ok(context("PreToolUse", &text, announce(&learned)))
 }
 
 // ---------------------------------------------------------------- PostToolUse / PostToolUseFailure
@@ -434,10 +448,13 @@ fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 hook.input.get("tool_input").unwrap_or(&Value::Null),
             );
             if state.failed_calls.contains_key(&hash) || state.attempts.iter().any(|a| !id.is_empty() && a.id == id) {
-                hook.update(|state| {
-                    confirm_attempts(state, |_, a| !id.is_empty() && a.id == id);
+                let learned = hook.update(|state| {
+                    let fixed = confirm_attempts(state, |_, a| !id.is_empty() && a.id == id);
+                    let cfg = hook.settings(state);
                     state.failed_calls.remove(&hash);
+                    learn_from_fixes(state, &fixed, &cfg)
                 })?;
+                return Ok(context("PostToolUse", "", announce(&learned)));
             }
         }
         return Ok(None);
@@ -747,7 +764,7 @@ fn stop(hook: &Hook) -> io::Result<Option<Value>> {
 fn on_stop(hook: &Hook, state: &mut State, said: &[String], already_continued: bool) -> Option<Value> {
     let cfg = hook.settings(state);
     let turn = state.clock.turn;
-    confirm_attempts(state, |_, _| true);
+    let fixed = confirm_attempts(state, |_, _| true);
     let reply = turn_reply(state, said);
     let opening = said.first().map_or("", String::as_str);
     let message = said.last().map_or("", String::as_str);
@@ -760,6 +777,8 @@ fn on_stop(hook: &Hook, state: &mut State, said: &[String], already_continued: b
     state.last_reply.turn = turn;
     state.last_reply.excerpt = truncate(&one_line(&redact(&plain)), 200);
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
+    // After the reply, so that a rule the model wrote itself wins over one drawn from the fix.
+    saved.extend(learn_from_fixes(state, &fixed, &cfg));
 
     // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
     if !already_continued && state.last_prompt.turn == turn && !state.last_prompt.detected {

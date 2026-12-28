@@ -1,6 +1,6 @@
 ---
 description: Show or manage the rules Reflector learned in this session (status, list, stats, log, remove, approve, mode, ...)
-argument-hint: "[status|list|stats|log|add|remove|approve|reject|revise|dismiss|mode|threshold|export|clear|doctor|help] [args]"
+argument-hint: "[status|list|stats|log|add|remove|approve|reject|revise|dismiss|mode|threshold|smart|export|clear|doctor|help] [args]"
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/dist/reflector:*), Bash("${CLAUDE_PLUGIN_ROOT}/dist/reflector":*)
 ---
 

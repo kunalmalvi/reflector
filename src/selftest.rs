@@ -93,17 +93,11 @@ fn script<'a>(platform: &str, store: &Store, cwd: &str, results: &mut Vec<(&'a s
     pre("b", "Bash", pytest.clone())?;
     let second = fail("b", "Bash", pytest.clone(), missing)?;
     check(
-        "early warning on the 2nd occurrence",
-        second.contains("Same mistake 2 times") || second.contains("exact call"),
-    );
-    pre("c", "Bash", pytest.clone())?;
-    let third = fail("c", "Bash", pytest.clone(), missing)?;
-    check(
-        "rule requested on the 3rd occurrence",
-        third.contains("Repeated mistake: pattern p1"),
+        "a command that cannot work as run needs no third try",
+        second.contains("Repeated mistake: pattern p1"),
     );
     let stopped = stop(
-        "I noticed I made this mistake 3 times. Adding rule [p1]: \"When running `pytest` in this repo, always run it from the backend directory because running it from the root fails with ModuleNotFoundError.\"",
+        "Adding rule [p1]: \"When running `pytest` in this repo, always run it from the backend directory because running it from the root fails with ModuleNotFoundError.\"",
         false,
     )?;
     let saved = stopped.as_ref().and_then(|o| o["systemMessage"].as_str()).unwrap_or("");
@@ -179,6 +173,21 @@ fn script<'a>(platform: &str, store: &Store, cwd: &str, results: &mut Vec<(&'a s
     check(
         "thrash breaker intervenes on consecutive tool failures",
         thrash.contains("Thrash breaker"),
+    );
+
+    let other = |name: &str, extra: Value| run_hook(store, name, &base("selftest-fix", extra), platform);
+    other("user-prompt", json!({ "prompt": "run the tests" }))?;
+    let call = |id: &str, command: &str| json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": command } });
+    let mut failed = call("x", "npm test");
+    failed["hook_event_name"] = json!(if codex { "PostToolUse" } else { "PostToolUseFailure" });
+    failed[if codex { "tool_response" } else { "error" }] = json!("Error: no test files found in this directory");
+    other("pre-tool", call("x", "npm test"))?;
+    other("post-tool", failed)?;
+    other("pre-tool", call("y", "cd web && npm test"))?;
+    let learned = other("stop", json!({ "last_assistant_message": "All tests pass." }))?;
+    check(
+        "a fix that worked becomes a rule after one failure",
+        learned.is_some_and(|o| o.to_string().contains("learned r1")),
     );
 
     let mut remembering = store.clone();

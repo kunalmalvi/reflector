@@ -148,6 +148,8 @@ record!(
         worked_command: String,
         between: Vec<String>,
         turn: i64,
+        // No file was changed between the failure and the success.
+        clean: bool,
     }
 );
 
@@ -403,6 +405,8 @@ pub struct Config {
     pub mode: Mode,
     /// Occurrences of the same pattern before a rule is requested.
     pub threshold: i64,
+    /// Learn sooner when the evidence is strong, and directly from a proven fix.
+    pub smart: bool,
     pub track: BTreeMap<String, bool>,
     /// Per-type overrides of `threshold`.
     pub thresholds: BTreeMap<String, i64>,
@@ -425,6 +429,7 @@ impl Default for Config {
         Config {
             mode: Mode::Auto,
             threshold: 3,
+            smart: true,
             track: MistakeType::ALL.iter().map(|t| (t.as_str().to_owned(), true)).collect(),
             thresholds: BTreeMap::new(),
             reminders: true,
@@ -459,7 +464,7 @@ impl Config {
             stale_edit_guard,
             thrash_threshold
         );
-        read!(max_rules, ttl_hours, memory, memory_max, memory_ttl_days);
+        read!(max_rules, ttl_hours, memory, memory_max, memory_ttl_days, smart);
         if let Some(track) = stored.get("track").and_then(BTreeMap::<String, bool>::decode) {
             cfg.track.extend(track);
         }
@@ -479,7 +484,7 @@ impl Config {
         write!(
             thrash_threshold,
             max_rules,
-            ttl_hours, memory, memory_max, memory_ttl_days
+            ttl_hours, memory, memory_max, memory_ttl_days, smart
         );
         Value::Object(map)
     }

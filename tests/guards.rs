@@ -312,6 +312,7 @@ fn the_most_specific_rules_come_first() {
 #[test]
 fn drafts_cover_environment_and_directory_fixes() {
     let env = Env::new();
+    env.store.save_config(vec![("smart", json!(false))]).unwrap();
     let s = env.session("s1");
     s.prompt("Run tests");
     s.fail_call(
@@ -335,7 +336,7 @@ fn drafts_cover_environment_and_directory_fixes() {
         .contains("NODE_ENV=test"));
     assert!(draft_rule(&state, &state.patterns[1])
         .unwrap()
-        .contains("cd backend && pytest -q"));
+        .contains("run it from the `backend` directory"));
 }
 
 #[test]

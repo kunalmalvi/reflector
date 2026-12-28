@@ -141,6 +141,7 @@ fn a_rule_that_keeps_failing_is_revised() {
 #[test]
 fn learns_what_fixed_a_failure_and_drafts_a_rule() {
     let env = Env::new();
+    env.store.save_config(vec![("smart", json!(false))]).unwrap();
     let s = env.session("s1");
     s.prompt("run tests");
     s.fail_call("Bash", json!({ "command": "pytest -q" }), MISSING_MODULE);
@@ -164,7 +165,7 @@ fn learns_what_fixed_a_failure_and_drafts_a_rule() {
     );
     assert!(request.contains("What worked after an earlier failure: Bash: cd backend && pytest -q"));
     assert!(
-        request.contains("When running `pytest`, always use `cd backend && pytest -q` instead of `pytest -q`"),
+        request.contains("When running `pytest`, always run it from the `backend` directory"),
         "{request}"
     );
 }

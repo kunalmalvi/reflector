@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0
+
+### Changed
+
+- Reflector learns as soon as the evidence allows instead of always waiting for three occurrences:
+  - A fix that worked with no file changed (the same command from another directory, or a replacement for a missing program) becomes a rule after one failure. Reflector writes it itself, without asking the model.
+  - A correction that says how things are done ("never use npm here") asks for a rule at once.
+  - A command that cannot work as run (missing program, unknown option, missing module, permission, port in use, dependency conflict), an identical retry, or "I already told you" asks on the second occurrence.
+  - Everything else still waits for the threshold, 3 by default.
+- The rule request is shorter, and rules that come from a `cd` fix say which directory to run from.
+- `/reflector smart off` restores a single fixed threshold.
+
 ## 1.1.0
 
 ### Added

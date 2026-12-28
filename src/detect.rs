@@ -36,6 +36,8 @@ pub struct Detection {
     // Corrections.
     pub score: f64,
     pub repeat: bool,
+    /// The user said how it is to be done from now on.
+    pub instruction: bool,
     pub ordinal: i64,
     /// What the agent said just before the correction.
     pub context: String,
@@ -831,6 +833,12 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
         2.0,
         r"(?:^|[.!?;:\n]\s*)now (?:nothing\b|[^.?!\n]{1,40}\b(?:won't|doesn't|can't|cannot)\b)|\b(?:opens|fires|sends|shows|renders|submits|appears|runs|loads) twice now\b",
     ));
+    // A standing instruction, complaint or not. Feature requests ("never cache this") are left alone.
+    all.push(signal(
+        Recall,
+        2.0,
+        r"(?:^|[.!?;:]\s*)from now on\b|^\s*(?:use|run|do|put|write|commit|name|keep)\b.{0,60}\bfrom now on\b|^\s*(?:(?:ok|okay|and|also)[,. ]+)?(?:please (?:always|never) |we (?:always|never) (?:use|run|write|put|commit|push|name|keep) |remember to )",
+    ));
     all.push(Signal {
         raw: true,
         ..signal(Code, 2.0, r"(?m)Traceback \(most recent call last\)|^\s*[A-Z](?-u:\w)*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at|Uncaught (?-u:\w)*Error")
@@ -931,7 +939,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     }
     let total: f64 = scores.iter().sum();
     let repeat = ordinal > 0
-        || re!(r"(?-u:\b)(again|still|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly)(?-u:\b)")
+        || re!(r"(?-u:\b)(again|still|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly|(already|just) (told|said|asked|mentioned|explained))(?-u:\b)")
             .is_match(head);
     let score = total + if repeat && total > 0.0 { 1.0 } else { 0.0 };
     if score < 2.0 {
@@ -967,6 +975,9 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         score,
         signals,
         repeat,
+        instruction: has(re!(
+            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never|only) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
+        )),
         ordinal,
         keywords: tokenize(&stripped, 12),
         ..correction(prompt)

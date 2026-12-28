@@ -1,10 +1,10 @@
 [package]
 name = "reflector"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
-description = "A plugin for AI coding harnesses: the agent learns from its own repeated mistakes."
+description = "Self-learning guardrails for AI coding agents."
 repository = "https://github.com/kunalmalvi/reflector"
 publish = false
 

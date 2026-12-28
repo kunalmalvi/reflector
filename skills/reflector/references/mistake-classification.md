@@ -129,3 +129,16 @@ A match links the pattern to that rule and counts as a recurrence, so your own r
 - If the rule is removed or rejected, the pattern goes back to `tracking` with a count of 0.
 - If the pattern happens again while the rule is active, the rule's `recurrences` count goes up. At 2 recurrences, you are asked for a revision.
 - `dismissed` patterns are kept so that similar events stay silent.
+
+## When a rule is created
+
+How many occurrences are needed depends on how strong the evidence is. The threshold is 3 unless you change it.
+
+| Evidence | Rule created |
+|---|---|
+| A retry worked with no file changed: the same command after `cd <dir> &&`, or another program in place of a missing one | After 1 failure, written by Reflector from the fix |
+| A correction that says how it is done ("never …", "from now on …", "we always …") | Asked for at once |
+| A shell command that cannot work as run (missing program, unknown option, missing module, permission, port in use, dependency conflict), an identical retry with nothing changed, or "I already told you" | On occurrence 2 (threshold minus 1) |
+| Anything else, such as failing tests or failed edits | At the threshold |
+
+`smart off` uses the threshold for everything and writes no rule on its own.

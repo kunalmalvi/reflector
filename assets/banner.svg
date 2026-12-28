@@ -1,23 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="Reflector: your coding agent learns from its own mistakes">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="Reflector: self-learning guardrails for AI coding agents">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0F1024"/>
-      <stop offset="100%" stop-color="#241B4D"/>
+      <stop offset="0%" stop-color="#0B0D17"/>
+      <stop offset="100%" stop-color="#151330"/>
     </linearGradient>
-    <linearGradient id="brand" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mark" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#6366F1"/>
       <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
   </defs>
-  <rect width="1280" height="420" rx="28" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="1279" height="359" rx="20" fill="url(#bg)" stroke="#2A2F4C"/>
 
-  <g transform="translate(72 82) scale(0.25)">
-    <rect width="512" height="512" rx="96" fill="url(#brand)"/>
+  <g transform="translate(72 64) scale(0.15625)">
+    <rect width="512" height="512" rx="112" fill="url(#mark)"/>
     <g fill="#fff">
-      <circle cx="180" cy="180" r="48"/>
-      <circle cx="332" cy="180" r="48"/>
-      <circle cx="180" cy="332" r="48"/>
-      <circle cx="332" cy="332" r="48"/>
+      <circle cx="180" cy="180" r="44"/>
+      <circle cx="332" cy="180" r="44"/>
+      <circle cx="180" cy="332" r="44"/>
+      <circle cx="332" cy="332" r="44"/>
     </g>
     <g stroke="#fff" stroke-width="24" fill="none" stroke-linecap="round">
       <path d="M180 180 L256 256 L332 180"/>
@@ -26,26 +26,27 @@
   </g>
 
   <g font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
-    <text x="232" y="150" font-size="78" font-weight="700" fill="#FFFFFF">Reflector</text>
-    <text x="234" y="196" font-size="29" fill="#C7C9FF">Your coding agent learns from its own mistakes.</text>
+    <text x="176" y="119" font-size="54" font-weight="650" letter-spacing="-0.5" fill="#F5F6FF">Reflector</text>
+    <text x="72" y="194" font-size="30" fill="#C9CCE8">Self-learning guardrails for AI coding agents.</text>
+
+    <line x1="72" y1="232" x2="1208" y2="232" stroke="#2A2F4C"/>
+
+    <g font-size="21">
+      <text x="72" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">OBSERVE</text>
+      <text x="72" y="305" fill="#E4E6F7">Failed calls and your corrections</text>
+
+      <text x="480" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">LEARN</text>
+      <text x="480" y="305" fill="#E4E6F7">A validated rule, once proven</text>
+
+      <text x="868" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">PREVENT</text>
+      <text x="868" y="305" fill="#E4E6F7">A reminder before the next time</text>
+    </g>
+
+    <g stroke="#4B4F7A" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M428 285 l10 9 l-10 9"/>
+      <path d="M818 285 l10 9 l-10 9"/>
+    </g>
+
+    <text x="1208" y="119" text-anchor="end" font-size="17" fill="#8E93B8">24 harnesses  ·  runs locally  ·  no API key  ·  MIT</text>
   </g>
-
-  <g font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="23">
-    <rect x="72" y="248" width="300" height="104" rx="16" fill="#FFFFFF" fill-opacity="0.07"/>
-    <path d="M96 267 l14 14 M110 267 l-14 14" stroke="#FF8A8A" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <text x="126" y="282" fill="#FF8A8A">pytest -q</text>
-    <path d="M96 295 l14 14 M110 295 l-14 14" stroke="#FF8A8A" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <text x="126" y="310" fill="#FF8A8A">pytest -q</text>
-    <path d="M96 323 l14 14 M110 323 l-14 14" stroke="#FF8A8A" stroke-width="4" stroke-linecap="round" fill="none"/>
-    <text x="126" y="338" fill="#FF8A8A">pytest -q</text>
-    <text x="272" y="310" fill="#FFC46B">3 times</text>
-
-    <path d="M396 300 H452 M436 286 L452 300 L436 314" stroke="#8B5CF6" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <rect x="478" y="248" width="730" height="104" rx="16" fill="url(#brand)" fill-opacity="0.28" stroke="#8B5CF6" stroke-width="2"/>
-    <text x="504" y="290" fill="#FFFFFF">r1  When running pytest here, always run it</text>
-    <text x="504" y="328" fill="#FFFFFF">    from backend/ because imports fail at root.</text>
-  </g>
-
-  <text x="72" y="394" font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="21" fill="#9EA1D6">24 AI coding harnesses  ·  runs on your machine  ·  no API key  ·  MIT</text>
 </svg>

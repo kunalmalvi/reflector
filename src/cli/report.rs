@@ -32,7 +32,11 @@ pub(super) fn rule_line(state: &State, r: &Rule) -> String {
         bits.push(format!("kept for project as {k}"));
     }
     bits.push(format!("applied {}x", r.applied));
-    bits.push(format!("recurred {}x in {since} tool calls since added", r.recurrences));
+    let s = plural(since.try_into().unwrap_or(0));
+    bits.push(format!(
+        "recurred {}x in {since} tool call{s} since added",
+        r.recurrences
+    ));
     if r.needs_revision {
         bits.push("NEEDS REVISION".to_owned());
     }
@@ -258,7 +262,8 @@ pub(super) fn report(state: &State, cfg: &Config) -> String {
     ];
     if failed > 0 {
         let share = crate::analytics::percent(failed as i64, state.clock.tool_calls.max(1)).unwrap_or(0);
-        out.push(format!("{failed} tool calls failed ({share}% of all calls)."));
+        let s = plural(failed);
+        out.push(format!("{failed} tool call{s} failed ({share}% of all calls)."));
     }
     if state.thrash_alerts > 0 {
         out.push(format!(
@@ -359,7 +364,7 @@ pub(super) fn report(state: &State, cfg: &Config) -> String {
     if keep.is_empty() {
         out.push("None yet.".to_owned());
     } else {
-        out.push("These rules stopped a repeated mistake. To keep them beyond this session, add them to CLAUDE.md or AGENTS.md (`/reflector export --proven`).".to_owned());
+        out.push("These rules stopped their mistake. To keep them beyond this session, add them to CLAUDE.md or AGENTS.md (`/reflector export --proven`).".to_owned());
         out.push(String::new());
         out.extend(keep.iter().map(|r| format!("- {}", r.text)));
     }
