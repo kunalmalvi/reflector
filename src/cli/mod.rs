@@ -7,6 +7,7 @@ mod session;
 
 use std::io;
 
+use crate::install::{self, Places};
 use crate::state::{Meta, MistakeType, Store};
 use crate::VERSION;
 
@@ -156,6 +157,11 @@ pub fn help() -> String {
 
 Usage: reflector <command> [args] [--session <id>] [--json]
 
+Harnesses
+  harnesses                   Which AI coding harnesses are on this machine, and where Reflector is
+  install <harness|all>       Add Reflector to a harness (gemini, copilot, qwen, opencode, pi, ...)
+  uninstall <harness|all>     Remove it again, leaving your other settings
+
 Viewing
   status                      Overview: mode, counts, rules, patterns close to the threshold (default)
   list [--all]                Active and proposed rules (--all adds removed and retired ones)
@@ -216,6 +222,10 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
     match cmd.name.as_str() {
         "help" | "-h" | "--help" => return Ok(Output::ok(help())),
         "version" | "--version" => return Ok(Output::ok(VERSION)),
+        verb @ ("install" | "uninstall" | "harnesses") => {
+            let (ok, out) = install::command_line(&Places::from_env(), &install::this_binary()?, verb, &cmd.args);
+            return Ok(if ok { Output::ok(out) } else { Output::failed(out) });
+        }
         _ => {}
     }
     if let Some(output) = project::run(&cmd)? {

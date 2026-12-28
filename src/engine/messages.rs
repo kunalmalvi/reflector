@@ -227,7 +227,14 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
         lines.push("Existing rules (do not contradict or duplicate):".to_owned());
         lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
     }
-    lines.push("Put this line in your reply, on its own line, so Reflector can save it when the turn ends:".to_owned());
+    let place = if crate::harness::get(&state.platform).whole_turn {
+        "your reply"
+    } else {
+        "the final message of your turn"
+    };
+    lines.push(format!(
+        "Put this line in {place}, on its own line, so Reflector can save it when the turn ends:"
+    ));
     lines.push(format!(
         "  I noticed I made this mistake {} times. {verb} [{}]: \"When …, always … because …\"",
         pattern.count, pattern.id

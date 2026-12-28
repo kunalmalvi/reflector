@@ -1,4 +1,4 @@
-//! `reflector hook <event> [--platform claude|codex]` reads the hook payload as JSON on stdin and
+//! `reflector hook <event> [--platform <harness>]` reads the hook payload as JSON on stdin and
 //! prints the hook's JSON response. `reflector <command>` is the CLI (`reflector help`).
 
 use std::io::{IsTerminal, Read, Write};
@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use reflector::cli;
-use reflector::hooks::{detect_platform, run_hook};
+use reflector::harness;
+use reflector::hooks::detect_platform;
 use reflector::state::{current_dir, Store};
 
 fn read_stdin() -> String {
@@ -67,7 +68,7 @@ fn hook(name: &str, args: &[String], raw: Option<String>) {
             return Ok(());
         }
         let input = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        if let Some(out) = run_hook(&Store::from_env(), name, &input, &platform).map_err(|e| e.to_string())? {
+        if let Some(out) = harness::run(&Store::from_env(), name, &input, &platform).map_err(|e| e.to_string())? {
             writeln!(std::io::stdout(), "{out}").map_err(|e| e.to_string())?;
         }
         Ok(())

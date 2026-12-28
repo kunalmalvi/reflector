@@ -335,6 +335,12 @@ record!(
     attempts: Vec<Attempt>,
     last_reply: LastReply,
     preflight_warned: Option<String>,
+    // Text waiting for an event at which the harness can show it to the model.
+    deferred: Vec<String>,
+    // Text already given to the model by refusing a call.
+    delivered: Vec<String>,
+    // The turn whose end was last held back.
+    continued_turn: i64 = -1,
 }
 );
 

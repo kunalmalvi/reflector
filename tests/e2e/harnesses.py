@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""End-to-end test of `reflector install <harness>` with the real agent CLI: `harnesses.py NAME...`.
+
+The agent, its tools and its hook system are real. Only the model is replaced by a small server that
+answers from a script: fail a command three times, write the rule Reflector asks for, run a command
+the rule applies to, then use `/reflector`. The test checks what the agent actually sent to the
+model and what Reflector stored.
+
+The CLI is taken from `E2E_<NAME>` (a command line) or found on PATH, and Reflector's binary from
+`E2E_REFLECTOR` or `dist/`.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+WINDOWS = os.name == "nt"
+RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
+LEARN, APPLY, SLASH = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder", "/reflector list"
+MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
+LINE = f'I noticed I made this mistake 3 times. Adding rule [p1]: "{RULE}"'
+
+
+def decide(conversation):
+    phase = max(MARKERS, key=conversation.text.rfind)
+    done = conversation.results_since(MARKERS)
+    names = [name for name, _ in conversation.tools]
+
+    def say(text):
+        if "submit" in names:  # Junie ends a turn with a tool call
+            return None, ("submit", {"solution_summary": text, "summary": text})
+        return text, None
+
+    if phase == SLASH:
+        return say("Shown.")
+    if phase == "E2E-APPLY":
+        # A refused call is made again.
+        refused = "Then make the call again" in conversation.text and done == 1
+        return (None, "ls .") if done == 0 or refused else say("Listed.")
+    if done < 3:
+        return None, f"ls /reflector-e2e-missing-{done}"
+    if "Repeated mistake: pattern p1" not in conversation.text:
+        return say("No rule was requested.")
+    return say(LINE)
+
+
+class Agent:
+    """How to run one harness. `first` and `then` are the arguments for a new and a continued session."""
+
+    def __init__(self, name, temp, url):
+        self.name, self.url = name, url
+        self.home, self.project = temp / "home", temp / "project"
+        self.home.mkdir()
+        self.project.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        keep = ("PATH", "SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "ComSpec", "PATHEXT", "TEMP", "TMP", "WINDIR",
+                "ProgramFiles", "ProgramData", "NODE_PATH")
+        self.env = {k: v for k, v in os.environ.items() if k in keep}
+        self.env.update(HOME=str(self.home), USERPROFILE=str(self.home), LANG="C.UTF-8", TERM="dumb",
+                        SHELL="/bin/bash", USER="e2e", APPDATA=str(self.home / "AppData" / "Roaming"),
+                        LOCALAPPDATA=str(self.home / "AppData" / "Local"))
+        self.data = self.home / "AppData" / "Local" / "reflector" if WINDOWS else self.home / ".local/state/reflector"
+        custom = os.environ.get(f"E2E_{name.upper()}")
+        self.cli = shlex.split(custom, posix=not WINDOWS) if custom else [shutil.which(PROGRAMS[name]) or PROGRAMS[name]]
+        self.first, self.then = [], []
+        self.slash, self.timeout = True, 240
+        getattr(self, name)()
+
+    def write(self, path, value):
+        path = self.home / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value if isinstance(value, str) else json.dumps(value))
+
+    def gemini(self):
+        self.write(".gemini/settings.json", {"security": {"auth": {"selectedType": "gemini-api-key"}}})
+        self.env.update(GEMINI_API_KEY="fake", GOOGLE_GEMINI_BASE_URL=self.url)
+        base = ["--approval-mode=yolo", "--skip-trust"]
+        self.first = base + ["-p"]
+        self.then = base + ["--resume", "latest", "-p"]
+
+    def antigravity(self):
+        self.write(".gemini/antigravity-cli/settings.json", {"modelProvider": "gemini"})
+        self.env.update(GEMINI_API_KEY="fake", GOOGLE_GEMINI_BASE_URL=self.url)
+        self.first = ["--dangerously-skip-permissions", "-p"]
+        self.then = ["-c", "--dangerously-skip-permissions", "-p"]
+
+    def copilot(self):
+        self.env.update(COPILOT_OFFLINE="true", COPILOT_PROVIDER_BASE_URL=self.url + "/v1",
+                        COPILOT_PROVIDER_API_KEY="fake", COPILOT_MODEL="gpt-4.1", COPILOT_AUTO_UPDATE="false")
+        self.first = ["--allow-all", "-p"]
+        self.then = ["--continue", "--allow-all", "-p"]
+
+    def qwen(self):
+        self.env.update(OPENAI_API_KEY="fake", OPENAI_BASE_URL=self.url + "/v1", OPENAI_MODEL="fake-model")
+        base = ["--auth-type", "openai", "--yolo"]
+        self.first = base + ["-p"]
+        self.then = base + ["--continue", "-p"]
+
+    def junie(self):
+        self.write(".junie/models/fake.json", {"baseUrl": self.url + "/v1/chat/completions", "id": "fake-model",
+                                               "apiType": "OpenAICompletion", "apiKey": "fake"})
+        self.env.update(JUNIE_HOME=str(self.home / ".junie"), JAVA_TOOL_OPTIONS=f"-Duser.home={self.home}")
+        base = ["--model", "custom:fake", "--skip-update-check"]
+        self.first = base
+        self.then = base + ["--resume"]
+        self.timeout = 400
+
+    def goose(self):
+        self.env.update(GOOSE_PROVIDER="openai", GOOSE_MODEL="fake-model", OPENAI_HOST=self.url,
+                        OPENAI_API_KEY="fake", GOOSE_DISABLE_KEYRING="1", GOOSE_MODE="auto")
+        self.first = ["run", "-n", "e2e", "-t"]
+        self.then = ["run", "-n", "e2e", "--resume", "-t"]
+
+    def crush(self):
+        self.write(".config/crush/crush.json", {
+            "providers": {"fake": {"type": "openai-compat", "base_url": self.url + "/v1", "api_key": "fake",
+                                   "models": [{"id": "fake-model", "name": "fake", "context_window": 100000,
+                                               "default_max_tokens": 1000}]}},
+            "models": {"large": {"provider": "fake", "model": "fake-model"},
+                       "small": {"provider": "fake", "model": "fake-model"}}})
+        self.env.update(CRUSH_DISABLE_METRICS="1", CRUSH_DISABLE_PROVIDER_AUTO_UPDATE="1",
+                        XDG_CONFIG_HOME=str(self.home / ".config"))
+        self.first = ["run", "-q"]
+        self.then = ["run", "-q", "--continue"]
+        self.slash = False  # no hook sees the prompt; the command file asks the model to run it
+
+    def opencode(self):
+        self.write(".config/opencode/opencode.json", {
+            "providers": {"fake": {"env": ["FAKE_KEY"], "package": "@opencode/ai/providers/openai-compatible",
+                                   "settings": {"baseURL": self.url + "/v1"},
+                                   "models": {"m": {"name": "m"}}}},
+            "model": "fake/m"})
+        self.env.update(FAKE_KEY="fake", XDG_CONFIG_HOME=str(self.home / ".config"))
+        self.first = ["run", "--standalone", "--auto", "--model", "fake/m"]
+        self.then = self.first + ["--continue"]
+
+    def opencode1(self):
+        self.write(".config/opencode/opencode.json", {
+            "provider": {"fake": {"npm": "@ai-sdk/openai-compatible",
+                                  "options": {"baseURL": self.url + "/v1", "apiKey": "fake"},
+                                  "models": {"m": {}}}},
+            "model": "fake/m", "permission": "allow"})
+        self.env.update(XDG_CONFIG_HOME=str(self.home / ".config"))
+        self.first = ["run", "--model", "fake/m"]
+        self.then = self.first + ["--continue"]
+
+    def kilo(self):
+        self.write(".config/kilo/kilo.json", {
+            "provider": {"fake": {"npm": "@ai-sdk/openai-compatible",
+                                  "options": {"baseURL": self.url + "/v1", "apiKey": "fake"},
+                                  "models": {"m": {}}}},
+            "model": "fake/m", "permission": "allow"})
+        self.env.update(XDG_CONFIG_HOME=str(self.home / ".config"))
+        self.first = ["run", "--auto", "--model", "fake/m"]
+        self.then = self.first + ["--continue"]
+
+    def pi(self):
+        self.write(".pi/agent/models.json", {"providers": {"fake": {
+            "baseUrl": self.url + "/v1", "api": "openai-completions", "apiKey": "fake", "models": [{"id": "m"}]}}})
+        base = ["--provider", "fake", "--model", "m", "-p"]
+        self.first = base
+        self.then = ["--continue"] + base
+
+    def say(self, prompt, first=False):
+        command = [*self.cli, *(self.first if first else self.then), prompt]
+        print("$", " ".join(command), flush=True)
+        try:
+            done = subprocess.run(command, env=self.env, cwd=self.project, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=self.timeout, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as late:
+            print(late.stdout, late.stderr)
+            return f"did not finish within {self.timeout}s"
+        print(done.stdout[-1500:])
+        if done.returncode != 0:
+            print(done.stderr[-3000:])
+            return f"exited with {done.returncode}"
+        return None
+
+
+PROGRAMS = {"gemini": "gemini", "antigravity": "agy", "copilot": "copilot", "qwen": "qwen", "junie": "junie",
+            "goose": "goose", "crush": "crush", "opencode": "opencode", "opencode1": "opencode", "kilo": "kilo",
+            "pi": "pi"}
+
+
+def stored(data):
+    states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
+    mistakes = max((len(s.get("mistakes", [])) for s in states), default=0)
+    rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
+    return states, mistakes, rules
+
+
+def test(name, binary):
+    seen_before = len(SEEN)
+    temp = Path(tempfile.mkdtemp(prefix=f"e2e-{name}-"))
+    agent = Agent(name, temp, URL)
+    target = "opencode" if name == "opencode1" else name
+    installed = subprocess.run([str(binary), "install", target], env=agent.env, capture_output=True, text=True,
+                               timeout=60)
+    print(installed.stdout, installed.stderr)
+    if installed.returncode != 0:
+        return {"reflector install works": False}
+
+    failures = []
+    failures.append(agent.say(LEARN, first=True))
+    failures.append(agent.say(APPLY))
+    if agent.slash:
+        failures.append(agent.say(SLASH))
+
+    requests = SEEN[seen_before:]
+    sent = "\n".join(c.text for c in requests)
+    states, mistakes, rules = stored(agent.data)
+    checks = {
+        "the agent ran and finished": not any(failures),
+        "the failed commands were recorded": mistakes >= 3,
+        "the model was asked for a rule": "Repeated mistake: pattern p1" in sent,
+        "the rule from the reply was saved": any(r.get("text") == RULE for r in rules),
+        "the model was reminded before or after a matching call": "Rule r1 applies to this" in sent,
+    }
+    if agent.slash:
+        checks["/reflector list was run by a hook"] = f"r1  {RULE}" in sent
+    uninstalled = subprocess.run([str(binary), "uninstall", target], env=agent.env, capture_output=True, text=True,
+                                 timeout=60)
+    left = [p for p in agent.home.rglob("*reflector*") if p.suffix in (".json", ".js", ".ts", ".toml", ".md")
+            and ".local" not in p.parts and not p.name.endswith(".reflector-backup")]
+    shared = [p for p in agent.home.rglob("*.json") if "--platform " in p.read_text(errors="replace")
+              and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")]
+    checks["reflector uninstall leaves nothing behind"] = uninstalled.returncode == 0 and not left and not shared
+
+    if not all(checks.values()):
+        print("problems:", [f for f in failures if f], "left:", left + shared)
+        for state in states:
+            print(json.dumps({k: state.get(k) for k in ("platform", "recent_calls", "patterns", "rules",
+                                                        "deferred")})[:3000])
+        for conversation in requests[-2:]:
+            print("request turns:", [(kind, " ".join(s)[:300]) for kind, s in conversation.turns[-6:]])
+        print("tools offered:", [n for n, _ in requests[0].tools] if requests else None)
+    return checks
+
+
+def main(names):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    suffix = ".exe" if WINDOWS else ""
+    binary = Path(os.environ.get("E2E_REFLECTOR") or ROOT / "dist" / f"reflector{suffix}")
+    summary = []
+    for name in names:
+        print(f"===== {name}", flush=True)
+        checks = test(name, binary)
+        for label, passed in checks.items():
+            print("ok  " if passed else "FAIL", label)
+        summary.append((name, sum(checks.values()), len(checks)))
+    for name, passed, total in summary:
+        print(f"{name}: {passed}/{total} checks passed")
+    if any(passed != total for _, passed, total in summary):
+        sys.exit(1)
+
+
+URL, SEEN = model.serve(decide)
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

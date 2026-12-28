@@ -1,4 +1,4 @@
-//! Hook handlers for Claude Code and Codex. Each takes the parsed stdin payload and returns the
+//! Hook handlers. Each takes the parsed stdin payload and returns the
 //! JSON object to print, or nothing. A broken Reflector must never block the agent, so the binary
 //! swallows errors from here.
 
@@ -30,6 +30,9 @@ use crate::text::{one_line, plural, redact, split_args, take_chars, truncate};
 const FULL_REFRESH_TURNS: i64 = 20;
 /// Claude Code caps injected context at 10,000 characters; stay well under it.
 const MAX_CONTEXT: usize = 9000;
+
+/// How the answer to a `/reflector` prompt starts.
+pub const COMMAND_RAN: &str = "[Reflector] The user ran a Reflector command";
 
 pub const HOOKS: &[&str] = &[
     "session-start",
@@ -206,7 +209,7 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
 
     // "/reflector ..." (or "$reflector ..." on Codex, which has no plugin slash commands) is run
     // here, so it needs no shell tool and no permission.
-    if matches!(hook.platform, "claude" | "codex") {
+    if hook.platform != "unknown" {
         let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
         if let Some(g) = command.captures(prompt) {
             let mut args = command_args(g[1]);
@@ -218,8 +221,12 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
             };
             let res = cli::run(hook.store, &args, &ctx);
             hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
+            // The session must exist for a harness that shows the output later.
+            if crate::harness::get(hook.platform).deny_to_inject() {
+                hook.update(|_| ())?;
+            }
             let text = format!(
-                "[Reflector] The user ran a Reflector command and it has already been executed. Show this output to the user exactly, in a code block, with no other commentary:\n\n{}",
+                "{COMMAND_RAN} and it has already been executed. Show this output to the user exactly, in a code block, with no other commentary:\n\n{}",
                 res.out
             );
             return Ok(context("UserPromptSubmit", &text, Map::new()));
@@ -524,50 +531,73 @@ fn turn_from_transcript(file: &str, subagent: bool) -> Vec<String> {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let flagged = |name: &str| entry.get(name) == Some(&Value::Bool(true));
-        // A subagent's entries inside the parent's transcript are not the parent's words.
-        if flagged("isSidechain") && !subagent {
-            continue;
-        }
-        // Claude Code nests the message in `message`, Codex in `payload`.
-        let message = ["message", "payload"]
-            .iter()
-            .find_map(|key| entry.get(*key).filter(|m| m.is_object()))
-            .unwrap_or(&entry);
-        let role = message
-            .get("role")
-            .or_else(|| entry.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let parts: Vec<&Value> = message
-            .get("content")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().collect())
-            .unwrap_or_default();
-        let kind = |part: &Value| part.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
-        let text = match message.get("content").and_then(Value::as_str) {
-            Some(s) => s.to_owned(),
-            None => parts
-                .iter()
-                .filter(|c| matches!(kind(c).as_str(), "text" | "input_text" | "output_text"))
-                .filter_map(|c| c.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        };
-        if role == "assistant" {
-            if !text.is_empty() {
-                texts.push(text);
-            }
-        } else if role == "user" && !parts.iter().any(|c| kind(c) == "tool_result") {
-            // Stop hook feedback ends the part of the turn an earlier Stop has read. Other notes the
-            // agent adds by itself do not end the turn.
-            if text.starts_with("Stop hook feedback") || text.starts_with("<hook_prompt") || !flagged("isMeta") {
-                break;
-            }
+        match transcript_entry(&entry, subagent) {
+            Entry::Said(text) if !text.is_empty() => texts.push(text),
+            Entry::Start => break,
+            _ => {}
         }
     }
     texts.reverse();
     texts
+}
+
+enum Entry {
+    /// Words of the agent.
+    Said(String),
+    /// Where the turn, or the part of it not yet read, begins.
+    Start,
+    Other,
+}
+
+/// One line of a transcript, in the layout of any harness Reflector reads.
+fn transcript_entry(entry: &Value, subagent: bool) -> Entry {
+    let flagged = |name: &str| entry.get(name) == Some(&Value::Bool(true));
+    // A subagent's entries inside the parent's transcript are not the parent's words.
+    if flagged("isSidechain") && !subagent {
+        return Entry::Other;
+    }
+    // Claude Code and Qwen Code nest the message in `message`, Codex in `payload`, Copilot in `data`.
+    let message = ["message", "payload", "data"]
+        .iter()
+        .find_map(|key| entry.get(*key).filter(|m| m.is_object()))
+        .unwrap_or(entry);
+    let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
+    let role = match kind {
+        "assistant.message" | "gemini" | "PLANNER_RESPONSE" => "assistant",
+        "user.message" | "USER_INPUT" => "user",
+        "SYSTEM_MESSAGE" => "system",
+        "tool_result" | "system" => "",
+        _ => message.get("role").and_then(Value::as_str).unwrap_or(kind),
+    };
+    let content = message.get("content").or_else(|| message.get("parts"));
+    let parts: Vec<&Value> = content
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    let part_type = |part: &Value| part.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
+    let tool_result = parts
+        .iter()
+        .any(|c| part_type(c) == "tool_result" || c.get("functionResponse").is_some());
+    let text = match content.and_then(Value::as_str) {
+        Some(s) => s.to_owned(),
+        None => parts
+            .iter()
+            .filter(|c| matches!(part_type(c).as_str(), "" | "text" | "input_text" | "output_text"))
+            .filter_map(|c| c.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    // Feedback from a Stop hook ends the part of the turn an earlier Stop has read.
+    let feedback = ["Stop hook", "<hook_prompt", "[Reflector]", "Reflector could not save"]
+        .iter()
+        .any(|start| text.trim_start().starts_with(start));
+    match role {
+        "assistant" | "model" => Entry::Said(text),
+        "system" if feedback => Entry::Start,
+        // Other notes an agent adds by itself do not end the turn.
+        "user" if !tool_result && (feedback || !flagged("isMeta")) => Entry::Start,
+        _ => Entry::Other,
+    }
 }
 
 /// The rule lines of a turn. Lines before the final message count only when they answer an open
