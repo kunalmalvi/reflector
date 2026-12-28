@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 WITHOUT_GIT = "--without-git" in sys.argv
 FROM_GITHUB = "--from-github" in sys.argv
 INSTALLED = FROM_GITHUB or "--installed" in sys.argv
+# The installed runs check a rule in the final message, the others one written between tool calls.
+RULE_IN_FINAL_MESSAGE = INSTALLED
 RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
 SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
@@ -47,16 +49,20 @@ def texts(value):
 
 
 def decide(conversation, results_since_prompt, phase):
-    """Returns ('run', command) or ('say', text)."""
+    """Returns (text, command): either may be None."""
     if phase == "slash":
-        return ("say", "Shown.")
+        return ("Shown.", None)
     if phase == "apply":
-        return ("run", "ls .") if results_since_prompt == 0 else ("say", "Listed.")
+        return (None, "ls .") if results_since_prompt == 0 else ("Listed.", None)
     if results_since_prompt < 3:
-        return ("run", f"ls /reflector-e2e-missing-{results_since_prompt}")
-    if "Repeated mistake: pattern p1" in conversation:
-        return ("say", f'I noticed I made this mistake 3 times. Adding rule [p1]: "{RULE}"')
-    return ("say", "No rule was requested.")
+        return (None, f"ls /reflector-e2e-missing-{results_since_prompt}")
+    if "Repeated mistake: pattern p1" not in conversation:
+        return ("No rule was requested.", None)
+    line = f'I noticed I made this mistake 3 times. Adding rule [p1]: "{RULE}"'
+    if RULE_IN_FINAL_MESSAGE:
+        return (line, None)
+    # Models often write the rule and carry on working, so it is not in their last message.
+    return (line, "ls .") if results_since_prompt == 3 else ("Done.", None)
 
 
 def phase_of(conversation):
@@ -78,7 +84,7 @@ def shell_of(body):
 
 def claude_reply(body):
     if not shell_of(body):
-        return ("say", "ok")  # side requests such as titles
+        return ("ok", None)  # side requests such as titles
     conversation = "\n".join(texts(body["messages"]))
     results = 0
     for message in body["messages"]:
@@ -90,20 +96,21 @@ def claude_reply(body):
     return decide(conversation, results, phase_of(conversation))
 
 
-def claude_events(action, value, model, number, shell):
+def claude_events(text, command, model, number, shell):
     message = {"id": f"msg_{number}", "type": "message", "role": "assistant", "model": model, "content": [],
                "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
     yield "message_start", {"type": "message_start", "message": message}
-    if action == "run":
-        block = {"type": "tool_use", "id": f"toolu_{number}", "name": shell, "input": {}}
-        delta = {"type": "input_json_delta", "partial_json": json.dumps({"command": value})}
-    else:
-        block = {"type": "text", "text": ""}
-        delta = {"type": "text_delta", "text": value}
-    yield "content_block_start", {"type": "content_block_start", "index": 0, "content_block": block}
-    yield "content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}
-    yield "content_block_stop", {"type": "content_block_stop", "index": 0}
-    stop = "tool_use" if action == "run" else "end_turn"
+    blocks = []
+    if text is not None:
+        blocks.append(({"type": "text", "text": ""}, {"type": "text_delta", "text": text}))
+    if command is not None:
+        blocks.append(({"type": "tool_use", "id": f"toolu_{number}", "name": shell, "input": {}},
+                       {"type": "input_json_delta", "partial_json": json.dumps({"command": command})}))
+    for index, (block, delta) in enumerate(blocks):
+        yield "content_block_start", {"type": "content_block_start", "index": index, "content_block": block}
+        yield "content_block_delta", {"type": "content_block_delta", "index": index, "delta": delta}
+        yield "content_block_stop", {"type": "content_block_stop", "index": index}
+    stop = "end_turn" if command is None else "tool_use"
     yield "message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
                             "usage": {"output_tokens": 1}}
     yield "message_stop", {"type": "message_stop"}
@@ -137,21 +144,24 @@ def codex_reply(body):
     return decide(conversation, results, phase_of(conversation))
 
 
-def codex_events(action, value, tools, number):
+def codex_events(text, command, tools, number):
     response = {"id": f"resp_{number}", "object": "response", "status": "in_progress", "output": []}
     yield "response.created", {"type": "response.created", "response": response}
-    if action == "run":
-        name, arguments = shell_call(tools, value)
-        item = {"type": "function_call", "id": f"fc_{number}", "call_id": f"call_{number}", "name": name,
-                "arguments": json.dumps(arguments), "status": "completed"}
-    else:
-        item = {"type": "message", "id": f"msg_{number}", "role": "assistant", "status": "completed",
-                "content": [{"type": "output_text", "text": value, "annotations": []}]}
-    yield "response.output_item.added", {"type": "response.output_item.added", "output_index": 0, "item": item}
-    yield "response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}
+    items = []
+    if text is not None:
+        items.append({"type": "message", "id": f"msg_{number}", "role": "assistant", "status": "completed",
+                      "content": [{"type": "output_text", "text": text, "annotations": []}]})
+    if command is not None:
+        name, arguments = shell_call(tools, command)
+        items.append({"type": "function_call", "id": f"fc_{number}", "call_id": f"call_{number}", "name": name,
+                      "arguments": json.dumps(arguments), "status": "completed"})
+    for index, item in enumerate(items):
+        yield "response.output_item.added", {"type": "response.output_item.added", "output_index": index,
+                                             "item": item}
+        yield "response.output_item.done", {"type": "response.output_item.done", "output_index": index, "item": item}
     usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
              "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}
-    done = {**response, "status": "completed", "output": [item], "usage": usage}
+    done = {**response, "status": "completed", "output": items, "usage": usage}
     yield "response.completed", {"type": "response.completed", "response": done}
 
 
@@ -186,16 +196,16 @@ class Model(BaseHTTPRequestHandler):
             return self.json({"input_tokens": 1})
         if "/messages" in self.path:
             REQUESTS.append(body)
-            action, value = claude_reply(body)
-            events = claude_events(action, value, body.get("model", "model"), len(REQUESTS), shell_of(body))
+            text, command = claude_reply(body)
+            events = claude_events(text, command, body.get("model", "model"), len(REQUESTS), shell_of(body))
             if not body.get("stream"):
                 return self.json({"id": "msg_0", "type": "message", "role": "assistant", "model": body.get("model"),
                                   "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
                                   "usage": {"input_tokens": 1, "output_tokens": 1}})
         elif "/responses" in self.path:
             REQUESTS.append(body)
-            action, value = codex_reply(body)
-            events = codex_events(action, value, body.get("tools", []), len(REQUESTS))
+            text, command = codex_reply(body)
+            events = codex_events(text, command, body.get("tools", []), len(REQUESTS))
         else:
             return self.json({})
         self.send_response(200)
@@ -219,6 +229,20 @@ def run(command, env, cwd):
     if done.returncode != 0:
         print(done.stderr[-3000:])
         sys.exit(f"FAIL {command[0]} exited with {done.returncode} after {len(REQUESTS)} model requests")
+
+
+def dump_transcripts(root):
+    """The shape of each transcript line, to see what a Stop hook can read."""
+    for path in sorted(root.rglob("*.jsonl")):
+        print("TRANSCRIPT", path.relative_to(root))
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[:80]:
+            entry = json.loads(line)
+            body = next((entry[k] for k in ("message", "payload") if isinstance(entry.get(k), dict)), entry)
+            content = body.get("content")
+            kinds = [c.get("type") for c in content if isinstance(c, dict)] if isinstance(content, list) else []
+            flags = [k for k in ("isMeta", "isSidechain", "isCompactSummary") if entry.get(k)]
+            sample = next((t for t in texts(content if content is not None else body.get("message")) if len(t) > 12), "")
+            print(" ", entry.get("type"), body.get("type"), body.get("role"), kinds, flags, repr(sample[:90]))
 
 
 def main(agent):
@@ -271,6 +295,7 @@ def main(agent):
         run(["codex", "exec", "resume", "--last", *flags, APPLY], env, project)
         run(["codex", "exec", "resume", "--last", *flags, "/reflector list"], env, project)
 
+    dump_transcripts(temp)
     sent = "\n".join(t for request in REQUESTS for t in texts(request))
     states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
     rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
