@@ -221,6 +221,8 @@ def run(command, env, cwd):
 
 
 def main(agent):
+    # Agents print characters such as "✔" that a Windows console encoding cannot show.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
