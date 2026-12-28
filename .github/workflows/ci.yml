@@ -164,13 +164,3 @@ jobs:
           } finally {
             Rename-Item "C:\Program Files\Git.hidden" "Git"
           }
-      - name: Older Claude Code (temporary check)
-        if: always()
-        shell: bash
-        run: |
-          npm install --global @anthropic-ai/claude-code@2.1.138
-          claude --version
-          echo "=== old version, plain path"
-          python tests/e2e/agents.py claude && echo "OLD-PLAIN passed" || echo "OLD-PLAIN failed"
-          echo "=== old version, path with spaces"
-          python "$PLUGIN/tests/e2e/agents.py" claude && echo "OLD-SPACED passed" || echo "OLD-SPACED failed"

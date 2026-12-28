@@ -7,7 +7,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | Symptom | Cause | Fix |
 |---|---|---|
 | `doctor` says "no session found" | Hooks are not running | Claude Code: check `/plugin` shows the plugin enabled, then restart. Codex: open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks silently. |
-| Hooks fail on Windows without Git | Claude Code older than 2.1.139 needs a shell to start hooks | Update Claude Code and restart. |
+| Every hook fails with "No such file or directory", or on Windows without Git | Claude Code is older than 2.1.139 | Run `claude update` and restart. |
 | "no binary for ..." | There is no prebuilt binary for this system | Run `cargo build --release` in the plugin directory. |
 | Mistakes are logged but no rule is requested | Mode is `off`, the type is not tracked, or the count is below the threshold | Run `/reflector status`, then `/reflector enable`, `/reflector track <type> on`, or `/reflector threshold 2` |
 | Hook errors needed for debugging | Errors are hidden so the agent is never blocked | Set `REFLECTOR_DEBUG=1` before starting the agent. Errors then go to stderr, which shows in the hook log (`claude --debug`, or the Codex hook output). |
