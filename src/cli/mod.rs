@@ -190,7 +190,8 @@ Agent use
 Settings (session only unless --global)
   mode [auto|confirm|off]     auto: rules activate at once; confirm: you approve each; off: track only
   enable | disable            Shortcuts for mode auto | mode off
-  threshold [N]               Occurrences before a rule is generated (default 3, minimum 2)
+  threshold [N]               Occurrences before a rule is requested for ordinary mistakes (default 3)
+  smart [on|off]              Learn sooner when the evidence is strong, and directly from a proven fix
   track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
   type-threshold <type> <N|default>
                               Per-type threshold, e.g. recall 2 (always global)

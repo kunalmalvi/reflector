@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Reflector: your coding agent learns from its own mistakes" width="100%">
+  <img src="assets/banner.svg" alt="Reflector: self-learning guardrails for AI coding agents" width="100%">
 </p>
 
 <p align="center">
@@ -12,8 +12,8 @@
 
 <p align="center">
   <b><a href="#quick-start">Quick start</a></b> ·
+  <b><a href="#how-it-learns">How it learns</a></b> ·
   <b><a href="#supported-harnesses">Harnesses</a></b> ·
-  <b><a href="#how-it-works">How it works</a></b> ·
   <b><a href="#commands">Commands</a></b> ·
   <b><a href="#privacy-and-security">Privacy</a></b> ·
   <b><a href="#faq">FAQ</a></b> ·
@@ -22,57 +22,76 @@
 
 ---
 
-## Your agent keeps making the same mistake
+## Why Reflector
 
-It runs the tests from the wrong folder. It fails. It tries again the same way. You tell it to stop. Ten minutes later it does it again.
+Coding agents repeat themselves. One runs the tests from the wrong directory, works out the fix, and twenty minutes later runs them from the wrong directory again. You correct it, and the correction is gone after the next context compaction.
 
-**Reflector watches for that.** When the same mistake happens **3 times**, it asks the agent to write one specific rule, checks the rule, and puts it back in front of the agent right before the next time it matters.
+Reflector closes that loop. It runs inside your AI coding tool (the *harness*) through hooks, watches what fails and what you correct, keeps what it learns as short, checkable rules, and puts the right rule in front of the agent before the next matching action.
 
 ```
 When <situation>, always|never <action> because <reason>.
 ```
 
-Reflector is **not a separate app**. It is a small plugin that your AI coding tool (the *harness*) runs through its hooks. The harness's own model writes the rules, so there is nothing extra to pay for and no API key.
+It is not a separate app. It has no model of its own and needs no API key: when wording is needed, the harness's own model writes the rule.
+
+## How it learns
+
+Reflector acts as soon as the evidence is strong enough, and waits when it is not.
+
+| Evidence | When a rule is created |
+|---|---|
+| **A fix that worked** with no file changed: the same command from another directory, or another program in place of a missing one | **After one failure.** Reflector writes the rule itself, with no extra model call |
+| **You say how it is done**: "never use npm here", "from now on …" | **After that one message** |
+| **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
+| Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
+
+It is conservative about what counts as proof. A retry after you or the agent changed a file proves nothing about the command, and neither does narrowing a test run, so neither creates a rule.
 
 ## See it in action
 
-Three failed test runs, then this is what the agent receives:
+The agent's test run fails, and it finds that it has to run from `backend`:
 
 ```text
-[Reflector] Repeated mistake: pattern p1 (code/import_error) happened 3 times this session.
-  - turn 1 (x3): Bash import error in `pytest`: ModuleNotFoundError: No module named 'app'
-      call: Bash: pytest -q
-Work out the root cause, then write ONE rule that would have prevented every occurrence:
-  When <specific situation>, always|never <concrete action> because <brief reason>.
+$ pytest -q                    ModuleNotFoundError: No module named 'app'
+$ cd backend && pytest -q      passed
 ```
 
-The agent answers with a rule, and Reflector saves it:
+At the end of the turn Reflector reports:
 
 ```text
-Reflector: r1 active: When running `pytest` here, always run it from the backend directory
-because imports fail at the root.
+Reflector: learned r1 from a fix that worked: When running `pytest`, always run it from the
+`backend` directory because it failed with "ModuleNotFoundError: No module named 'app'".
 ```
 
-Later, `/reflector report` shows whether it worked:
+The next time the agent is about to repeat the mistake, it is told before the command runs:
+
+```text
+[Reflector] This exact call already failed once (last at turn 1): ModuleNotFoundError: No module named 'app'
+  No files were changed since then, so it will most likely fail the same way.
+  What worked before: Bash: cd backend && pytest -q
+
+[Reflector] Rule r1 applies to this Bash call: "When running `pytest`, always run it from the `backend` directory ..."
+```
+
+And `/reflector report` shows whether each rule worked:
 
 | Rule | Before | After | Reminders | Verdict |
 |---|---|---|---|---|
-| r1: When running `pytest` here, always run it from the backend directory because imports fail at the root. | 3 | 0 | 1 | worked |
+| r1: When running `pytest`, always run it from the `backend` directory ... | 1 | 0 | 1 | worked |
 
-And it remembers what fixed it: `pytest -q` failed, `cd backend && pytest -q` worked.
+## Capabilities
 
-## What you get
-
-| Feature | What it does for you |
+| Capability | What it does |
 |---|---|
-| 🎯 **Catches repeated failures** | Failed commands, failing builds and tests, and bad edits, grouped when the same error comes back. |
-| 🗣️ **Hears your corrections** | "No, that's wrong", "I already told you", "it is still broken". |
-| ⚠️ **Warns before the third strike** | And flags a blind re-run of the exact call that just failed. |
-| 🔁 **Reminds at the right moment** | The rule comes back just before the next matching command or file edit. |
-| 📈 **Checks its own work** | Counts whether each rule stopped the mistake, and asks for a better one if not. |
-| 🧠 **Remembers, if you want** | Optional [project memory](#project-memory) carries proven rules into new sessions. |
-| 🔒 **Stays on your machine** | No network, no telemetry, no account. Secrets are redacted before anything is stored. |
-| 🛟 **Never gets in the way** | If Reflector itself has a problem, your agent keeps working. |
+| **Failure detection** | Failed commands, builds, tests and edits, grouped when the same error returns even if paths, line numbers or ids differ |
+| **Correction detection** | "That's wrong", "I already told you", "it is still broken", "use tabs, like the rest of the file" |
+| **Evidence-based learning** | One, two or three occurrences, depending on how certain the lesson is |
+| **Timely reminders** | The rule returns right before the next matching command, tool, file type or path |
+| **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block an identical retry |
+| **Self-correction** | Measures whether each rule stopped its mistake and asks for a better one if not |
+| **Memory** | Optional [project memory](#project-memory) carries proven rules into new sessions |
+| **Privacy** | No network, no telemetry, no account. Secrets are redacted before anything is stored |
+| **Fail-open** | A problem inside Reflector never blocks your agent |
 
 ## Quick start
 
@@ -156,39 +175,26 @@ These need paid accounts, so **nobody has run them yet**. If you use one, please
 
 Aider, Zed and Warp have no hooks yet, so Reflector cannot run in them.
 
-## How it works
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[Tool call fails<br>or you correct the agent] --> B{Same mistake<br>seen before?}
-    B -->|2nd time| C[Early warning]
-    B -->|3rd time| D[Ask the agent<br>for one rule]
-    D --> E[Check the rule]
-    E --> F[Save it]
-    F --> G[Remind before the<br>next matching call]
-    G --> H{Did it<br>happen again?}
-    H -->|yes| I[Ask for a better rule]
-    I --> E
-    H -->|no| J[Rule worked]
+    A[Failed call or<br>your correction] --> B{How strong is<br>the evidence?}
+    B -->|a fix that worked| F[Rule saved]
+    B -->|enough| D[Model writes a rule]
+    B -->|not yet| C[Track and warn]
+    C --> A
+    D --> E[Validate]
+    E --> F
+    F --> G[Remind before the<br>next matching action]
+    G --> H{Mistake<br>again?}
+    H -->|yes| D
+    H -->|no| I[Rule proven]
 ```
 
-| Stage | What happens |
-|---|---|
-| **Detect** | Failed tool calls, failing builds and tests, and corrections in your messages. Interrupts, permission denials and friendly messages ("no worries") are ignored. |
-| **Group** | Two failures are the same mistake when the tool, command and error match, even if paths, line numbers and ids differ. Corrections group by topic. |
-| **Learn the fix** | When a retry succeeds, Reflector records what changed, including the steps in between. |
-| **Request** | At the threshold the agent sees every occurrence, what worked, and a draft rule when the evidence supports one. |
-| **Validate** | A rule must be specific, short, safe and not contradict another. Rules that would weaken safety are refused. |
-| **Apply** | Rules are restored after compaction, handed to subagents, and shown again before a matching command, tool, file type or path. |
-| **Measure** | Recurrences are counted. After two, the agent is asked to revise the rule. |
+A single native program, written in Rust, handles every hook. Rules are validated before they are saved: they must be specific, short, free of secrets, must not contradict another rule and must never weaken safety. Active rules are restored after context compaction and handed to subagents.
 
-Also included:
-
-- **Stale-edit guard:** after an edit fails, editing that file again without reading it first is flagged.
-- **Thrash breaker:** 3 failures in a row ask the agent to change strategy.
-- **Preflight:** a call that already failed the same way is warned about before it runs, and can be blocked.
-
-Details: [mistake classification](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
+Details: [when a rule is created and how mistakes are grouped](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
 
 ## Commands
 
@@ -205,7 +211,8 @@ Type `/reflector <command>` in your harness (Codex also accepts `$reflector`). I
 | `dismiss <pN>` | "That was not a mistake" |
 | `mode auto\|confirm\|off` | Apply rules at once, approve each one, or only track |
 | `approve <rN>` · `reject <rN>` | Decide on proposed rules (confirm mode) |
-| `threshold <N>` | How many times before a rule is requested (2–20) |
+| `threshold <N>` | Occurrences needed when the evidence is ordinary (2–20) |
+| `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
 | `preflight warn\|block\|off` | What to do before re-running a failed call |
 | `export [--proven]` · `sync-md` | Copy rules into `CLAUDE.md` or `AGENTS.md` |
 | `import <file>` · `verify` | Load rules from a file · check rules, for CI |
@@ -251,6 +258,7 @@ Defaults live in `config.json` in the state folder:
 {
   "mode": "auto",
   "threshold": 3,
+  "smart": true,
   "track": { "tool_usage": true, "reasoning": true, "code": true, "recall": true },
   "thresholds": { "recall": 2 },
   "reminders": true,
@@ -290,7 +298,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 <details>
 <summary><b>Does it cost extra?</b></summary>
 
-No. Your harness's model writes the rules as part of the normal conversation. A rule request adds a few hundred tokens when a mistake repeats.
+No. Rules learned from a fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens.
 </details>
 
 <details>
@@ -302,7 +310,7 @@ Each hook starts a small program that takes about 5 ms on Linux.
 <details>
 <summary><b>Will it learn the wrong thing?</b></summary>
 
-It only asks for a rule after the same mistake repeats, you can see every rule with `/reflector list`, and `/reflector remove` or `dismiss` undoes it. Use `mode confirm` to approve each rule yourself.
+It creates rules on its own only from proof: a retry that worked with no file changed. You can see every rule with `/reflector list`, undo one with `/reflector remove` or `dismiss`, approve each rule yourself with `mode confirm`, or turn early learning off with `smart off`.
 </details>
 
 <details>

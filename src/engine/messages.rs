@@ -52,6 +52,22 @@ fn quote_code(s: &str, max: usize) -> String {
     format!("`{}`", truncate(&s.replace('`', "'"), max))
 }
 
+/// The directory the failing command worked from: `cd DIR && <the same command>`.
+pub fn moved_into(failed: &str, worked: &str) -> Option<String> {
+    let found = re!(r"^cd\s+([\w./~-]+)\s*&&\s*(.+)$").captures(worked.trim())?;
+    (found[2].trim() == failed.trim() && !failed.trim().is_empty()).then(|| found[1].to_owned())
+}
+
+/// A program that does not exist here and the one that took its place, with the same arguments.
+pub fn replaced_program(pattern: &Pattern, failed: &str, worked: &str) -> Option<(String, String)> {
+    if pattern.subtype != "missing_command" {
+        return None;
+    }
+    let (old, arguments) = failed.trim().split_once(' ')?;
+    let (new, same) = worked.trim().split_once(' ')?;
+    (old != new && arguments == same).then(|| (old.to_owned(), new.to_owned()))
+}
+
 /// `NAME=value` settings the working command added in front of the failing one.
 fn env_prefix_fix(failed: &str, worked: &str) -> Option<String> {
     let g = re!(r"^((?:[A-Z_][A-Z0-9_]*=[^\s]+\s+)+)(.+)$").captures(worked.trim())?;
@@ -100,6 +116,19 @@ pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
         format!(
             "When starting {}, always check and stop any process already bound to the port first {because}.",
             quote_code(&head("the dev server"), 30)
+        )
+    } else if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command) {
+        let head = head(fix.failed_command.split_whitespace().next().unwrap_or(""));
+        format!(
+            "When running {}, always run it from the {} directory {because}.",
+            quote_code(&head, 30),
+            quote_code(&dir, 60)
+        )
+    } else if let Some((old, new)) = replaced_program(pattern, &fix.failed_command, &fix.worked_command) {
+        format!(
+            "When running {}, always use {} instead {because}.",
+            quote_code(&old, 30),
+            quote_code(&new, 30)
         )
     } else if !fix.worked_command.is_empty()
         && !fix.failed_command.is_empty()
@@ -196,13 +225,18 @@ fn occurrences(state: &State, pattern: &Pattern) -> String {
 pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> String {
     let confirm = cfg.mode == Mode::Confirm;
     let verb = if confirm { "Proposing rule" } else { "Adding rule" };
-    let mut lines = vec![
+    let heading = if pattern.count < 2 {
+        format!(
+            "[Reflector] Remember this: pattern {} ({}/{}). The user said how it is to be done.",
+            pattern.id, pattern.kind, pattern.subtype
+        )
+    } else {
         format!(
             "[Reflector] Repeated mistake: pattern {} ({}/{}) happened {} times this session.",
             pattern.id, pattern.kind, pattern.subtype, pattern.count
-        ),
-        occurrences(state, pattern),
-    ];
+        )
+    };
+    let mut lines = vec![heading, occurrences(state, pattern)];
     for f in &pattern.fixes[pattern.fixes.len().saturating_sub(2)..] {
         let after = if f.between.is_empty() {
             String::new()
@@ -235,10 +269,7 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
     lines.push(format!(
         "Put this line in {place}, on its own line, so Reflector can save it when the turn ends:"
     ));
-    lines.push(format!(
-        "  I noticed I made this mistake {} times. {verb} [{}]: \"When …, always … because …\"",
-        pattern.count, pattern.id
-    ));
+    lines.push(format!("  {verb} [{}]: \"When …, always … because …\"", pattern.id));
     lines.push(
         if confirm {
             "The user approves it with /reflector approve. Then apply it."
@@ -288,7 +319,7 @@ pub fn rules_block(state: &State, heading: &str) -> String {
         return String::new();
     }
     let mut lines = vec![format!(
-        "[Reflector] {heading}. They were learned from mistakes you repeated; follow them:"
+        "[Reflector] {heading}. They were learned from earlier mistakes; follow them:"
     )];
     lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
     lines.join("\n")

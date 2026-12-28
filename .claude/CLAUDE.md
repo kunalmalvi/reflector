@@ -14,7 +14,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | Module | Responsibility |
 |---|---|
 | `detect.rs` | `detect_tool_failure()` (payload to a typed failure with an error fingerprint) and `detect_correction()` (prompt to a scored correction) |
-| `engine/mod.rs` | `record_mistake()` groups mistakes into patterns and returns the event (`Threshold`, `Recurrence`, `Revise`) with `warn` and `identical` flags. Rule storage, ranking and verdicts. |
+| `engine/mod.rs` | `record_mistake()` groups mistakes into patterns and returns the event (`Threshold`, `Recurrence`, `Revise`) with `warn` and `identical` flags. `needed()` sets how much evidence a rule takes, and `learn_from_fixes()` saves the rule a proven fix speaks for. Rule storage, ranking and verdicts. |
 | `engine/guard.rs` | Preflight, stale-edit guard, thrash breaker, and the call log that learns what fixed a failure |
 | `engine/messages.rs` | Request, warning, revision and reminder text, draft rules, and `parse_agent_reply()` for the Stop hook |
 | `rules.rs` | `parse_rule()`, `validate_rule()`, `rule_triggers()` (commands, tools, file types, paths) |

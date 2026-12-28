@@ -10,10 +10,10 @@ pub mod messages;
 use crate::detect::{call_targets, Detection};
 use crate::rules::{live, rule_triggers, validate_rule};
 use crate::state::{
-    Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
-    RuleStatus, Source, State,
+    Config, EditFailure, FailedCall, Fix, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision,
+    Rule, RuleStatus, Source, State,
 };
-use crate::text::{now_iso, overlap, tokenize};
+use crate::text::{now_iso, overlap, tokenize, truncate};
 
 pub fn active_rules(state: &State) -> impl Iterator<Item = &Rule> {
     state.rules.iter().filter(|r| r.status == RuleStatus::Active)
@@ -283,7 +283,9 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
             ..OpenFailure::default()
         });
     }
-    p.count = (p.count + 1).max(det.ordinal);
+    // "I already told you" says this is at least the second time, whatever Reflector saw.
+    let told_before = cfg.smart && det.kind == MistakeType::Recall && det.repeat;
+    p.count = (p.count + 1).max(det.ordinal).max(if told_before { 2 } else { 0 });
     p.last_turn = turn;
     p.mistake_ids.push(mistake.id.clone());
     state.mistakes.push(mistake);
@@ -308,8 +310,8 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         }
     }
 
-    let event = advance(state, index, cfg);
-    let threshold = cfg.threshold_for(state.patterns[index].kind);
+    let threshold = needed(state, index, det, cfg);
+    let event = advance(state, index, threshold, cfg);
     let p = &mut state.patterns[index];
     // Warn one occurrence early so the next attempt can avoid it.
     let warn = event == Event::Counted
@@ -331,8 +333,94 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
     }
 }
 
+/// How many occurrences this one asks for before a rule is requested. The configured threshold is
+/// for ordinary evidence; a failure that cannot fix itself needs one fewer, and an instruction from
+/// the user needs none to be repeated.
+fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
+    let pattern = &state.patterns[index];
+    let usual = cfg.threshold_for(pattern.kind);
+    if !cfg.smart {
+        return usual;
+    }
+    if det.instruction {
+        return 1;
+    }
+    let sooner = (usual - 1).max(2).min(usual);
+    if det.source != Source::Tool {
+        return if det.repeat { sooner } else { usual };
+    }
+    // A command that cannot work until something about how it is run changes. Failed edits have the
+    // stale-edit guard instead.
+    let deterministic = re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(&det.tool)
+        && matches!(
+            det.subtype.as_str(),
+            "missing_command" | "wrong_params" | "permission" | "port_in_use" | "import_error" | "dependency_error"
+        );
+    // The same call again with nothing changed in between: it was not going to work.
+    let ids = &pattern.mistake_ids;
+    let blind_retry = ids.len() >= 2
+        && mistake(state, &ids[ids.len() - 2])
+            .is_some_and(|before| before.input_hash == det.input_hash && state.last_write_call <= before.tool_call);
+    if deterministic || blind_retry {
+        sooner
+    } else {
+        usual
+    }
+}
+
+/// A fix that changed only how the command was run, with no file changed: the lesson is certain.
+fn invocation_fix(pattern: &Pattern, fix: &Fix) -> bool {
+    let (failed, worked) = (fix.failed_command.trim(), fix.worked_command.trim());
+    if !fix.clean || failed.is_empty() {
+        return false;
+    }
+    // Looking around says nothing about how to do things here.
+    let exploring = re!(r"^(ls|cat|head|tail|grep|rg|find|fd|tree|wc|stat|which|echo|pwd)(?-u:\b)");
+    if exploring.is_match(failed) {
+        return false;
+    }
+    // The same command from the directory it belongs in, or a missing program's replacement.
+    messages::moved_into(failed, worked).is_some() || messages::replaced_program(pattern, failed, worked).is_some()
+}
+
+/// Saves the rule a proven fix speaks for, without asking the model. Returns what to tell the user.
+pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) -> Vec<String> {
+    let mut learned = Vec::new();
+    if !cfg.smart || cfg.mode == Mode::Off {
+        return learned;
+    }
+    for id in patterns {
+        let Some(index) = pattern_index(state, id) else {
+            continue;
+        };
+        let pattern = &state.patterns[index];
+        let open = matches!(pattern.status, PatternStatus::Tracking | PatternStatus::Pending);
+        if !open || !pattern.fixes.last().is_some_and(|fix| invocation_fix(pattern, fix)) {
+            continue;
+        }
+        let Some(draft) = messages::draft_rule(state, pattern) else {
+            continue;
+        };
+        if let Ok(saved) = add_rule(state, &draft, Some(id), RuleSource::Auto, cfg) {
+            let how = if saved.rule.status == RuleStatus::Proposed {
+                format!(
+                    "proposed {} (approve with /reflector approve {})",
+                    saved.rule.id, saved.rule.id
+                )
+            } else {
+                format!("learned {}", saved.rule.id)
+            };
+            learned.push(format!(
+                "{how} from a fix that worked: {}",
+                truncate(&saved.rule.text, 160)
+            ));
+        }
+    }
+    learned
+}
+
 /// Moves a pattern through tracking, pending and ruled after a new occurrence.
-fn advance(state: &mut State, index: usize, cfg: &Config) -> Event {
+fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event {
     let turn = state.clock.turn;
     let mut event = Event::Counted;
     let rule = state.patterns[index]
@@ -367,7 +455,7 @@ fn advance(state: &mut State, index: usize, cfg: &Config) -> Event {
         }
     }
     let p = &mut state.patterns[index];
-    if p.status == PatternStatus::Tracking && p.count >= cfg.threshold_for(p.kind) && cfg.mode != Mode::Off {
+    if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off {
         p.status = PatternStatus::Pending;
     }
     if p.status == PatternStatus::Pending && cfg.mode != Mode::Off {

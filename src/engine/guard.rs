@@ -199,7 +199,14 @@ fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
 }
 
 /// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
-pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &str, command: &str, input_hash: &str) {
+pub fn note_call(
+    state: &mut State,
+    id: &str,
+    targets: &CallTargets,
+    summary: &str,
+    command: &str,
+    input_hash: &str,
+) -> Vec<String> {
     let call = Call {
         input_hash: input_hash.to_owned(),
         id: id.to_owned(),
@@ -214,7 +221,11 @@ pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &s
     };
     for p in &state.patterns {
         let Some(open) = &p.open else { continue };
-        if p.status == PatternStatus::Dismissed || !same_target(open, targets) {
+        // A missing program is fixed by another one with the same arguments.
+        let replaced = p.subtype == "missing_command"
+            && open.command.split_once(' ').map(|c| c.1) == command.split_once(' ').map(|c| c.1)
+            && !command.is_empty();
+        if p.status == PatternStatus::Dismissed || !(same_target(open, targets) || replaced) {
             continue;
         }
         state.attempts.retain(|a| a.pattern_id != p.id);
@@ -228,7 +239,7 @@ pub fn note_call(state: &mut State, id: &str, targets: &CallTargets, summary: &s
         });
     }
     state.recent_calls.push(call);
-    confirm_attempts(state, |state, a| state.clock.tool_calls - a.call >= 4);
+    confirm_attempts(state, |state, a| state.clock.tool_calls - a.call >= 4)
 }
 
 /// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
@@ -286,12 +297,15 @@ fn is_edit_tool(tool: &str) -> bool {
 }
 
 /// Records as fixes the attempts `succeeded` accepts: they did not fail.
-pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) {
+/// Returns the patterns that got a fix.
+pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) -> Vec<String> {
     let (confirmed, waiting): (Vec<Attempt>, Vec<Attempt>) = std::mem::take(&mut state.attempts)
         .into_iter()
         .partition(|a| succeeded(state, a));
     state.attempts = waiting;
     let turn = state.clock.turn;
+    let mut fixed = Vec::new();
+    let written = state.last_write_call;
     for a in confirmed {
         forget_failures(state, &a);
         let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
@@ -304,7 +318,9 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
             .filter(|c| c.call > open.call && c.call < a.call)
             .map(|c| c.summary.clone())
             .collect();
+        fixed.push(p.id.clone());
         p.fixes.push(Fix {
+            clean: !(written > open.call && written < a.call),
             failed: open.summary,
             worked: a.summary,
             failed_command: open.command,
@@ -317,4 +333,5 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
             p.fixes.drain(..p.fixes.len() - 3);
         }
     }
+    fixed
 }

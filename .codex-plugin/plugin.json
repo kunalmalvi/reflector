@@ -1,7 +1,7 @@
 {
   "name": "reflector",
-  "version": "1.1.0",
-  "description": "Learns from repeated mistakes within a session. Hooks detect tool failures, failing code and user corrections; after 3 occurrences of the same pattern the agent writes a validated 'When…, always… because…' rule that is injected into the session and re-surfaced before matching tool calls. Session-only, no network, no runtime dependencies.",
+  "version": "1.2.0",
+  "description": "Self-learning guardrails for AI coding agents. Reflector turns a proven fix, a standing instruction or a repeated mistake into a validated rule, and reminds the agent before it happens again. Runs locally, no API key.",
   "author": {
     "name": "Kunal Malvi",
     "url": "https://github.com/kunalmalvi"
@@ -14,8 +14,8 @@
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "Reflector",
-    "shortDescription": "Turns repeated mistakes into session rules",
-    "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. When the same mistake happens 3 times, Codex writes a specific rule (When…, always… because…), Reflector validates it, injects it into the session and reminds Codex before the next matching command. Type /reflector in a prompt to see or manage rules.",
+    "shortDescription": "Self-learning guardrails for your coding agent",
+    "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. A fix that worked or a standing instruction becomes a rule at once; repeated mistakes become one on the second or third occurrence. Rules are validated, injected into the session and shown before the next matching command. Type /reflector in a prompt to see or manage them.",
     "developerName": "Kunal Malvi",
     "category": "Coding",
     "capabilities": ["Interactive"],

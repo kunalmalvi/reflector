@@ -31,7 +31,9 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 
 **Rules learned earlier in this session** (you are a subagent). Follow them like your own instructions. If Reflector asks you for a rule, put the rule line in your final report.
 
-**Repeated mistake: pattern pN.** Before you continue the task:
+**Learned rN from a fix that worked.** Your retry succeeded with no file changed, so Reflector wrote the rule itself. Follow it. If it is wrong, say so and remove or revise it.
+
+**Repeated mistake: pattern pN**, or **Remember this: pattern pN** (the user told you how it is done). Before you continue the task:
 
 1. Find the root cause the occurrences have in common, not just the symptom. "What worked" lines are evidence of the fix. "after your reply" shows what the user was correcting.
    If a draft is offered, use it when it captures the root cause. Otherwise write a better rule.
@@ -39,7 +41,7 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 3. Put this line in your reply, on its own line, exactly in this shape:
 
    ```
-   I noticed I made this mistake 3 times. Adding rule [p4]: "When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with 'String to replace not found'."
+   Adding rule [p4]: "When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with 'String to replace not found'."
    ```
 
    In confirm mode the request says `Proposing rule [pN]` instead. Use that wording. A revision you write in confirm mode also waits for the user to approve it.
