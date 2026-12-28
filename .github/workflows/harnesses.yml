@@ -25,59 +25,183 @@ jobs:
       matrix:
         include:
           - name: gemini
-            install: npm install --global @google/gemini-cli@0.74.1
-          - name: antigravity
+            os: ubuntu-latest
             install: >-
-              fetch google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz |
-              tar xz -C "$TOOLS" && ln -s "$TOOLS/antigravity" "$BIN/agy"
+              npm install --global @google/gemini-cli@0.74.1
           - name: copilot
-            install: npm install --global @github/copilot@1.0.129
+            os: ubuntu-latest
+            install: >-
+              npm install --global @github/copilot@1.0.129
           - name: qwen
-            install: npm install --global @qwen-code/qwen-code@0.33.1
-          - name: junie
+            os: ubuntu-latest
             install: >-
-              fetch JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-linux-amd64.zip > "$TOOLS/junie.zip" &&
-              unzip -q "$TOOLS/junie.zip" -d "$TOOLS" && ln -s "$TOOLS/junie-app/bin/junie" "$BIN/junie"
-          - name: goose
-            install: >-
-              fetch aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.bz2 |
-              tar xj -C "$TOOLS" && ln -s "$TOOLS/goose" "$BIN/goose"
-          - name: crush
-            install: >-
-              fetch charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Linux_x86_64.tar.gz |
-              tar xz -C "$TOOLS" && ln -s "$TOOLS/crush_1.2.1_Linux_x86_64/crush" "$BIN/crush"
-          - name: opencode
-            install: >-
-              fetch anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz | tar xz -C "$BIN"
-          - name: opencode1
-            install: >-
-              fetch anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64.tar.gz | tar xz -C "$BIN"
-          - name: kilo
-            install: >-
-              fetch Kilo-Org/kilocode/releases/download/v7.11.3/kilo-linux-x64.tar.gz |
-              tar xz -C "$TOOLS" && ln -s "$TOOLS/kilo" "$BIN/kilo"
-          - name: pi
-            install: >-
-              fetch earendil-works/pi/releases/download/v1.12.0/pi-linux-x64.tar.gz |
-              tar xz -C "$TOOLS" && ln -s "$TOOLS/pi/pi" "$BIN/pi"
+              npm install --global @qwen-code/qwen-code@0.33.1
           - name: openclaw
-            install: npm install --global openclaw@2026.12.21
+            os: ubuntu-latest
+            install: >-
+              npm install --global openclaw@2026.12.21
           - name: cline
-            install: npm install --global cline@3.0.77
+            os: ubuntu-latest
+            install: >-
+              npm install --global cline@3.0.77
           - name: deepseek
-            install: npm install --global @deepseek-ai/dsh@0.4.0-rc.1
-          - name: grok
-            install: curl -fsSL https://x.ai/cli/install.sh | bash
-          - name: hermes
+            os: ubuntu-latest
             install: >-
-              curl -fsSL https://hermesagent.com/install.sh |
-              bash -s -- --skip-setup --no-gateway-service --skip-browser --skip-computer-use --branch v1.1.2
+              npm install --global @deepseek-ai/dsh@0.4.0-rc.1
+          - name: antigravity
+            os: ubuntu-latest
+            install: >-
+              release google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz 'antigravity' agy
+          - name: junie
+            os: ubuntu-latest
+            install: >-
+              release JetBrains/junie/releases/download/4327.13/junie-eap-4327.13-linux-amd64.zip 'junie-app/bin/junie' junie
+          - name: goose
+            os: ubuntu-latest
+            install: >-
+              release aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-unknown-linux-gnu.tar.bz2 'goose' goose
+          - name: crush
+            os: ubuntu-latest
+            install: >-
+              release charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Linux_x86_64.tar.gz 'crush' crush
+          - name: opencode
+            os: ubuntu-latest
+            install: >-
+              release anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz 'opencode' opencode
+          - name: opencode1
+            os: ubuntu-latest
+            install: >-
+              release anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64.tar.gz 'opencode' opencode
+          - name: kilo
+            os: ubuntu-latest
+            install: >-
+              release Kilo-Org/kilocode/releases/download/v7.11.3/kilo-linux-x64.tar.gz 'kilo' kilo
+          - name: pi
+            os: ubuntu-latest
+            install: >-
+              release earendil-works/pi/releases/download/v1.12.0/pi-linux-x64.tar.gz 'pi' pi
           - name: openhands
+            os: ubuntu-latest
             install: >-
-              fetch OpenHands/OpenHands-CLI/releases/download/1.16.0/openhands-linux-x86_64 > "$BIN/openhands" &&
-              chmod +x "$BIN/openhands"
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
+              release OpenHands/OpenHands-CLI/releases/download/1.16.0/openhands-linux-x86_64 '' openhands
+          - name: grok
+            os: ubuntu-latest
+            install: >-
+              curl -fsSL https://x.ai/cli/install.sh | bash
+          - name: hermes
+            os: ubuntu-latest
+            install: >-
+              curl -fsSL https://hermesagent.com/install.sh | bash -s -- --skip-setup --no-gateway-service --skip-browser --skip-computer-use --branch v1.1.2
+          - name: gemini
+            os: macos-15-intel
+            install: >-
+              npm install --global @google/gemini-cli@0.74.1
+          - name: copilot
+            os: macos-15-intel
+            install: >-
+              npm install --global @github/copilot@1.0.129
+          - name: qwen
+            os: macos-15-intel
+            install: >-
+              npm install --global @qwen-code/qwen-code@0.33.1
+          - name: openclaw
+            os: macos-15-intel
+            install: >-
+              npm install --global openclaw@2026.12.21
+          - name: cline
+            os: macos-15-intel
+            install: >-
+              npm install --global cline@3.0.77
+          - name: deepseek
+            os: macos-15-intel
+            install: >-
+              npm install --global @deepseek-ai/dsh@0.4.0-rc.1
+          - name: antigravity
+            os: macos-15-intel
+            install: >-
+              release google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_mac_x64.tar.gz 'antigravity' agy
+          - name: goose
+            os: macos-15-intel
+            install: >-
+              release aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-apple-darwin.tar.bz2 'goose' goose
+          - name: crush
+            os: macos-15-intel
+            install: >-
+              release charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Darwin_x86_64.tar.gz 'crush' crush
+          - name: opencode
+            os: macos-15-intel
+            install: >-
+              release anomalyco/opencode/releases/download/v2.6.7/opencode-darwin-x64.zip 'opencode' opencode
+          - name: kilo
+            os: macos-15-intel
+            install: >-
+              release Kilo-Org/kilocode/releases/download/v7.11.3/kilo-darwin-x64.zip 'kilo' kilo
+          - name: pi
+            os: macos-15-intel
+            install: >-
+              release earendil-works/pi/releases/download/v1.12.0/pi-darwin-x64.tar.gz 'pi' pi
+          - name: openhands
+            os: macos-15-intel
+            install: >-
+              release OpenHands/OpenHands-CLI/releases/download/1.16.0/openhands-macos-intel '' openhands
+          - name: grok
+            os: macos-15-intel
+            install: >-
+              curl -fsSL https://x.ai/cli/install.sh | bash
+          - name: hermes
+            os: macos-15-intel
+            install: >-
+              curl -fsSL https://hermesagent.com/install.sh | bash -s -- --skip-setup --no-gateway-service --skip-browser --skip-computer-use --branch v1.1.2
+          - name: gemini
+            os: windows-latest
+            install: >-
+              npm install --global @google/gemini-cli@0.74.1
+          - name: copilot
+            os: windows-latest
+            install: >-
+              npm install --global @github/copilot@1.0.129
+          - name: qwen
+            os: windows-latest
+            install: >-
+              npm install --global @qwen-code/qwen-code@0.33.1
+          - name: openclaw
+            os: windows-latest
+            install: >-
+              npm install --global openclaw@2026.12.21
+          - name: cline
+            os: windows-latest
+            install: >-
+              npm install --global cline@3.0.77
+          - name: deepseek
+            os: windows-latest
+            install: >-
+              npm install --global @deepseek-ai/dsh@0.4.0-rc.1
+          - name: antigravity
+            os: windows-latest
+            install: >-
+              release google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_windows_x64.zip 'antigravity.exe' agy.exe
+          - name: goose
+            os: windows-latest
+            install: >-
+              release aaif-goose/goose/releases/download/v1.64.0/goose-x86_64-pc-windows-msvc.zip 'goose.exe' goose.exe
+          - name: crush
+            os: windows-latest
+            install: >-
+              release charmbracelet/crush/releases/download/v1.2.1/crush_1.2.1_Windows_x86_64.zip 'crush.exe' crush.exe
+          - name: opencode
+            os: windows-latest
+            install: >-
+              release anomalyco/opencode/releases/download/v2.6.7/opencode-windows-x64.zip 'opencode.exe' opencode.exe
+          - name: kilo
+            os: windows-latest
+            install: >-
+              release Kilo-Org/kilocode/releases/download/v7.11.3/kilo-windows-x64.zip 'kilo.exe' kilo.exe
+          - name: pi
+            os: windows-latest
+            install: >-
+              release earendil-works/pi/releases/download/v1.12.0/pi-windows-x64.zip 'pi.exe' pi.exe
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -87,13 +211,39 @@ jobs:
         with:
           node-version: 24
       - name: Install ${{ matrix.name }}
+        shell: bash
         run: |
-          fetch() { curl -fsSL --retry 3 "https://github.com/$1"; }
-          export TOOLS="$RUNNER_TEMP/tools" BIN="$HOME/.local/bin"
+          export TOOLS="$HOME/tools" BIN="$HOME/.local/bin"
           mkdir -p "$TOOLS" "$BIN"
-          echo "$BIN" >> "$GITHUB_PATH"
-          echo "$HOME/.grok/bin" >> "$GITHUB_PATH"
+          # release <path on github.com> <program inside the archive> <name to run it by>
+          release() {
+            file="$TOOLS/${1##*/}"
+            curl -fsSL --retry 3 "https://github.com/$1" -o "$file"
+            case "$file" in
+              *.tar.gz) tar xzf "$file" -C "$TOOLS" ;;
+              *.tar.bz2) tar xjf "$file" -C "$TOOLS" ;;
+              *.zip) 7z x -y "-o$TOOLS" "$file" >/dev/null 2>&1 || unzip -qo "$file" -d "$TOOLS" ;;
+              *) cp "$file" "$BIN/$3"; chmod +x "$BIN/$3"; return ;;
+            esac
+            program=$(find "$TOOLS" -type f \( -path "*/$2" -o -name "$2" \) | head -1)
+            test -n "$program"
+            chmod +x "$program"
+            if [ "$RUNNER_OS" = Windows ]; then
+              cygpath -w "$(dirname "$program")" >> "$GITHUB_PATH"
+              [ "$2" = "$3" ] || cp "$program" "$(dirname "$program")/$3"
+            else
+              ln -s "$program" "$BIN/$3"
+            fi
+          }
+          if [ "$RUNNER_OS" != Windows ]; then
+            echo "$BIN" >> "$GITHUB_PATH"
+            echo "$HOME/.grok/bin" >> "$GITHUB_PATH"
+          fi
           export PATH="$BIN:$PATH"
           ${{ matrix.install }}
       - name: Install, use and uninstall Reflector
-        run: E2E_REFLECTOR="$PWD/target/release/reflector" python3 tests/e2e/harnesses.py ${{ matrix.name }}
+        shell: bash
+        run: |
+          binary="$PWD/target/release/reflector"
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -w "$binary").exe"; fi
+          E2E_REFLECTOR="$binary" python -u tests/e2e/harnesses.py ${{ matrix.name }}
