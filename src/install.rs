@@ -534,10 +534,17 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 .filter(|(event, _)| *event != "SubagentStart")
                 .collect();
             // Grok runs hooks in PowerShell on Windows, unless GROK_SHELL says otherwise.
-            vec![Change::Own(
-                dir.join("hooks").join("reflector.json"),
-                pretty(&nested(places, Shell::Pwsh, binary, name, &events, 10)?),
-            )]
+            vec![
+                Change::Own(
+                    dir.join("hooks").join("reflector.json"),
+                    pretty(&nested(places, Shell::Pwsh, binary, name, &events, 10)?),
+                ),
+                // Grok rejects a slash command it does not know.
+                Change::Own(
+                    dir.join("commands").join("reflector.md"),
+                    format!("---\ndescription: {ABOUT}\n---\n/reflector $ARGUMENTS\n"),
+                ),
+            ]
         }
         "openhands" => {
             let mut hooks = Map::new();

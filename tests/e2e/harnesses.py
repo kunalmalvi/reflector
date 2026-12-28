@@ -45,6 +45,11 @@ def decide(conversation):
     if phase == SLASH:
         return say("Shown.")
     if phase == "E2E-APPLY":
+        # Some harnesses can pass on a rule request only with the next prompt.
+        asked = "Repeated mistake: pattern p1" in conversation.text
+        written = any(RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
+        if asked and not written and done > 0:
+            return say(LINE)
         # A refused call is made again.
         refused = "Then make the call again" in conversation.text and done == 1
         return (None, "ls .") if done == 0 or refused else say("Listed.")
@@ -74,7 +79,7 @@ class Agent:
         custom = os.environ.get(f"E2E_{name.upper()}")
         self.cli = shlex.split(custom, posix=not WINDOWS) if custom else [shutil.which(PROGRAMS[name]) or PROGRAMS[name]]
         self.first, self.then = [], []
-        self.slash, self.timeout = True, 240
+        self.slash, self.late, self.timeout = True, False, 240
         getattr(self, name)()
 
     def write(self, path, value):
@@ -207,6 +212,7 @@ context_window = 128000
         self.env.update(HERMES_HOME=str(self.home / ".hermes"))
         self.first = ["--accept-hooks", "-z"]
         self.then = ["--continue", "--accept-hooks", "-z"]
+        self.late = True  # Hermes takes context only with a prompt
 
     def openclaw(self):
         self.write(".openclaw/openclaw.json", {
@@ -223,6 +229,39 @@ context_window = 128000
 
 
 
+
+    def cline(self):
+        self.write(".cline/data/settings/providers.json", {
+            "version": 1, "lastUsedProvider": "openai-compatible",
+            "providers": {"openai-compatible": {
+                "settings": {"provider": "openai-compatible", "apiKey": "fake", "model": "fake-model",
+                             "baseUrl": self.url + "/v1"},
+                "updatedAt": "2026-01-01T00:00:00.000Z", "tokenSource": "manual"}}})
+        self.env.update(CLINE_TRUST_WORKSPACE="1", CLINE_NO_AUTO_UPDATE="1", CLINE_TELEMETRY_DISABLED="1",
+                        CLINE_PLUGIN_IMPORT_TIMEOUT_MS="30000",
+                        # Read by the ACP runs only.
+                        CLINE_SESSION_BACKEND_MODE="local", CLINE_PROVIDER="openai-compatible",
+                        CLINE_MODEL="fake-model", CLINE_API_KEY="fake")
+        cli, self.cli = self.cli, []
+        # The first run is the ordinary `cline "prompt"` (yolo mode). Later ones load its session.
+        self.first = [*cli, "-P", "openai-compatible", "-m", "fake-model"]
+        self.then = [sys.executable, str(Path(__file__).with_name("cline_acp.py")), *cli, "--"]
+
+    def deepseek(self):
+        # The default route speaks Anthropic Messages to $DEEPSEEK_BASE_URL + /v1/messages. The sandbox is off so
+        # that bash runs on any CI runner and nothing waits for approval.
+        self.env.update(DEEPSEEK_API_KEY="fake", DEEPSEEK_BASE_URL=self.url, DSH_PERMISSION_MODE="danger-full-access",
+                        DSH_TELEMETRY_DISABLED="1", DSH_HOME=str(self.home / ".dsh"))
+        base = ["--profile", "headless"]
+        sessions = self.home / ".dsh" / "sessions"
+
+        def resume():
+            # sessions/<project>/<session id>/; subagent sessions would be here too, but this script starts none.
+            newest = max(sessions.glob("*/session-*"), key=lambda p: p.stat().st_mtime)
+            return [*base, "--session-id", newest.name]
+
+        self.first = base
+        self.then = resume
 
     def say(self, prompt, first=False):
         then = self.then() if callable(self.then) and not first else self.then
@@ -268,6 +307,8 @@ def test(name, binary):
     failures = []
     failures.append(agent.say(LEARN, first=True))
     failures.append(agent.say(APPLY))
+    if agent.late:
+        failures.append(agent.say(APPLY + " again"))
     if agent.slash:
         failures.append(agent.say(SLASH))
 
@@ -287,9 +328,11 @@ def test(name, binary):
                                  timeout=60)
     left = [p for p in agent.home.rglob("*reflector*") if p.suffix in (".json", ".js", ".ts", ".toml", ".md")
             and ".local" not in p.parts and not p.name.endswith(".reflector-backup")]
+    # Hermes keeps its own record of the commands the user approved.
     shared = [p for p in [*agent.home.rglob("*.json"), *agent.home.rglob("config.yaml")]
               if "--platform " in p.read_text(errors="replace")
               and "conversations" not in p.parts  # OpenHands logs each hook command it ran
+              and p.name != "shell-hooks-allowlist.json" and "cache" not in p.parts
               and "sessions" not in p.parts and ".local" not in p.parts and not p.name.endswith("backup")]
     checks["reflector uninstall leaves nothing behind"] = uninstalled.returncode == 0 and not left and not shared
 
