@@ -45,13 +45,16 @@ def texts(value):
 
 
 def called(requests):
-    """Which `ls /missing-N` the agent really ran, read from the tool calls in what it sent to the model."""
+    """Which `ls /missing-N` the agent really ran: a tool result in what it sent to the model holds what
+    `ls` printed. A call the model got wrong, or only wrote out in its reply, leaves none."""
     found = set()
 
     def walk(value):
         if isinstance(value, dict):
-            if value.get("type") in ("tool_use", "function_call", "custom_tool_call", "local_shell_call"):
-                found.update(int(n) for n in re.findall(r"/missing-([123])\b", json.dumps(value)))
+            if value.get("type") in ("tool_result", "function_call_output", "custom_tool_call_output",
+                                     "local_shell_call_output"):
+                for text in texts(value):
+                    found.update(int(n) for n in re.findall(r"cannot access '/missing-([123])'", text))
             for item in value.values():
                 walk(item)
         elif isinstance(value, list):
@@ -301,7 +304,7 @@ def agent(name, model):
     if len(ran) < 3:
         if saved_state(data)[0] < len(ran):
             sys.exit(f"FAIL {name} with {model}: a command failed and Reflector did not record it")
-        why = f"the model called its shell for {len(ran)} of the 3 commands"
+        why = f"the model ran {len(ran)} of the 3 commands"
         print(f"::warning::{name} with {model} is inconclusive: {why}")
         report(f"| {model} | {name} | inconclusive: {why} |")
         return
