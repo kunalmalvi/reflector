@@ -9,11 +9,6 @@ on:
     # Documentation alone changes nothing these jobs check.
     paths-ignore: ["*.md", LICENSE, ".github/*.md", ".github/ISSUE_TEMPLATE/**", ".claude/**", ".kiro/**", assets/banner.svg]
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also run the macOS checks
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -23,27 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # What to run: see .github/plan.py. macOS only for a new major version, or when asked.
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      os: ${{ steps.plan.outputs.os }}
-      build: ${{ steps.plan.outputs.build }}
-      smoke: ${{ steps.plan.outputs.smoke }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: plan
-        env:
-          ASKED: ${{ inputs.macos }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 .github/plan.py
-
   test:
-    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -62,11 +41,16 @@ jobs:
 
   # The binaries that get committed to dist/ (see scripts/vendor.sh).
   build:
-    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.build) }}
+        include:
+          - { os: ubuntu-latest, targets: "x86_64-unknown-linux-musl=reflector-linux-x86_64" }
+          - { os: ubuntu-24.04-arm, targets: "aarch64-unknown-linux-musl=reflector-linux-aarch64" }
+          # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
+          - os: macos-15-intel
+            targets: "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64"
+          - { os: windows-latest, targets: "x86_64-pc-windows-msvc=reflector.exe" }
     runs-on: ${{ matrix.os }}
     env:
       # No Visual C++ runtime needed on the user's machine.
@@ -100,11 +84,12 @@ jobs:
   # Runs the exact hook commands of the manifests: with the committed binaries (which must also be
   # intact and of the manifest's version), then with the ones built above.
   smoke:
-    needs: [plan, build]
+    needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.smoke) }}
+        # `macos-latest` is Apple silicon.
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -129,11 +114,11 @@ jobs:
 
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
-    needs: [plan, build]
+    needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

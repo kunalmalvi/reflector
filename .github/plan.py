@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""Decides what CI runs, and writes it to `GITHUB_OUTPUT`.
-
-macOS runners queue long and hold up every other result, so the macOS checks run only for a new major
-version (X.0.0) or when a run is started by hand with "macos" ticked. The macOS binaries are built
-only when the program changed (or for those two cases): otherwise the committed ones still stand.
-"""
+"""Lists the harnesses CI tests, and how it installs each one, in `GITHUB_OUTPUT`."""
 
 import json
 import os
-import re
-import subprocess
 
 GITHUB = "https://github.com/"
 ANTIGRAVITY = "google-antigravity/antigravity-cli/releases/download/1.6.4/"
@@ -79,36 +72,6 @@ SCRIPT = {
     "hermes": {system: HERMES for system in ("linux", "macos")},
 }
 RUNNER = {"linux": "ubuntu-latest", "macos": "macos-15-intel", "windows": "windows-latest"}
-# What scripts/vendor.sh puts into dist/: runner -> "target=file name" pairs.
-BUILDS = {
-    "ubuntu-latest": "x86_64-unknown-linux-musl=reflector-linux-x86_64",
-    "ubuntu-24.04-arm": "aarch64-unknown-linux-musl=reflector-linux-aarch64",
-    # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
-    "macos-15-intel": "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64",
-    "windows-latest": "x86_64-pc-windows-msvc=reflector.exe",
-}
-
-
-def major(cargo_toml):
-    found = re.search(r'^version = "(\d+)\.', cargo_toml, re.M)
-    return found and found[1]
-
-
-def new_major_version(base):
-    """Whether Cargo.toml has a higher major version than at `base`."""
-    if not base:
-        return False
-    old = subprocess.run(["git", "show", f"{base}:Cargo.toml"], capture_output=True, text=True).stdout
-    return bool(old) and major(old) != major(open("Cargo.toml").read())
-
-
-def program_changed(base):
-    """Whether what goes into the binaries differs from `base`. Yes, if that cannot be told."""
-    if not base:
-        return True
-    diff = ["git", "diff", "--quiet", base, "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]
-    return subprocess.run(diff, capture_output=True).returncode != 0
-
 
 def harnesses(systems):
     rows = []
@@ -124,22 +87,9 @@ def harnesses(systems):
 
 
 def main():
-    base = os.environ.get("BASE", "")
-    if base:
-        subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", base], check=False)
-    macos = os.environ.get("ASKED") == "true" or new_major_version(base)
-    mac_build = macos or program_changed(base)
-    systems = ["linux", "windows"] + (["macos"] if macos else [])
-    runners = [RUNNER[s] for s in systems]
-    builds = [{"os": runner, "targets": targets} for runner, targets in BUILDS.items()
-              if mac_build or not runner.startswith("macos")]
-    # Apple silicon has its own runner, used for the macOS checks only.
-    smoke = runners + ["ubuntu-24.04-arm"] + (["macos-latest"] if macos else [])
-    out = {"os": json.dumps(runners), "build": json.dumps(builds), "smoke": json.dumps(smoke),
-           "harnesses": json.dumps(harnesses(systems))}
+    matrix = json.dumps(harnesses(["linux", "windows", "macos"]))
     with open(os.environ["GITHUB_OUTPUT"], "a") as file:
-        file.writelines(f"{key}={value}\n" for key, value in out.items())
-    print(f"macOS checks: {str(macos).lower()}, macOS build: {str(mac_build).lower()}")
+        file.write(f"harnesses={matrix}\n")
 
 
 if __name__ == "__main__":

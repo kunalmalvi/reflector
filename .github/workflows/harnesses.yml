@@ -4,11 +4,6 @@ name: Harnesses
 # the API. Versions are pinned; raise them here and the run shows what a new release changed.
 on:
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also run the macOS checks
-        type: boolean
-        default: false
   pull_request:
     paths:
       - .github/workflows/harnesses.yml
@@ -27,27 +22,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # What to run: see .github/plan.py. macOS only for a new major version, or when asked.
+  # The harnesses and how to install each: see .github/plan.py.
   plan:
     runs-on: ubuntu-latest
     outputs:
-      os: ${{ steps.plan.outputs.os }}
       harnesses: ${{ steps.plan.outputs.harnesses }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
-        env:
-          ASKED: ${{ inputs.macos }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 .github/plan.py
 
   # One build per system, shared by every harness job.
   build:
-    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
