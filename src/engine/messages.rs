@@ -1,5 +1,8 @@
 //! The text Reflector puts into the agent's context, and the reader for what the agent writes back.
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use super::{active_rules, latest_mistake, mistake};
 use crate::rules::{complete_rule, live, parse_rule, validate_rule};
 use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
@@ -343,12 +346,9 @@ impl Reply {
 
     /// Adds the lines of `later` that are not here yet, so a repeated line is read once.
     pub fn merge(&mut self, later: Reply) {
-        fn add<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
-            for item in from {
-                if !into.contains(&item) {
-                    into.push(item);
-                }
-            }
+        fn add<T: Clone + Eq + Hash>(into: &mut Vec<T>, from: Vec<T>) {
+            let mut seen: HashSet<T> = into.iter().cloned().collect();
+            into.extend(from.into_iter().filter(|item| seen.insert(item.clone())));
         }
         add(&mut self.adds, later.adds);
         add(&mut self.revisions, later.revisions);

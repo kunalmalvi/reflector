@@ -309,9 +309,13 @@ fn write_text(path: &std::path::Path, text: &str) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let tmp = temp_path(path);
-    fs::write(&tmp, text)?;
-    if let Ok(meta) = fs::metadata(path) {
-        fs::set_permissions(&tmp, meta.permissions())?;
+    let written = fs::write(&tmp, text).and_then(|()| match fs::metadata(path) {
+        Ok(meta) => fs::set_permissions(&tmp, meta.permissions()),
+        Err(_) => Ok(()),
+    });
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
     }
     replace_file(&tmp, path)
 }

@@ -14,7 +14,7 @@ use crate::engine::{verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_json_object, resolve, with_lock, write_json_atomic, Config, Rule, RuleStatus, State,
+    quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, Rule, RuleStatus, State,
     Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, redact, sha256_hex};
@@ -66,18 +66,24 @@ fn memory_file(store: &Store, root: &str) -> PathBuf {
     store.dir.join("projects").join(format!("{}.json", &hash[..16]))
 }
 
-fn read(file: &std::path::Path, root: &str) -> Memory {
-    read_json_object(file)
-        .map(Value::Object)
+fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
+    let raw = read_if_present(file)?;
+    Ok(raw
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
         .filter(|v| v.get("rules").is_some_and(Value::is_array))
         .and_then(|v| Memory::decode(&v))
         .unwrap_or_else(|| Memory {
             root: root.to_owned(),
             ..Memory::default()
-        })
+        }))
 }
 
+/// The project's memory for reading only: an unreadable file looks empty.
 pub fn load_memory(store: &Store, cwd: &str) -> Memory {
+    try_load_memory(store, cwd).unwrap_or_default()
+}
+
+pub fn try_load_memory(store: &Store, cwd: &str) -> io::Result<Memory> {
     let root = project_root(cwd).to_string_lossy().into_owned();
     read(&memory_file(store, &root), &root)
 }
@@ -87,7 +93,7 @@ pub fn update_memory<T>(store: &Store, cwd: &str, work: impl FnOnce(&mut Memory)
     let file = memory_file(store, &root);
     with_lock(&file, || {
         quarantine_if_corrupt(&file, |v| v.get("rules").is_some_and(Value::is_array));
-        let mut data = read(&file, &root);
+        let mut data = read(&file, &root)?;
         let result = work(&mut data);
         write_json_atomic(&file, &data.encode())?;
         Ok(result)

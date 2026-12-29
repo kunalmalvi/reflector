@@ -63,14 +63,21 @@ pub struct Flags {
     pub cwd: Option<String>,
 }
 
-fn parse_args(argv: &[String]) -> (Flags, Vec<String>) {
+/// Flags and plain arguments, or the flag whose value is missing. Guessing would let the flag take
+/// whatever follows, such as another flag, and so act on the wrong session.
+fn parse_args(argv: &[String]) -> Result<(Flags, Vec<String>), String> {
     let mut flags = Flags {
         limit: 30,
         ..Flags::default()
     };
     let mut args = Vec::new();
-    let mut it = argv.iter();
+    let mut it = argv.iter().peekable();
     while let Some(a) = it.next() {
+        let mut value = || {
+            it.next_if(|v| !v.starts_with("--") && *v != "-s")
+                .cloned()
+                .ok_or_else(|| format!("{a} needs a value."))
+        };
         match a.as_str() {
             "--json" => flags.json = true,
             "--all" => flags.all = true,
@@ -78,23 +85,17 @@ fn parse_args(argv: &[String]) -> (Flags, Vec<String>) {
             "--proven" => flags.proven = true,
             "--memory" => flags.memory = true,
             "--dry-run" => flags.dry_run = true,
-            "--session" | "-s" => flags.session = it.next().cloned(),
-            "--limit" => {
-                flags.limit = it
-                    .next()
-                    .and_then(|v| to_int(v))
-                    .filter(|&n| n > 0)
-                    .map_or(30, |n| n as usize)
-            }
-            "--key" => flags.key = it.next().cloned(),
-            "--cwd" => flags.cwd = it.next().cloned(),
+            "--session" | "-s" => flags.session = Some(value()?),
+            "--limit" => flags.limit = to_int(&value()?).filter(|&n| n > 0).map_or(30, |n| n as usize),
+            "--key" => flags.key = Some(value()?),
+            "--cwd" => flags.cwd = Some(value()?),
             other => match other.strip_prefix("--session=") {
                 Some(id) => flags.session = Some(id.to_owned()),
                 None => args.push(other.to_owned()),
             },
         }
     }
-    (flags, args)
+    Ok((flags, args))
 }
 
 /// Digits only: "3abc" is a typo, not 3.
@@ -229,6 +230,10 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         }
         _ => {}
     }
+    // Every other command shows or changes settings, which must not be taken for the defaults.
+    if !matches!(cmd.name.as_str(), "doctor" | "selftest") {
+        cmd.store.try_load_config()?;
+    }
     if let Some(output) = project::run(&cmd)? {
         return Ok(output);
     }
@@ -241,6 +246,7 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         if let Some(output) = project::global_setting(&cmd)? {
             return Ok(output);
         }
+        cmd.store.check_latest()?;
         return Ok(Output::failed(
             "No Reflector session found for this directory. Run the command from the project the agent works in, or pass --session <id>. Run \"reflector doctor\" for details.",
         ));
@@ -254,7 +260,10 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
 
 /// Runs one command line (without the program name).
 pub fn run(store: &Store, argv: &[String], ctx: &Context) -> Output {
-    let (flags, mut args) = parse_args(argv);
+    let (flags, mut args) = match parse_args(argv) {
+        Ok(parsed) => parsed,
+        Err(message) => return Output::usage(message),
+    };
     let name = if args.is_empty() {
         "status".to_owned()
     } else {

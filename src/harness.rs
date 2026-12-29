@@ -3,13 +3,14 @@
 //! hooks are written against, and turns each answer back.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::detect::hash_input;
 use crate::engine::guard::drop_call;
 use crate::hooks::{read_tail, run_hook, turn_from_transcript};
 use crate::install::{hooks_installed, Places};
@@ -950,13 +951,32 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
 
 /// Copilot writes its transcript a moment after the turn ends.
 fn wait_for_transcript(path: &str) {
-    for _ in 0..15 {
-        let written = std::fs::read(path).ok().is_some_and(|bytes| {
-            let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(64 * 1024)..]).into_owned();
-            tail.rfind("\"agentStop\"")
-                .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt))
-        });
-        if written {
+    const LONGEST: Duration = Duration::from_millis(1500);
+    const TAIL: u64 = 64 * 1024;
+    let started = Instant::now();
+    let mut read_at = None;
+    loop {
+        let Ok(mut file) = fs::File::open(path) else { return };
+        let Ok(size) = file.metadata().map(|m| m.len()) else {
+            return;
+        };
+        if read_at != Some(size) {
+            read_at = Some(size);
+            let mut bytes = Vec::new();
+            if file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).is_err()
+                || file.take(TAIL).read_to_end(&mut bytes).is_err()
+            {
+                return;
+            }
+            let tail = String::from_utf8_lossy(&bytes);
+            let written = tail
+                .rfind("\"agentStop\"")
+                .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt));
+            if written {
+                return;
+            }
+        }
+        if started.elapsed() >= LONGEST {
             return;
         }
         thread::sleep(Duration::from_millis(100));
@@ -964,7 +984,8 @@ fn wait_for_transcript(path: &str) {
 }
 
 fn before_stop(store: &Store, harness: Harness, input: &mut Value) {
-    if harness.name == "copilot" {
+    // Without a session there is nothing the transcript could add to.
+    if harness.name == "copilot" && store.session_exists(text(input, "session_id")) {
         wait_for_transcript(text(input, "transcript_path"));
     }
     if harness.name == "openhands" {
@@ -1036,9 +1057,23 @@ fn deliver(
     // Where only a refused call can carry text, advice after a failure is not worth one. Rule
     // requests reach such a harness when the turn ends.
     let worth_keeping = !harness.deny_to_inject || hook != "post-tool";
+    let call = (harness.deny_to_inject && hook == "pre-tool").then(|| {
+        let arguments = input.get("tool_input").unwrap_or(&Value::Null);
+        hash_input(text(input, "tool_name"), arguments)
+    });
     let (inject, deny) = store.update_state(session, &Meta::default(), |state| {
+        // This exact call was refused and is being made again, as asked. It is not refused a second
+        // time just to say something: what is waiting stays for another call.
+        let again = call
+            .as_ref()
+            .and_then(|call| state.refused_calls.iter().position(|refused| refused == call))
+            .map(|i| state.refused_calls.remove(i))
+            .is_some();
         if let Some(fresh) = fresh.filter(|_| worth_keeping) {
-            if !state.deferred.contains(&fresh) {
+            if again {
+                // It is about this call, which the refusal has spoken for.
+                state.delivered.push(fnv1a_hex(&fresh));
+            } else if !state.deferred.contains(&fresh) {
                 state.deferred.push(fresh);
             }
         }
@@ -1059,7 +1094,14 @@ fn deliver(
             }
             return (Vec::new(), commands);
         }
-        if !(harness.deny_to_inject && hook == "pre-tool") || denied {
+        let Some(call) = &call else {
+            return (Vec::new(), Vec::new());
+        };
+        // Preflight refused it.
+        if denied {
+            state.refused_calls.push(call.clone());
+        }
+        if denied || again {
             return (Vec::new(), Vec::new());
         }
         // Once each, so that the call made again goes through.
@@ -1070,6 +1112,7 @@ fn deliver(
             .collect();
         if !new.is_empty() {
             state.delivered.extend(new.iter().map(|t| fnv1a_hex(t)));
+            state.refused_calls.push(call.clone());
             drop_call(state);
         }
         (Vec::new(), new)

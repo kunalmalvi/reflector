@@ -1,6 +1,8 @@
 //! Checks before a tool call (preflight, stale edits, thrashing) and the log of recent calls used
 //! to learn which retry fixed a failure.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use super::normalize_file_key;
@@ -90,7 +92,7 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
 }
 
 /// Has this exact call already failed, with nothing changed since?
-pub fn preflight_check(state: &State, input_hash: &str, cfg: &Config) -> Option<Guard> {
+pub fn preflight_check(state: &mut State, input_hash: &str, cfg: &Config) -> Option<Guard> {
     if cfg.preflight == Preflight::Off || input_hash.is_empty() {
         return None;
     }
@@ -128,7 +130,14 @@ pub fn preflight_check(state: &State, input_hash: &str, cfg: &Config) -> Option<
     lines.push("  Change the call or fix the cause first.".to_owned());
     let immediate =
         state.recent_calls.len() >= 2 && state.recent_calls[state.recent_calls.len() - 2].call == failed.call;
-    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate;
+    // Deny once per failure: the cause may since have been fixed where Reflector cannot see it.
+    let block =
+        cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate && !failed.blocked;
+    if block {
+        if let Some(failed) = state.failed_calls.get_mut(input_hash) {
+            failed.blocked = true;
+        }
+    }
     Some(Guard {
         text: lines.join("\n"),
         block,
@@ -185,7 +194,8 @@ fn first_word(s: &str) -> &str {
     s.split(' ').next().unwrap_or("")
 }
 
-fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
+/// `files` are those of `call`, as a set: a patch may name very many.
+fn same_target(open: &OpenFailure, call: &CallTargets, files: &HashSet<&String>) -> bool {
     if !open.tool.eq_ignore_ascii_case(&call.tool) {
         return false;
     }
@@ -193,7 +203,7 @@ fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
         return first_word(&call.head) == first_word(&open.head);
     }
     if !open.files.is_empty() {
-        return call.files.iter().any(|f| open.files.contains(f));
+        return open.files.iter().any(|f| files.contains(f));
     }
     true
 }
@@ -219,13 +229,14 @@ pub fn note_call(
         command: command.to_owned(),
         ..Call::default()
     };
+    let files: HashSet<&String> = targets.files.iter().collect();
     for p in &state.patterns {
         let Some(open) = &p.open else { continue };
         // A missing program is fixed by another one with the same arguments.
         let replaced = p.subtype == "missing_command"
             && open.command.split_once(' ').map(|c| c.1) == command.split_once(' ').map(|c| c.1)
             && !command.is_empty();
-        if p.status == PatternStatus::Dismissed || !(same_target(open, targets) || replaced) {
+        if p.status == PatternStatus::Dismissed || !(same_target(open, targets, &files) || replaced) {
             continue;
         }
         state.attempts.retain(|a| a.pattern_id != p.id);

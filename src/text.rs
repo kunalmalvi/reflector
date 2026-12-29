@@ -4,54 +4,82 @@
 //! All matching uses a linear-time engine, so no input can make a hook stall.
 
 use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex_automata::meta::Regex;
 use regex_automata::util::captures::Captures;
 use regex_automata::Input;
 
-/// A compiled pattern. Use the [`re!`] macro to declare one.
-pub struct Re(Regex);
+/// A pattern, compiled when a text first calls for it. Use the [`re!`] macro to declare one.
+pub struct Re {
+    pattern: Box<str>,
+    /// Literals one of which every match holds (see `prefilter`).
+    needs: Option<Vec<String>>,
+    compiled: OnceLock<Regex>,
+}
 
 impl Re {
     pub fn new(pattern: &str) -> Re {
+        Re {
+            pattern: pattern.into(),
+            needs: crate::prefilter::required(pattern),
+            compiled: OnceLock::new(),
+        }
+    }
+
+    /// The compiled pattern, or `None` if it has not been needed yet and `s` cannot match it.
+    fn on(&self, s: &str) -> Option<&Regex> {
+        if self.compiled.get().is_none() {
+            if let Some(needs) = &self.needs {
+                if !crate::prefilter::may_match(needs, s) {
+                    return None;
+                }
+            }
+        }
         // Patterns are literals in this crate and are exercised by the tests.
-        Re(Regex::new(pattern).unwrap_or_else(|e| panic!("invalid pattern {pattern}: {e}")))
+        Some(self.compiled.get_or_init(|| {
+            Regex::new(&self.pattern).unwrap_or_else(|e| panic!("invalid pattern {}: {e}", self.pattern))
+        }))
     }
 
     pub fn is_match(&self, s: &str) -> bool {
-        self.0.is_match(s)
+        self.on(s).is_some_and(|re| re.is_match(s))
     }
 
     pub fn find<'a>(&self, s: &'a str) -> Option<&'a str> {
-        self.0.find(s).map(|m| &s[m.range()])
+        self.on(s)?.find(s).map(|m| &s[m.range()])
     }
 
     pub fn find_all<'a>(&self, s: &'a str) -> Vec<&'a str> {
-        self.0.find_iter(s).map(|m| &s[m.range()]).collect()
+        let Some(re) = self.on(s) else { return Vec::new() };
+        re.find_iter(s).map(|m| &s[m.range()]).collect()
     }
 
     /// Groups of the first match; index 0 is the whole match.
     pub fn captures<'a>(&self, s: &'a str) -> Option<Vec<&'a str>> {
-        let mut caps = self.0.create_captures();
-        self.0.captures(s, &mut caps);
+        let re = self.on(s)?;
+        let mut caps = re.create_captures();
+        re.captures(s, &mut caps);
         caps.is_match().then(|| groups(&caps, s))
     }
 
     pub fn captures_all<'a>(&self, s: &'a str) -> Vec<Vec<&'a str>> {
-        self.0.captures_iter(s).map(|c| groups(&c, s)).collect()
+        let Some(re) = self.on(s) else { return Vec::new() };
+        re.captures_iter(s).map(|c| groups(&c, s)).collect()
     }
 
     pub fn split<'a>(&self, s: &'a str) -> Vec<&'a str> {
-        self.0.split(s).map(|span| &s[span.start..span.end]).collect()
+        let Some(re) = self.on(s) else { return vec![s] };
+        re.split(s).map(|span| &s[span.start..span.end]).collect()
     }
 
     /// Replaces every match; `$1` and `${1}` in `replacement` refer to groups.
     pub fn replace_all(&self, s: &str, replacement: &str) -> String {
+        let Some(re) = self.on(s) else { return s.to_owned() };
         let mut out = String::with_capacity(s.len());
         let mut last = 0;
-        for caps in self.0.captures_iter(s) {
+        for caps in re.captures_iter(s) {
             let Some(m) = caps.get_match() else { continue };
             out.push_str(&s[last..m.start()]);
             out.push_str(&caps.interpolate_string(s, replacement));
@@ -65,11 +93,12 @@ impl Re {
     /// (the name or option before the value), so that a later match overlapping the value is still
     /// found. Resuming one character later instead would take quadratic time on long names.
     fn replace_if(&self, s: &str, mut decide: impl FnMut(&[&str], usize) -> Option<String>) -> String {
+        let Some(re) = self.on(s) else { return s.to_owned() };
         let mut out = String::with_capacity(s.len());
-        let mut caps = self.0.create_captures();
+        let mut caps = re.create_captures();
         let (mut copied, mut from) = (0, 0);
         while from <= s.len() {
-            self.0.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
+            re.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
             let Some(m) = caps.get_match() else { break };
             let value_start = caps.get_group(caps.group_len() - 1).map_or(m.end(), |g| g.start);
             match decide(&groups(&caps, s), value_start) {

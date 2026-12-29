@@ -224,7 +224,8 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
         let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
         if let Some(g) = command.captures(prompt) {
             let mut args = command_args(g[1]);
-            args.extend(["--session".to_owned(), hook.session_id.clone()]);
+            // First, where nothing typed can take it for its own value.
+            args.splice(0..0, ["--session".to_owned(), hook.session_id.clone()]);
             let ctx = cli::Context {
                 cwd: hook.cwd.clone(),
                 platform: hook.platform.to_owned(),
