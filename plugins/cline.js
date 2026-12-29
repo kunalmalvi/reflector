@@ -6,12 +6,18 @@ import { spawn } from "node:child_process"
 const BINARY = __REFLECTOR_BINARY__
 const PLATFORM = __REFLECTOR_PLATFORM__
 
-// Cline gives a plugin hook 3 seconds, so the binary gets less.
-function hook(name, payload) {
+// Cline gives a plugin hook 3 seconds. Every call of the binary that one of them makes, together,
+// gets less than that; what is left over when the time is up is not reported.
+const BUDGET = 2500
+const deadline = () => Date.now() + BUDGET
+
+function hook(name, payload, until = deadline()) {
   return new Promise((resolve) => {
+    const timeout = until - Date.now()
+    if (timeout < 50) return resolve({})
     let out = ""
     try {
-      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 2500 })
+      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout })
       child.on("error", () => resolve({}))
       child.stdout.on("data", (chunk) => (out += chunk))
       child.on("close", () => {
@@ -152,12 +158,13 @@ const hooks = {
     if (ours(prompt)) return // the reminder queued by afterRun, not something the user typed
     asked = false
     const notes = []
+    const until = deadline()
     if (!started) {
       started = true
       const source = messages.some((message) => message.role === "assistant") ? "resume" : "startup"
-      notes.push(context(await hook("session-start", { ...base(snapshot), source })))
+      notes.push(context(await hook("session-start", { ...base(snapshot), source }, until)))
     }
-    notes.push(context(await hook("user-prompt", { ...base(snapshot), prompt })))
+    notes.push(context(await hook("user-prompt", { ...base(snapshot), prompt }, until)))
     const text = notes.filter(Boolean).join("\n\n")
     if (text) return { appendContext: text }
   },
@@ -171,8 +178,9 @@ const hooks = {
       return
     }
     const notes = []
+    const until = deadline()
     for (const call of callsOf(toolCall, input)) {
-      const out = await hook("pre-tool", { ...base(snapshot), ...call })
+      const out = await hook("pre-tool", { ...base(snapshot), ...call }, until)
       if (context(out)) notes.push(context(out))
       const reason = denial(out)
       if (reason) {
@@ -189,10 +197,13 @@ const hooks = {
     const calls = callsOf(toolCall, input)
     const errors = failures(calls, result)
     const notes = []
-    for (const [index, call] of calls.entries()) {
+    const until = deadline()
+    // Failures first: they are what there is to learn from, should the time run out.
+    const failedFirst = [...calls.entries()].sort(([a], [b]) => (errors[a] === undefined) - (errors[b] === undefined))
+    for (const [index, call] of failedFirst) {
       const error = errors[index]
       const payload = { ...base(snapshot), ...call }
-      const out = await hook("post-tool", error === undefined ? { ...payload, tool_response: { success: true } } : { ...payload, error })
+      const out = await hook("post-tool", error === undefined ? { ...payload, tool_response: { success: true } } : { ...payload, error }, until)
       if (context(out)) notes.push(context(out))
     }
     if (notes.length) return { appendContext: notes.join("\n\n") }

@@ -10,7 +10,7 @@ function hook(name, payload) {
   return new Promise((resolve) => {
     let out = ""
     try {
-      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 10000 })
+      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 5000 })
       child.on("error", () => resolve({}))
       child.stdout.on("data", (chunk) => (out += chunk))
       child.on("close", () => {
@@ -29,6 +29,14 @@ function hook(name, payload) {
 }
 
 const context = (out) => out?.hookSpecificOutput?.additionalContext
+/** Runs a handler and drops its errors, a failing client call included: none must reach the harness. */
+const quietly = async (work) => {
+  try {
+    return await work()
+  } catch {
+    return undefined
+  }
+}
 const denial = (out) =>
   out?.hookSpecificOutput?.permissionDecision === "deny" ? out.hookSpecificOutput.permissionDecisionReason : undefined
 
@@ -43,6 +51,8 @@ function failure(status, output, exitCode, message) {
 function reflector(directory) {
   const sessions = new Map()
   const parents = new Map()
+  const created = new Set() // sessions that began in this process
+  const refused = new Set() // calls Reflector denied
 
   const session = (id) => {
     const root = parents.get(id) || id
@@ -62,8 +72,9 @@ function reflector(directory) {
   }
 
   return {
-    child(id, parent) {
+    created(id, parent) {
       if (parent) parents.set(id, parents.get(parent) || parent)
+      else if (id) created.add(id)
     },
     session,
     /** Text the model should see with its next request. */
@@ -77,7 +88,9 @@ function reflector(directory) {
       state.asked = false
       if (!state.started) {
         state.started = true
-        keep(id, context(await hook("session-start", { ...base(id), source: "resume" })))
+        // A new session also has old ones pruned; a continued one must not be pruned itself.
+        const source = created.has(id) ? "startup" : "resume"
+        keep(id, context(await hook("session-start", { ...base(id), source })))
       }
       keep(id, context(await hook("user-prompt", { ...base(id), prompt: text })))
     },
@@ -85,9 +98,16 @@ function reflector(directory) {
     async before(id, call, tool, input) {
       const out = await hook("pre-tool", { ...base(id), tool_use_id: call, tool_name: tool, tool_input: input })
       keep(id, context(out))
-      return denial(out)
+      const reason = denial(out)
+      if (reason) {
+        refused.add(call)
+        if (refused.size > 200) refused.delete(refused.values().next().value)
+      }
+      return reason
     },
     async after(id, call, tool, input, error) {
+      // The harness reports the call Reflector refused as failed; that is not the agent's mistake.
+      if (refused.has(call)) return
       const payload = { ...base(id), tool_use_id: call, tool_name: tool, tool_input: input }
       keep(
         id,
@@ -117,33 +137,46 @@ function reflector(directory) {
 async function setup(ctx) {
   const core = reflector(ctx.location?.directory || process.cwd())
 
-  await ctx.session.hook("prompt", async (event) => {
-    await core.prompt(event.sessionID, event.prompt?.text || "")
-  })
-  await ctx.session.hook("context", (event) => {
-    const notes = core.notes(event.sessionID)
-    if (notes) event.system.push({ type: "text", text: notes })
-  })
+  await ctx.session.hook("prompt", (event) =>
+    quietly(async () => {
+      // Plugins hear of no "session.created" here. A session with nothing in it yet is a new one.
+      if (!core.session(event.sessionID).started) {
+        const history = await quietly(() => ctx.session.context({ sessionID: event.sessionID }))
+        if (history?.length === 0) core.created(event.sessionID)
+      }
+      await core.prompt(event.sessionID, event.prompt?.text || "")
+    }),
+  )
+  await ctx.session.hook("context", (event) =>
+    quietly(() => {
+      const notes = core.notes(event.sessionID)
+      if (notes) event.system.push({ type: "text", text: notes })
+    }),
+  )
   await ctx.tool.hook("execute.before", async (event) => {
-    const reason = await core.before(event.sessionID, event.id, event.tool, event.input)
+    const reason = await quietly(() => core.before(event.sessionID, event.id, event.tool, event.input))
     if (reason) throw new Error(reason)
   })
-  await ctx.tool.hook("execute.after", async (event) => {
-    const output = event.result?.output
-    const error = failure(event.status, output?.output, output?.exitCode, event.error?.message)
-    await core.after(event.sessionID, event.id, event.tool, event.input, error)
-  })
-  await ctx.session.hook("experimental.idle", async (event) => {
-    // The event stream is delivered on its own; give the last words a moment to arrive.
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    const reason = await core.stop(event.sessionID)
-    if (reason) await ctx.session.synthetic({ sessionID: event.sessionID, text: reason, delivery: "steer" })
-  })
+  await ctx.tool.hook("execute.after", (event) =>
+    quietly(async () => {
+      const output = event.result?.output
+      const error = failure(event.status, output?.output, output?.exitCode, event.error?.message)
+      await core.after(event.sessionID, event.id, event.tool, event.input, error)
+    }),
+  )
+  await ctx.session.hook("experimental.idle", (event) =>
+    quietly(async () => {
+      // The event stream is delivered on its own; give the last words a moment to arrive.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const reason = await core.stop(event.sessionID)
+      if (reason) await ctx.session.synthetic({ sessionID: event.sessionID, text: reason, delivery: "steer" })
+    }),
+  )
   ;(async () => {
     try {
       for await (const event of ctx.event.subscribe({})) {
         if (event.type === "session.text.ended") core.said(event.data.sessionID, event.data.text)
-        if (event.type === "session.created") core.child(event.data.sessionID, event.data.info?.parentID || event.data.parentID)
+        if (event.type === "session.created") core.created(event.data.sessionID, event.data.info?.parentID || event.data.parentID)
       }
     } catch {
       /* the stream ends with the server */
@@ -157,7 +190,7 @@ async function server({ directory, client }) {
   const core = reflector(directory || process.cwd())
   const messages = new Map()
 
-  return {
+  const hooks = {
     "chat.message": async ({ sessionID }, { parts }) => {
       const text = parts
         .filter((part) => part.type === "text" && !part.synthetic)
@@ -169,17 +202,13 @@ async function server({ directory, client }) {
       const notes = sessionID ? core.notes(sessionID) : ""
       if (notes) system.push(notes)
     },
-    "tool.execute.before": async ({ tool, sessionID, callID }, { args }) => {
-      const reason = await core.before(sessionID, callID, tool, args)
-      if (reason) throw new Error(reason)
-    },
     "tool.execute.after": async ({ tool, sessionID, callID, args }, result) => {
       const error = failure("completed", result?.output, result?.metadata?.exit)
       await core.after(sessionID, callID, tool, args, error)
     },
     event: async ({ event }) => {
       const properties = event.properties || {}
-      if (event.type === "session.created") core.child(properties.info?.id, properties.info?.parentID)
+      if (event.type === "session.created") core.created(properties.info?.id, properties.info?.parentID)
       if (event.type === "message.updated") messages.set(properties.info?.id, properties.info?.role)
       if (event.type === "message.part.updated") {
         const part = properties.part || {}
@@ -197,6 +226,15 @@ async function server({ directory, client }) {
           await client.session.prompt({ path: { id: properties.sessionID }, body: { parts: [{ type: "text", text: reason, synthetic: true }] } })
         }
       }
+    },
+  }
+
+  return {
+    ...Object.fromEntries(Object.entries(hooks).map(([name, run]) => [name, (...args) => quietly(() => run(...args))])),
+    // The one handler whose error is meant: it is how a call is refused.
+    "tool.execute.before": async ({ tool, sessionID, callID }, { args }) => {
+      const reason = await quietly(() => core.before(sessionID, callID, tool, args))
+      if (reason) throw new Error(reason)
     },
   }
 }

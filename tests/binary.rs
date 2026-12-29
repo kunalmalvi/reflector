@@ -165,7 +165,7 @@ fn a_lock_left_behind_by_a_dead_process_does_not_block() {
 #[test]
 fn no_mistake_is_lost_when_many_hooks_run_at_once() {
     let data = TempDir::new();
-    let count = 150;
+    let count = 200;
     let children: Vec<_> = (0..count)
         .map(|i| {
             let mut child = command(&data, &["hook", "post-tool", "--platform", "claude"])

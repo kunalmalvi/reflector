@@ -15,6 +15,7 @@ pub mod hooks;
 pub mod install;
 pub mod memory;
 pub mod packs;
+mod prefilter;
 pub mod rules;
 pub mod selftest;
 pub mod state;
