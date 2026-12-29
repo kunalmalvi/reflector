@@ -2,6 +2,7 @@
 """Lists the harnesses CI tests, and how it installs each one, in `GITHUB_OUTPUT`."""
 
 import json
+import math
 import os
 
 GITHUB = "https://github.com/"
@@ -75,6 +76,8 @@ SCRIPT = {
     "hermes": {system: HERMES for system in ("linux", "macos")},
 }
 RUNNER = {"linux": "ubuntu-latest", "macos": "macos-15-intel", "windows": "windows-latest"}
+# macOS runners are few and queue for long, so each one tests several harnesses in turn.
+MAC_JOBS = 4
 
 def harnesses(systems):
     rows = []
@@ -86,7 +89,11 @@ def harnesses(systems):
                 url, inside, run_as = builds[system]
                 commands[name] = f"release {url} '{inside}' {run_as}"
         commands.update({name: scripts[system] for name, scripts in SCRIPT.items() if system in scripts})
-        rows += [{"name": name, "os": RUNNER[system], "install": command} for name, command in commands.items()]
+        names = list(commands)
+        size = math.ceil(len(names) / MAC_JOBS) if system == "macos" else 1
+        for group in (names[at:at + size] for at in range(0, len(names), size)):
+            rows.append({"name": " ".join(group), "os": RUNNER[system],
+                         "install": "\n".join(commands[name] for name in group)})
     return {"include": rows}
 
 
