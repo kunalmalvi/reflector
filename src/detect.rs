@@ -139,6 +139,20 @@ fn shell_skeleton(command: &str) -> Option<String> {
     let mut chars = command.chars();
     while let Some(c) = chars.next() {
         match c {
+            // In `$'…'` a backslash escapes, the closing quote included.
+            '$' if chars.as_str().starts_with('\'') => {
+                chars.next();
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        '\\' => {
+                            chars.next();
+                        }
+                        _ => {}
+                    }
+                }
+                out.push('q');
+            }
             '\\' => {
                 chars.next();
                 out.push('q');
@@ -155,6 +169,12 @@ fn shell_skeleton(command: &str) -> Option<String> {
                     }
                     '\\' => {
                         chars.next();
+                    }
+                    // Bash reads a quote inside `"${…}"` in ways not worth following.
+                    '$' if chars.as_str().starts_with('{') => {
+                        if chars.as_str().split('}').next()?.contains(['\'', '"']) {
+                            return None;
+                        }
                     }
                     _ => {}
                 }

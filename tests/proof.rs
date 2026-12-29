@@ -432,3 +432,18 @@ fn a_directory_is_read_from_the_way_each_system_writes_it() {
         assert_eq!(into(worked, r"C:\Work\Repo"), None, "{worked}");
     }
 }
+
+#[test]
+fn bash_quoting_is_followed_where_it_is_unusual() {
+    use reflector::detect::{only_looks, own_status};
+    for command in [
+        "echo $'a\\'b'\nmake install\necho \\'",
+        "echo \"${X:-'}\"  # c\" & make install\necho \"'\"",
+        "echo 'unclosed",
+    ] {
+        assert!(!only_looks("Bash", command), "{command}");
+        assert!(!own_status(command), "{command}");
+    }
+    assert!(only_looks("Bash", "echo $'it\\'s' && ls"));
+    assert!(own_status("grep $'\\t' file && make"));
+}
