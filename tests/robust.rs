@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use common::*;
 use reflector::detect::CallTargets;
-use reflector::engine::guard::note_call;
+use reflector::engine::guard::{note_call, Announced};
 use reflector::engine::messages::Reply;
 use reflector::harness;
 use reflector::state::{Meta, OpenFailure, Pattern, State, Store};
@@ -543,10 +543,32 @@ fn matching_two_large_patches_is_fast() {
         ..CallTargets::default()
     };
     let started = Instant::now();
-    note_call(&mut state, "t1", "", &targets, "", "", "");
+    note_call(
+        &mut state,
+        &Announced {
+            id: "t1",
+            agent: "",
+            targets: &targets,
+            summary: "",
+            command: "",
+            input_hash: "",
+            dir: "",
+        },
+    );
     assert!(state.attempts.is_empty());
     targets.files.push("aaaaaaaaaaaaaaaa/file59999.py".to_owned());
-    note_call(&mut state, "t2", "", &targets, "", "", "");
+    note_call(
+        &mut state,
+        &Announced {
+            id: "t2",
+            agent: "",
+            targets: &targets,
+            summary: "",
+            command: "",
+            input_hash: "",
+            dir: "",
+        },
+    );
     assert_eq!(state.attempts.len(), 1);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }

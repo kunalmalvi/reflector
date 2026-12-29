@@ -266,12 +266,17 @@ fn tool_name(native: &str) -> &str {
         | "Shell"
         | "Execute" => "Bash",
         "powershell" | "execute_pwsh" => "PowerShell",
-        "read" | "read_file" | "view" | "open" | "open_entire_file" => "Read",
-        "edit" | "replace" | "edit_file" | "str_replace" | "search_replace" | "str-replace-editor" => "Edit",
-        "write" | "write_file" | "create" | "create_file" | "Create" | "fs_write" | "fs_append" | "save-file" => {
-            "Write"
-        }
-        "multi_edit" | "multiedit" => "MultiEdit",
+        "read" | "read_file" | "view" | "view_file" | "open" | "open_entire_file" => "Read",
+        "edit"
+        | "replace"
+        | "edit_file"
+        | "str_replace"
+        | "search_replace"
+        | "str-replace-editor"
+        | "replace_file_content" => "Edit",
+        "write" | "write_file" | "write_to_file" | "create" | "create_file" | "Create" | "fs_write" | "fs_append"
+        | "save-file" => "Write",
+        "multi_edit" | "multiedit" | "multi_replace_file_content" => "MultiEdit",
         "ApplyPatch" => "apply_patch",
         other => other,
     }
@@ -279,7 +284,10 @@ fn tool_name(native: &str) -> &str {
 
 const ARGUMENTS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine", "cmd"]),
-    ("file_path", &["filePath", "path", "Path", "target_file"]),
+    (
+        "file_path",
+        &["filePath", "path", "Path", "target_file", "TargetFile", "AbsolutePath"],
+    ),
     (
         "old_string",
         &["oldString", "old_str", "oldStr", "before", "Target", "oldText"],
@@ -311,7 +319,7 @@ fn tool_input(native: &Value) -> Value {
 fn exit_code(harness: Harness, output: &str) -> Option<i64> {
     let marker: &Re = match harness.name {
         "gemini" | "qwen" => re!(r"(?m)^Exit Code: (\d+)\s*$"),
-        "copilot" => re!(r"<shellId: \S+ completed with exit code (\d+)>\s*$"),
+        "copilot" => re!(r"<shellId: \S+ completed with exit code (\d+)>\s*\z"),
         "antigravity" => re!(r"\ACommand exited with code (\d+)\."),
         "junie" => re!(r"\ACommand finished with exit code (\d+)\."),
         "crush" => re!(r"(?m)^Exit code (\d+)\s*$"),
@@ -543,18 +551,99 @@ fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
     (reported.map_or(output, str::to_owned), failed)
 }
 
-/// Whether a structured result states exit status 0 somewhere in it.
-fn exit_zero(value: &Value, depth: u8) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(key, v)| {
-            let status = matches!(key.as_str(), "exit_code" | "exitCode" | "returncode" | "exit");
-            (status && v.as_i64() == Some(0)) || (depth < 4 && exit_zero(v, depth + 1))
-        }),
-        Value::Array(items) => depth < 4 && items.iter().any(|v| exit_zero(v, depth + 1)),
-        Value::String(s) if depth < 4 && s.starts_with('{') => {
-            serde_json::from_str::<Value>(s).is_ok_and(|v| exit_zero(&v, depth + 1))
+/// What a harness says about a shell command that it did not mark as failed.
+#[derive(Debug, PartialEq)]
+enum Stated {
+    /// It exited with status 0.
+    Zero,
+    /// It is still running, was cancelled or was stopped by a signal.
+    Unfinished,
+    Nothing,
+}
+
+/// Reads only the place where the harness itself reports the status. A command can print anything,
+/// a status line or JSON holding `exit_code` included, so what it printed is never taken for that.
+/// Gemini CLI and Crush report no status for a success, nor do Devin, Droid, Kiro or Augment as
+/// far as their documentation says, so for them nothing printed can stand in for one.
+fn stated(harness: Harness, payload: &Value, output: &str) -> Stated {
+    use Stated::{Nothing, Unfinished, Zero};
+    let null = Value::Null;
+    let at = |key: &str| payload.get(key).unwrap_or(&null);
+    let parsed = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or_else(|| value.clone())
+    };
+    let zero = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64) == Some(0);
+    let when = |is_zero: bool| if is_zero { Zero } else { Nothing };
+    // Harnesses that head or end every finished command with its status.
+    let marked = |found: bool| match exit_code(harness, output) {
+        Some(0) if found => Zero,
+        Some(_) => Nothing,
+        None => Unfinished,
+    };
+    let stopped = || {
+        let start = output
+            .trim_start()
+            .trim_start_matches("<untrusted_context>")
+            .trim_start();
+        start.starts_with("Command was ") && start.contains("cancelled")
+            || re!(r"(?m)^Signal: (?:[1-9]\d*|SIG[A-Z]+)\s*$").is_match(output)
+    };
+    match harness.name {
+        "gemini" if stopped() => Unfinished,
+        "qwen" => {
+            // The closing lines of a report that starts as Qwen's reports do.
+            let closing = re!(
+                r"(?s)\ADirectory: .*\nExit Code: 0\nSignal: (?:\(none\)|0)\n(?:Background PIDs: [^\n]*\n)?Process Group PGID: [^\n]*\s*\z"
+            );
+            if stopped() {
+                Unfinished
+            } else {
+                when(closing.is_match(output))
+            }
         }
-        _ => false,
+        "copilot" | "antigravity" | "junie" => marked(true),
+        "goose" => {
+            let report = at("tool_output");
+            let status = report.pointer("/structuredContent/exit_code").and_then(Value::as_i64);
+            when(status == Some(0) && report.get("isError") != Some(&Value::Bool(true)))
+        }
+        "grok" => {
+            let response = at("tool_response");
+            match text(response, "signal") {
+                "" => when(text(response, "type") == "Bash" && zero(response, "exit_code")),
+                _ => Unfinished,
+            }
+        }
+        "openhands" => {
+            let response = at("tool_response");
+            match response.get("exit_code").and_then(Value::as_i64) {
+                Some(-1) => Unfinished,
+                status => when(status == Some(0) && response.get("is_error") != Some(&Value::Bool(true))),
+            }
+        }
+        "hermes" => {
+            let result = parsed(payload.pointer("/extra/result").unwrap_or(&null));
+            // A command handed to the background answers with exit code 0 and its process.
+            if result.get("session_id").is_some() {
+                Unfinished
+            } else {
+                when(zero(&result, "exit_code"))
+            }
+        }
+        "cursor" => when(zero(&parsed(at("tool_output")), "exitCode")),
+        // Reflector's own plugins say what the harness told them.
+        "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek" | "amp" => {
+            let response = at("tool_response");
+            if response.get("interrupted") == Some(&Value::Bool(true)) {
+                Unfinished
+            } else {
+                when(zero(response, "exit_code"))
+            }
+        }
+        _ => Nothing,
     }
 }
 
@@ -573,16 +662,10 @@ fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
         input.insert("error".to_owned(), json!(error));
     } else {
         input.insert("hook_event_name".to_owned(), json!("PostToolUse"));
-        let zero = exit_code(harness, &output) == Some(0)
-            || ["tool_response", "tool_result", "tool_output", "result"]
-                .iter()
-                .filter_map(|key| payload.get(*key))
-                .chain(payload.pointer("/extra/result"))
-                .any(|result| exit_zero(result, 0));
-        let response = if zero {
-            json!({ "success": true, "exit_code": 0 })
-        } else {
-            json!({ "success": true })
+        let response = match shell.then(|| stated(harness, payload, &output)) {
+            Some(Stated::Zero) => json!({ "success": true, "exit_code": 0 }),
+            Some(Stated::Unfinished) => json!({ "success": true, "interrupted": true }),
+            _ => json!({ "success": true }),
         };
         input.insert("tool_response".to_owned(), response);
         input.remove("error");

@@ -204,8 +204,11 @@ const hooks = {
       const error = errors[index]
       const payload = { ...base(snapshot), ...call }
       // Cline marks each command: true means it exited with 0.
-      const exited = call.tool_name === "Bash" && [result?.output].flat()[index]?.success === true
-      const response = exited ? { success: true, exit_code: 0 } : { success: true }
+      const item = [result?.output].flat()[index]
+      // "Proceed while running" resolves as a success although the command has not finished.
+      const running = /^\[Command is still running/.test(String(item?.result ?? ""))
+      const exited = call.tool_name === "Bash" && item?.success === true && !running
+      const response = exited ? { success: true, exit_code: 0 } : { success: true, ...(running ? { interrupted: true } : {}) }
       const out = await hook("post-tool", error === undefined ? { ...payload, tool_response: response } : { ...payload, error }, until)
       if (context(out)) notes.push(context(out))
     }

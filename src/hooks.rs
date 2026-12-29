@@ -10,12 +10,12 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, only_reads,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, only_reads, start_dir,
     summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
-    note_file_read, note_shell_read, preflight_check, stale_edit_guard,
+    note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
 };
 use crate::engine::messages::{
     build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
@@ -393,12 +393,15 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         let hash = hash_input(tool, tool_input);
         note_call(
             state,
-            id,
-            hook.text("agent_id"),
-            &targets,
-            &summarize_call(tool, tool_input),
-            &command,
-            &hash,
+            &Announced {
+                id,
+                agent: hook.text("agent_id"),
+                targets: &targets,
+                summary: &summarize_call(tool, tool_input),
+                command: &command,
+                input_hash: &hash,
+                dir: &start_dir(&hook.cwd, tool_input),
+            },
         );
         if targets.reads {
             note_file_read(state, &targets.files);
@@ -481,6 +484,7 @@ fn ran(hook: &Hook) -> Ran {
     let set = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
     let unfinished = set(tool_input, "run_in_background")
         || set(tool_input, "is_background")
+        || set(tool_input, "background")
         || set(hook.input, "is_interrupt")
         || set(response, "interrupted")
         || response.get("backgroundTaskId").is_some();
@@ -522,10 +526,24 @@ fn codex_results(transcript: &str, ids: &[String]) -> HashMap<String, (i64, Stri
             continue;
         };
         let output = output.as_str().map_or_else(|| output.to_string(), str::to_owned);
-        // The status heads the report, ahead of anything the command printed.
-        let (head, body) = output.split_once("Output:\n").unwrap_or((output.as_str(), ""));
-        let status = re!(r#"(?:Process exited with code |"exit_code":\s*)(\d+)"#);
-        if let Some(code) = status.captures(head).and_then(|found| found[1].parse().ok()) {
+        let report = serde_json::from_str::<Value>(&output).ok().filter(Value::is_object);
+        let (code, body) = match &report {
+            // A JSON report: its own status field, never what the command printed into it.
+            Some(report) => (
+                report
+                    .pointer("/metadata/exit_code")
+                    .or_else(|| report.get("exit_code"))
+                    .and_then(Value::as_i64),
+                report.get("output").and_then(Value::as_str).unwrap_or(""),
+            ),
+            None => {
+                // The status heads the report, ahead of anything the command printed.
+                let (head, body) = output.split_once("Output:\n").unwrap_or((output.as_str(), ""));
+                let status = re!(r"Process exited with code (\d+)");
+                (status.captures(head).and_then(|found| found[1].parse().ok()), body)
+            }
+        };
+        if let Some(code) = code {
             results.insert(id.to_owned(), (code, take_chars(body, 8000).to_owned()));
         }
     }
@@ -610,6 +628,10 @@ fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &
         state.seen_tool_use_ids.push(id.to_owned());
     }
     mark_call_failed(state, id, tool, &det.input_hash);
+    // A call taken for a success until its status was read is no fix after all.
+    for p in &mut state.patterns {
+        p.fixes.retain(|f| id.is_empty() || f.call_id != id);
+    }
     let cfg = hook.settings(state);
     let outcome = record_mistake(state, det, &cfg);
     // Preflight already told the agent before the call ran; don't repeat it after.

@@ -126,18 +126,45 @@ pub fn replaced_program(subtype: &str, error: &str, failed: &str, worked: &str) 
     let (new, same) = worked.trim().split_once(' ')?;
     let program = re!(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$");
     let usable = |name: &str| program.is_match(name) && !NOT_A_REPLACEMENT.contains(&name);
-    (old != new && arguments == same && usable(old) && usable(new) && says_missing(error, old))
-        .then(|| (old.to_owned(), new.to_owned()))
+    (old != new
+        && arguments == same
+        && usable(old)
+        && usable(new)
+        && same_program(old, new)
+        && says_missing(error, old))
+    .then(|| (old.to_owned(), new.to_owned()))
+}
+
+/// Whether two names are one program: a version suffix, or a stand-in that takes the same
+/// arguments. That `node --version` works says nothing about how to run `python --version`.
+fn same_program(old: &str, new: &str) -> bool {
+    fn family(name: &str) -> &str {
+        match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+            "py" => "python",
+            "nodejs" => "node",
+            "podman" => "docker",
+            "fdfind" => "fd",
+            "batcat" => "bat",
+            "gmake" => "make",
+            "clang" => "gcc",
+            "clang++" => "g++",
+            other => other,
+        }
+    }
+    family(old) == family(new)
 }
 
 /// The rule a verified fix speaks for, and whether it is about running from outside a directory.
 /// Its words are the agent's own command and fixed phrases.
-pub fn proven_rule(pattern: &Pattern, fix: &Fix, error: &str, cwd: &str) -> Option<(String, bool)> {
+pub fn proven_rule(pattern: &Pattern, fix: &Fix, error: &str) -> Option<(String, bool)> {
     let head = pattern.command_head.as_str();
-    if !re!(r"^[A-Za-z0-9_+-]+( [A-Za-z0-9_:+-]+){0,2}$").is_match(head) {
+    // The program's name may hold dots, as `test.sh` and `python3.12` do.
+    let plain = re!(r"^[A-Za-z0-9_+.-]*[A-Za-z0-9][A-Za-z0-9_+.-]*( [A-Za-z0-9_:+-]+){0,2}$");
+    if !plain.is_match(head) {
         return None;
     }
-    if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command, cwd) {
+    let moved = (!fix.dir.is_empty()).then(|| moved_into(&fix.failed_command, &fix.worked_command, &fix.dir));
+    if let Some(dir) = moved.flatten() {
         // Looking around says nothing about how to do things here.
         let program = fix.failed_command.split_whitespace().next().unwrap_or("");
         let looks = NOT_A_REPLACEMENT.contains(&program) || matches!(program, "test" | "diff" | "pwd" | "cd");
@@ -202,7 +229,10 @@ pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
             "When starting {}, always check and stop any process already bound to the port first {because}.",
             quote_code(&head("the dev server"), 30)
         )
-    } else if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command, &state.cwd) {
+    } else if let Some(dir) = (!fix.dir.is_empty())
+        .then(|| moved_into(&fix.failed_command, &fix.worked_command, &fix.dir))
+        .flatten()
+    {
         let head = head(fix.failed_command.split_whitespace().next().unwrap_or(""));
         format!(
             "When running {}, always run it from the {} directory {because}.",

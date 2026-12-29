@@ -2,11 +2,12 @@
 //! to learn which retry fixed a failure.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::Value;
 
 use super::normalize_file_key;
-use crate::detect::{call_targets, CallTargets};
+use crate::detect::{call_targets, only_looks, own_status, CallTargets};
 use crate::state::{Attempt, Call, Config, Fix, MistakeType, OpenFailure, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
@@ -218,26 +219,38 @@ pub fn is_about(attempt: &Attempt, id: &str, hash: &str) -> bool {
     }
 }
 
+/// A call that is about to run, as the hook describes it.
+pub struct Announced<'a> {
+    pub id: &'a str,
+    /// The subagent making it; empty for the main agent.
+    pub agent: &'a str,
+    pub targets: &'a CallTargets,
+    pub summary: &'a str,
+    /// The command as it may be stored: redacted, on one line.
+    pub command: &'a str,
+    pub input_hash: &'a str,
+    pub dir: &'a str,
+}
+
 /// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
-pub fn note_call(
-    state: &mut State,
-    id: &str,
-    agent: &str,
-    targets: &CallTargets,
-    summary: &str,
-    command: &str,
-    input_hash: &str,
-) {
+pub fn note_call(state: &mut State, new: &Announced) {
+    let &Announced {
+        agent,
+        targets,
+        command,
+        ..
+    } = new;
     let call = Call {
-        input_hash: input_hash.to_owned(),
-        id: id.to_owned(),
+        dir: new.dir.to_owned(),
+        input_hash: new.input_hash.to_owned(),
+        id: new.id.to_owned(),
         agent: agent.to_owned(),
         call: state.clock.tool_calls,
         turn: state.clock.turn,
         tool: targets.tool.clone(),
         head: targets.head.clone(),
         files: targets.files.clone(),
-        summary: summary.to_owned(),
+        summary: new.summary.to_owned(),
         command: command.to_owned(),
         ..Call::default()
     };
@@ -262,11 +275,26 @@ pub fn note_call(
             summary: call.summary.clone(),
             command: call.command.clone(),
             input_hash: call.input_hash.clone(),
-            clean: open.turn == call.turn && state.last_write_call <= open.call,
+            clean: open.turn == call.turn && state.last_write_call <= open.call && state.last_unsafe_call <= open.call,
+            masked: !own_status(&targets.command),
+            // A directory is only worth naming when both calls started at the project's root.
+            dir: if open.dir == call.dir && at_root(state, &call.dir) {
+                call.dir.clone()
+            } else {
+                String::new()
+            },
             ..Attempt::default()
         });
     }
+    if !only_looks(&targets.tool, &targets.command) {
+        state.last_unsafe_call = call.call;
+    }
     state.recent_calls.push(call);
+}
+
+/// Where the session started, or the top of a repository.
+fn at_root(state: &State, dir: &str) -> bool {
+    !dir.is_empty() && (dir == state.home.trim_end_matches(['/', '\\']) || Path::new(dir).join(".git").exists())
 }
 
 /// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
@@ -339,7 +367,16 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
         let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
             continue;
         };
-        let Some(open) = p.open.take() else { continue };
+        let Some(open) = &p.open else { continue };
+        // A success that neither runs the failed command again nor swaps its program, such as
+        // `npm run` after `npm test`, leaves the failure open for the retry that follows.
+        let related = open.command.is_empty()
+            || a.command.ends_with(&open.command)
+            || a.command.split_once(' ').map(|c| c.1) == open.command.split_once(' ').map(|c| c.1);
+        let open = open.clone();
+        if related {
+            p.open = None;
+        }
         let between: Vec<String> = state
             .recent_calls
             .iter()
@@ -351,6 +388,8 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
             call_id: a.id.clone(),
             clean: a.clean,
             verified: a.verified,
+            masked: a.masked,
+            dir: a.dir,
             failed: open.summary,
             worked: a.summary,
             failed_command: open.command,

@@ -285,6 +285,7 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         p.open = Some(OpenFailure {
             call: ran.map_or(call, |c| c.call),
             agent: ran.map_or_else(String::new, |c| c.agent.clone()),
+            dir: ran.map_or_else(String::new, |c| c.dir.clone()),
             turn,
             id: det.tool_use_id.clone(),
             tool: det.tool.clone(),
@@ -399,12 +400,12 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
         let Some(fix) = pattern
             .fixes
             .last()
-            .filter(|f| open && f.clean && f.verified && !pattern.no_auto)
+            .filter(|f| open && f.clean && f.verified && !f.masked && !pattern.no_auto)
         else {
             continue;
         };
         let error = latest_mistake(state, pattern).map_or("", |m| m.error.as_str());
-        let Some((text, at_root)) = messages::proven_rule(pattern, fix, error, &state.cwd) else {
+        let Some((text, at_root)) = messages::proven_rule(pattern, fix, error) else {
             continue;
         };
         // Said once and undone: not to be said again.

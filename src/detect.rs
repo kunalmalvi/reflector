@@ -3,6 +3,8 @@
 
 use std::sync::LazyLock;
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::state::{MistakeType, Source};
@@ -124,6 +126,86 @@ pub fn only_reads(head: &str) -> bool {
 
 fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn is_shell_tool(tool: &str) -> bool {
+    re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool)
+}
+
+/// Whether the exit status of `command` is that of everything it ran. A pipe, `;`, `||`, `&` or a
+/// new line lets an earlier failure pass unseen; `&&` does not.
+pub fn own_status(command: &str) -> bool {
+    let bare = re!(r#"'[^']*'|"(?:\\.|[^"\\])*""#).replace_all(command.trim(), "q");
+    let bare = re!(r"[0-9]*>&[0-9]*-?|&>>?").replace_all(&bare, " ");
+    !bare.replace("&&", " ").contains(['|', ';', '&', '\n'])
+}
+
+/// Whether a call can only look, so that it cannot be why a later retry worked. What is not known
+/// to be harmless counts as a change.
+pub fn only_looks(tool: &str, command: &str) -> bool {
+    if command.is_empty() {
+        return re!(r"(?i)^(read|notebookread|grep|glob|ls|list_dir|list_directory|list_files|read_many_files|search|search_files|search_file_content|grep_search|find_by_name|codebase_search|webfetch|websearch|web_fetch|web_search|fetch|todowrite|todoread|update_plan|think)$")
+            .is_match(tool);
+    }
+    if !is_shell_tool(tool) || command.contains("$(") || command.contains('`') || command.contains("<(") {
+        return false;
+    }
+    let bare = re!(r#"'[^']*'|"(?:\\.|[^"\\$])*""#).replace_all(command, "q");
+    // Redirections that write nothing.
+    let bare = re!(r"[0-9]*>&[0-9]+|(?:&|[0-9]*)>>?[ \t]*/dev/null").replace_all(&bare, " ");
+    if bare.contains('>') {
+        return false;
+    }
+    re!(r"&&|\|\||[;|&\n]").split(&bare).iter().all(|part| looks_only(part))
+}
+
+fn looks_only(part: &str) -> bool {
+    let words: Vec<&str> = part
+        .split_whitespace()
+        .skip_while(|w| re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(w))
+        .collect();
+    let Some((&program, rest)) = words.split_first() else {
+        return true;
+    };
+    let has = |flags: &[&str]| rest.iter().any(|w| flags.iter().any(|f| w.starts_with(f)));
+    let first = rest.first().copied().unwrap_or("");
+    // `python --version` asks a program about itself.
+    if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "--help" | "-V")) {
+        return true;
+    }
+    match program {
+        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "ag" | "wc" | "stat" | "file" | "which" | "type" | "pwd"
+        | "tree" | "echo" | "printf" | "cd" | "test" | "[" | "du" | "df" | "basename" | "dirname" | "realpath"
+        | "readlink" | "uname" | "whoami" | "date" | "printenv" | "true" => true,
+        "find" => !has(&["-delete", "-exec", "-ok", "-fprint", "-fls"]),
+        "fd" => !has(&["-x", "-X", "--exec"]),
+        "command" => first == "-v",
+        "sed" => has(&["-n"]) && !has(&["-i", "--in-place"]),
+        "git" => match first {
+            "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "blame" | "grep" => !has(&["--output"]),
+            "branch" | "remote" => rest[1..]
+                .iter()
+                .all(|w| matches!(*w, "-a" | "-r" | "-v" | "-vv" | "--all")),
+            _ => false,
+        },
+        "npm" | "pnpm" | "yarn" => matches!(first, "ls" | "list") || rest == ["run"],
+        "pip" | "pip3" => matches!(first, "list" | "show" | "freeze"),
+        _ => false,
+    }
+}
+
+/// The directory a call starts in: the hook's, moved by a working directory among the arguments.
+pub fn start_dir(cwd: &str, input: &Value) -> String {
+    let given = ["workdir", "dir_path", "directory", "cwd", "working_dir"]
+        .iter()
+        .find_map(|key| input.get(*key).and_then(Value::as_str))
+        .filter(|d| !d.is_empty() && *d != ".");
+    let joined = match given {
+        Some(dir) => Path::new(cwd).join(dir).to_string_lossy().into_owned(),
+        None => cwd.to_owned(),
+    };
+    let trimmed = joined.trim_end_matches(['/', '\\']);
+    trimmed.strip_suffix("/.").unwrap_or(trimmed).to_owned()
 }
 
 /// First meaningful words of a shell command: `cd app && npm run test -- -x` -> `npm run test`.
@@ -446,7 +528,10 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
     }
     if re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool) {
         let shell_rules: [(&Re, &'static str); 6] = [
-            (re!(r"command not found|is not recognized as"), "missing_command"),
+            (
+                re!(r"(?m)command not found|is not recognized as|^(?:/bin/)?(?:ba|da)?sh: [0-9]+: [^ \n:]+: not found"),
+                "missing_command",
+            ),
             (
                 re!(
                     r"unknown (option|flag|command|argument|switch|subcommand)|unrecognized (option|argument|arguments|flag|subcommand)|invalid (option|argument|flag|switch|value for)|illegal option|usage:|requires an argument|no such (option|subcommand)|unexpected argument|missing (required )?argument"

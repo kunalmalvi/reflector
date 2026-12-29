@@ -140,6 +140,8 @@ record!(
         command: String,
         // The subagent that made the call; empty for the main agent.
         agent: String,
+        // The directory the call started in.
+        dir: String,
     }
 );
 
@@ -155,6 +157,10 @@ record!(
         clean: bool,
         verified: bool,
         call_id: String,
+        // A pipe, `;`, `||` or `&` hid how the command itself ended.
+        masked: bool,
+        // Where both the failed and the working call started, when that was the project's root.
+        dir: String,
     }
 );
 
@@ -262,6 +268,8 @@ record!(
         agent: String,
         // Its exit status has been looked up (Codex).
         settled: bool,
+        // The directory it started in.
+        dir: String,
     }
 );
 
@@ -316,8 +324,11 @@ record!(
         seen: bool,
         // It also reported exit status 0, which is what a rule may be learned from.
         verified: bool,
-        // Same turn, and no file was changed since the failure.
+        // Same turn, and every call since the failure could only look.
         clean: bool,
+        // Its exit status may not be its own (see `Fix`).
+        masked: bool,
+        dir: String,
     }
 );
 
@@ -354,6 +365,10 @@ record!(
     thrash_alerts: i64,
     last_thrash_call: i64 = -99,
     last_write_call: i64,
+    // The last call that could have changed something.
+    last_unsafe_call: i64,
+    // The directory the session started in.
+    home: String,
     last_prompt: LastPrompt,
     attempts: Vec<Attempt>,
     last_reply: LastReply,
@@ -937,6 +952,9 @@ impl Store {
             let mut state = self.try_load_state(session_id, meta)?;
             if let Some(cwd) = &meta.cwd {
                 state.cwd = cwd.clone();
+                if state.home.is_empty() {
+                    state.home = cwd.clone();
+                }
             }
             if let Some(platform) = meta.platform.as_ref().filter(|p| *p != "unknown") {
                 state.platform = platform.clone();
