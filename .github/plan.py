@@ -2,8 +2,8 @@
 """Decides what CI runs, and writes it to `GITHUB_OUTPUT`.
 
 macOS runners queue long and hold up every other result, so the macOS checks run only for a new major
-version (X.0.0) or when a run is started by hand with "macos" ticked. The macOS build job always
-runs: it produces the binaries users download.
+version (X.0.0) or when a run is started by hand with "macos" ticked. The macOS binaries are built
+only when the program changed (or for those two cases): otherwise the committed ones still stand.
 """
 
 import json
@@ -79,6 +79,14 @@ SCRIPT = {
     "hermes": {system: HERMES for system in ("linux", "macos")},
 }
 RUNNER = {"linux": "ubuntu-latest", "macos": "macos-15-intel", "windows": "windows-latest"}
+# What scripts/vendor.sh puts into dist/: runner -> "target=file name" pairs.
+BUILDS = {
+    "ubuntu-latest": "x86_64-unknown-linux-musl=reflector-linux-x86_64",
+    "ubuntu-24.04-arm": "aarch64-unknown-linux-musl=reflector-linux-aarch64",
+    # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
+    "macos-15-intel": "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64",
+    "windows-latest": "x86_64-pc-windows-msvc=reflector.exe",
+}
 
 
 def major(cargo_toml):
@@ -90,9 +98,16 @@ def new_major_version(base):
     """Whether Cargo.toml has a higher major version than at `base`."""
     if not base:
         return False
-    subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", base], check=False)
     old = subprocess.run(["git", "show", f"{base}:Cargo.toml"], capture_output=True, text=True).stdout
     return bool(old) and major(old) != major(open("Cargo.toml").read())
+
+
+def program_changed(base):
+    """Whether what goes into the binaries differs from `base`. Yes, if that cannot be told."""
+    if not base:
+        return True
+    diff = ["git", "diff", "--quiet", base, "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]
+    return subprocess.run(diff, capture_output=True).returncode != 0
 
 
 def harnesses(systems):
@@ -109,14 +124,22 @@ def harnesses(systems):
 
 
 def main():
-    macos = os.environ.get("ASKED") == "true" or new_major_version(os.environ.get("BASE", ""))
+    base = os.environ.get("BASE", "")
+    if base:
+        subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", base], check=False)
+    macos = os.environ.get("ASKED") == "true" or new_major_version(base)
+    mac_build = macos or program_changed(base)
     systems = ["linux", "windows"] + (["macos"] if macos else [])
     runners = [RUNNER[s] for s in systems]
-    out = {"macos": str(macos).lower(), "os": json.dumps(runners),
-           "os_arm": json.dumps(runners + ["ubuntu-24.04-arm"]), "harnesses": json.dumps(harnesses(systems))}
+    builds = [{"os": runner, "targets": targets} for runner, targets in BUILDS.items()
+              if mac_build or not runner.startswith("macos")]
+    # Apple silicon has its own runner, used for the macOS checks only.
+    smoke = runners + ["ubuntu-24.04-arm"] + (["macos-latest"] if macos else [])
+    out = {"os": json.dumps(runners), "build": json.dumps(builds), "smoke": json.dumps(smoke),
+           "harnesses": json.dumps(harnesses(systems))}
     with open(os.environ["GITHUB_OUTPUT"], "a") as file:
         file.writelines(f"{key}={value}\n" for key, value in out.items())
-    print(f"macOS checks: {out['macos']}")
+    print(f"macOS checks: {str(macos).lower()}, macOS build: {str(mac_build).lower()}")
 
 
 if __name__ == "__main__":

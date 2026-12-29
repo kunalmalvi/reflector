@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# A run takes half an hour, and only the newest push matters.
+concurrency:
+  group: real-model-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   model:
     strategy:
