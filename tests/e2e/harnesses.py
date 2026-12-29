@@ -221,6 +221,7 @@ context_window = 128000
         self.first = ["--accept-hooks", "-z"]
         self.then = ["--continue", "--accept-hooks", "-z"]
         self.late = True  # Hermes takes context only with a prompt
+        self.timeout = 600  # its first run installs its Python dependencies, which is slow on a Mac
 
     def openclaw(self):
         self.write(".openclaw/openclaw.json", {

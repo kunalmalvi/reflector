@@ -4,11 +4,6 @@ name: Harnesses
 # the API. Versions are pinned; raise them here and the run shows what a new release changed.
 on:
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also run the macOS checks
-        type: boolean
-        default: false
   pull_request:
     paths:
       - .github/workflows/harnesses.yml
@@ -27,27 +22,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # What to run: see .github/plan.py. macOS only for a new major version, or when asked.
+  # The harnesses and how to install each: see .github/plan.py.
   plan:
     runs-on: ubuntu-latest
     outputs:
-      os: ${{ steps.plan.outputs.os }}
       harnesses: ${{ steps.plan.outputs.harnesses }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
-        env:
-          ASKED: ${{ inputs.macos }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 .github/plan.py
 
   # One build per system, shared by every harness job.
   build:
-    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +58,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.harnesses) }}
     name: ${{ matrix.name }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -87,15 +77,17 @@ jobs:
           mkdir -p "$TOOLS" "$BIN"
           # release <path on github.com> <program inside the archive> <name to run it by>
           release() {
-            file="$TOOLS/${1##*/}"
+            dir="$TOOLS/$3"
+            mkdir -p "$dir"
+            file="$dir/${1##*/}"
             curl -fsSL --retry 3 "https://github.com/$1" -o "$file"
             case "$file" in
-              *.tar.gz) tar xzf "$file" -C "$TOOLS" ;;
-              *.tar.bz2) tar xjf "$file" -C "$TOOLS" ;;
-              *.zip) 7z x -y "-o$TOOLS" "$file" >/dev/null 2>&1 || unzip -qo "$file" -d "$TOOLS" ;;
+              *.tar.gz) tar xzf "$file" -C "$dir" ;;
+              *.tar.bz2) tar xjf "$file" -C "$dir" ;;
+              *.zip) 7z x -y "-o$dir" "$file" >/dev/null 2>&1 || unzip -qo "$file" -d "$dir" ;;
               *) cp "$file" "$BIN/$3"; chmod +x "$BIN/$3"; return ;;
             esac
-            program=$(find "$TOOLS" -type f \( -path "*/$2" -o -name "$2" \) | head -1)
+            program=$(find "$dir" -type f \( -path "*/$2" -o -name "$2" \) | head -1)
             test -n "$program"
             chmod +x "$program"
             if [ "$RUNNER_OS" = Windows ]; then

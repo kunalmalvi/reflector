@@ -60,7 +60,7 @@ E2E_REFLECTOR=target/release/reflector python3 tests/e2e/harnesses.py <name>
 
 ## Continuous integration
 
-Pull requests run on Linux and Windows. macOS checks run only for a new major version, or when a maintainer starts them by hand, because those runners queue for a long time. The macOS programs are built only when the program's source changes, and a change to documentation alone runs nothing.
+Pull requests run on Linux, Windows and macOS. A change to documentation alone runs nothing.
 
 ## Releases
 

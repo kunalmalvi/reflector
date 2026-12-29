@@ -5,7 +5,7 @@ mod common;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-use common::TempDir;
+use common::{start, TempDir};
 use reflector::state::{Meta, Store};
 use serde_json::json;
 
@@ -31,12 +31,12 @@ fn command(data: &TempDir, args: &[&str]) -> Command {
 }
 
 fn run(data: &TempDir, args: &[&str], stdin: &str) -> Output {
-    let mut child = command(data, args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start(
+        command(data, args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     child.wait_with_output().unwrap()
 }
@@ -99,11 +99,7 @@ fn a_hook_payload_without_arguments_still_runs_the_hook() {
 #[test]
 fn a_bare_run_does_not_wait_for_standard_input_to_end() {
     let data = TempDir::new();
-    let mut child = command(&data, &[])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = start(command(&data, &[]).stdin(Stdio::piped()).stdout(Stdio::null()));
     let held_open = child.stdin.take();
     let started = std::time::Instant::now();
     while child.try_wait().unwrap().is_none() {
@@ -168,11 +164,11 @@ fn no_mistake_is_lost_when_many_hooks_run_at_once() {
     let count = 200;
     let children: Vec<_> = (0..count)
         .map(|i| {
-            let mut child = command(&data, &["hook", "post-tool", "--platform", "claude"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut child = start(
+                command(&data, &["hook", "post-tool", "--platform", "claude"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null()),
+            );
             let input = json!({ "session_id": "busy", "cwd": data.str(), "hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
                 "tool_use_id": format!("t{i}"), "tool_input": { "command": format!("cmd{i}") }, "error": format!("cmd{i}: command not found") });
             child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
