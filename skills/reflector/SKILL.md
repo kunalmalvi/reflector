@@ -5,7 +5,7 @@ description: Turns mistakes repeated within a session into rules the agent follo
 
 # Reflector
 
-Reflector's hooks run on their own. They log mistakes, group them into patterns and, when one pattern reaches the threshold (default 3), ask you for a rule. Your part is to write good rules, put the rule line in your reply, and follow the active rules.
+Reflector's hooks run on their own. They log mistakes, group them into patterns and, when the evidence is strong enough (one to three occurrences), ask you for a rule. From a fix the harness confirms, they write the rule themselves. Your part is to write good rules, put the rule line in your reply, and follow the active rules.
 
 ## How it works
 
@@ -13,25 +13,25 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 |---|---|---|
 | Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). User corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
 | Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words, after stemming and synonyms. "Again" or "for the third time" joins the most recent correction. | Hooks |
-| Learn | A retry of a failed call that does not fail is recorded as the fix, with the calls in between. | Hooks |
-| Warn | One occurrence before the threshold, you see the mistake and the last known fix. Re-running the identical failing call is flagged at once. | Hooks |
-| Request | At the threshold, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences, what worked before, the reply the user corrected, and sometimes a draft rule. | Hooks |
+| Learn | A retry that the harness reports as successful is recorded as the fix, with the calls in between. A call that reports nothing, such as a refused or background one, is not. | Hooks |
+| Warn | One occurrence before a rule is requested, you see the mistake and the last known fix. Re-running the identical failing call is flagged at once. | Hooks |
+| Request | When a pattern has enough evidence, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences, what worked before, the reply the user corrected, and sometimes a draft rule. The threshold (default 3) applies to ordinary evidence; strong evidence needs fewer. | Hooks |
 | Write | You find the root cause and put the rule line in your reply. | You |
 | Save | When your turn ends, the `Stop` hook reads the line, validates it and saves it. If the rule is invalid, or you skipped the request, the turn continues once with the reason. | Hooks |
 | Preflight | Before a call runs, a warning is shown if the identical call already failed. Test and build reruns are flagged only when nothing changed. | Hooks |
 | Subagents | Subagents receive the active rules at start. Rule lines in their final report are saved. | Hooks |
-| Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. A single matching rule is injected right before a tool call it covers: same command, same tool, a file type it names, or a path it names. | Hooks |
+| Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. Up to two matching rules are injected with a tool call they cover: same command, same tool, a file type they name, or a path they name. | Hooks |
 | Measure | If the pattern happens 2 more times after the rule was added, you are asked to revise the rule. | Hooks |
 
 ## When you see a `[Reflector]` message
 
 **Same mistake N times.** One more occurrence will trigger a rule request. Stop retrying. Read the error, use the "Last time this worked" hint if there is one, and fix the cause before the next attempt.
 
-**You re-ran the exact call that just failed** or **this exact call already failed.** The same input will fail the same way. Change the input or fix what it depends on first. With `preflight block`, an immediate identical retry is denied.
+**You re-ran the exact call that just failed** or **this exact call already failed.** The same input will fail the same way. Change the input or fix what it depends on first. With `preflight block`, a call that has failed twice with nothing changed is denied the third time, once.
 
 **Rules learned earlier in this session** (you are a subagent). Follow them like your own instructions. If Reflector asks you for a rule, put the rule line in your final report.
 
-**Learned rN from a fix that worked.** Your retry succeeded with no file changed, so Reflector wrote the rule itself. Follow it. If it is wrong, say so and remove or revise it.
+**Learned rN from a fix that worked.** The harness reported that your retry ended with exit status 0, with no file changed, so Reflector wrote the rule itself. Follow it. If it is wrong, say so and remove or revise it.
 
 **Repeated mistake: pattern pN**, or **Remember this: pattern pN** (the user told you how it is done). Before you continue the task:
 
@@ -105,7 +105,8 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 | `revise <rN> "<rule>"` | Replace a rule's text |
 | `dismiss <pN>` | Mark a pattern as a false positive |
 | `mode auto\|confirm\|off`, `enable`, `disable` | Rule generation for this session (`--global` changes the default) |
-| `threshold <N>` | Occurrences needed before a rule is requested |
+| `threshold <N>` | Occurrences needed when the evidence is ordinary |
+| `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
 | `report` | Session report with each rule's verdict and the rules worth keeping |
 | `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
@@ -121,4 +122,4 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 - Session-only by default: rules apply to the current conversation. `/clear` deletes them, and files are pruned after 72 hours. Rules carry over only if the user turns on project memory (`/reflector memory on`), and then only rules that proved themselves.
 - Additive: rules never replace your other instructions, and safety-weakening rules are rejected.
 - The user is in control: they can remove, reject, dismiss, switch to confirm mode, or turn generation off.
-- Low noise: only explicit correction language counts, tool failures must repeat the same error, and user denials and interrupts are ignored.
+- Low noise: only explicit correction language counts, a tool failure needs a confirmed fix or a repeat of the same error before it becomes a rule, and user denials and interrupts are ignored.

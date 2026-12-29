@@ -1,6 +1,6 @@
 {
   "name": "reflector",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Self-learning guardrails for AI coding agents. Reflector turns a proven fix, a standing instruction or a repeated mistake into a validated rule, and reminds the agent before it happens again. Runs locally, no API key.",
   "author": {
     "name": "Kunal Malvi",
@@ -15,14 +15,14 @@
   "interface": {
     "displayName": "Reflector",
     "shortDescription": "Self-learning guardrails for your coding agent",
-    "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. A fix that worked or a standing instruction becomes a rule at once; repeated mistakes become one on the second or third occurrence. Rules are validated, injected into the session and shown before the next matching command. Type /reflector in a prompt to see or manage them.",
+    "longDescription": "Hooks watch for failing tool calls, failing code and user corrections. A fix that worked or a standing instruction becomes a rule at once; repeated mistakes become one on the second or third occurrence. Rules are validated, injected into the session and shown before the next matching command. Type $reflector in a prompt to see or manage them.",
     "developerName": "Kunal Malvi",
     "category": "Coding",
     "capabilities": ["Interactive"],
     "websiteURL": "https://github.com/kunalmalvi/reflector",
     "brandColor": "#6366F1",
     "defaultPrompt": [
-      "/reflector status",
+      "$reflector status",
       "Show the rules Reflector learned in this session"
     ],
     "composerIcon": "./assets/app-icon.svg",

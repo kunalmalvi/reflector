@@ -1,12 +1,12 @@
 # Troubleshooting
 
-Start with `/reflector doctor`. It shows the version and binary in use, and checks the state directory, the config file and the session lookup. Then run `/reflector selftest`, or `/reflector selftest codex`. It sends a scripted session through the installed hooks in a temporary directory and reports each step: warning, request, saving, injection, reminder, validation and compaction. On Codex, or from a terminal, run `<plugin-root>/dist/reflector doctor` or `<plugin-root>/dist/reflector selftest`.
+Start with `/reflector doctor`. It shows the version and binary in use, and checks the state directory, the config file and the session lookup. `/reflector selftest`, or `/reflector selftest codex`, checks the program itself: it runs a scripted session through its hook handlers in a temporary directory and reports each step. It does not go through your harness, so it does not show that the harness runs the hooks. In Codex, type `$reflector` instead of `/reflector`. From a terminal, run `<plugin-root>/dist/reflector doctor` or `<plugin-root>/dist/reflector selftest`.
 
 ## Nothing happens
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `doctor` says "no session found" | Hooks are not running | Claude Code: check `/plugin` shows the plugin enabled, then restart. Codex: open `/hooks` and trust the Reflector hooks. Codex skips untrusted hooks silently. |
+| `doctor` says "no session found" | Hooks are not running | Claude Code: check `/plugin` shows the plugin enabled, then restart. Codex: open `/hooks` and trust the Reflector hooks. `codex exec` skips untrusted hooks silently. |
 | Every hook fails with "No such file or directory", or on Windows without Git | Claude Code is older than 2.1.139 | Run `claude update` and restart. |
 | "no binary for ..." | There is no prebuilt binary for this system | Run `cargo build --release` in the plugin directory. |
 | Mistakes are logged but no rule is requested | Mode is `off`, the type is not tracked, or the count is below the threshold | Run `/reflector status`, then `/reflector enable`, `/reflector track <type> on`, or `/reflector threshold 2` |
@@ -37,6 +37,8 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | Symptom | Cause | Fix |
 |---|---|---|
 | Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
+| Rules still there after `/clear` | The harness does not tell hooks about `/clear` | `/reflector clear` |
+| No rule written from a fix | The harness reports no exit status for a successful command, a file changed before the retry, or the change was not a `cd` or a replaced program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
 | A `*.corrupt-<timestamp>` file appeared | A session, config or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
 | `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
@@ -46,8 +48,8 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Rules did not carry over | Memory is off (the default), or the rule never proved itself | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
-| A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule that fails twice without a revision is dropped automatically. |
+| Rules did not carry over | Memory is off (the default), the rule never proved itself, or it was learned from one failure or instruction | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
+| A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule whose mistake comes back in two sessions without a revision is dropped automatically. |
 | Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
 
 ## Files

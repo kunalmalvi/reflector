@@ -6,7 +6,7 @@ One repository serves as a Claude Code plugin, a Codex plugin and, through `refl
 
 One binary, two modes:
 
-- `reflector hook <event> --platform claude|codex` reads the hook payload as JSON on stdin and prints the hook's JSON response. It always exits 0, so a Reflector bug can never block the agent. Set `REFLECTOR_DEBUG=1` to see errors.
+- `reflector hook <event> --platform <harness>` reads the hook payload as JSON on stdin and prints the hook's JSON response. It always exits 0, so a Reflector bug can never block the agent. Set `REFLECTOR_DEBUG=1` to see errors.
 - `reflector <command>` is the CLI that the slash command, the agent and the user call.
 
 Codex and the slash command run `dist/reflector`, a small shell script that picks the binary for the platform. Claude Code hooks start `dist/reflector` directly (`command` plus `args`): on macOS and Linux that runs the script, and on Windows it runs `dist/reflector.exe`, so no shell is needed.
@@ -29,7 +29,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `harness.rs` | One `Harness` entry per supported harness. Turns its payloads into Claude Code's shapes, moves text to an event that can deliver it, and writes answers in its protocol. |
 | `install.rs` | `reflector install` / `uninstall` / `harnesses`: each harness's configuration files. `plugins/` holds the JavaScript and TypeScript plugins it writes. |
 
-To add a harness: add the entry in `harness.rs` and its files in `install.rs`, record real payloads in `tests/harness.rs`, add it to `tests/e2e/harnesses.py` and `.github/workflows/harnesses.yml`.
+To add a harness: add the entry in `harness.rs` and its files in `install.rs`, record real payloads in `tests/harness.rs`, add it to `tests/e2e/harnesses.py`, and say in `.github/plan.py` how CI installs it.
 
 ### Hook events
 
@@ -37,8 +37,8 @@ To add a harness: add the entry in `harness.rs` and its files in `install.rs`, r
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Loads remembered rules when project memory is on. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
 | `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. Runs `/reflector …` prompts itself. |
-| `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects a rule that matches the call, at most once per turn. |
-| `post-tool` | PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. On Codex, a success confirms the candidate fix. |
+| `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects up to two rules that match the call. A rule comes back in the same turn only after 15 more tool calls. |
+| `post-tool` | PostToolUse, PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. A success the harness reports confirms the candidate fix, and a rule is written from it only when the harness also reports exit status 0. |
 | `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN` (nothing but dismissals when the mode is `off`; in confirm mode a revision is held in `pending_revision`). Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
 | `subagent-start` | SubagentStart | SubagentStart | Injects the active rules into the subagent |
 | `subagent-stop` | SubagentStop | SubagentStop | Saves rule lines from the subagent's final report. Never blocks. |
@@ -46,7 +46,7 @@ To add a harness: add the entry in `harness.rs` and its files in `install.rs`, r
 
 Platform differences to keep in mind:
 
-- Codex has no `PostToolUseFailure`. Its shell `tool_response` is the raw output text with no exit code, so failures are recognised by error signatures.
+- Codex has no `PostToolUseFailure`. Its shell `tool_response` is the raw output text with no exit code, so failures are recognised by error signatures. The exit status is read from the session transcript.
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.
 - On Windows, Claude Code uses PowerShell when Git is not installed, so hooks must not depend on a shell. Codex uses `commandWindows`, run by cmd or PowerShell.
@@ -77,7 +77,7 @@ echo '{"session_id":"s1","cwd":"/tmp/p","prompt":"start"}' | $R hook user-prompt
 for i in 1 2 3; do
   echo '{"session_id":"s1","cwd":"/tmp/p","hook_event_name":"PostToolUseFailure","tool_name":"Edit","tool_use_id":"t'$i'","tool_input":{"file_path":"a.ts"},"error":"String to replace not found in file."}' \
     | $R hook post-tool --platform claude
-done   # the third call prints the rule request
+done   # the second call, an identical retry, already prints the rule request
 echo '{"session_id":"s1","cwd":"/tmp/p","stop_hook_active":false,"last_assistant_message":"Adding rule [p1]: \"When editing with Edit, always Read the file first because old_string was stale.\""}' \
   | $R hook stop --platform claude
 $R --session s1 stats

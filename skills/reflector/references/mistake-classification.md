@@ -28,6 +28,9 @@ These are not counted as mistakes: prompts inside subagents (`agent_id` set, bec
 | `missing_command` | Shell: command not found, not recognized |
 | `wrong_params` | Unknown or invalid flag, usage text, missing argument, MCP call errors |
 | `timeout`, `permission` | Timed out; permission denied or EACCES |
+| `port_in_use`, `dependency_error` | Address already in use; package versions cannot be resolved |
+| `git_error` | Merge conflict, not a git repository, non-fast-forward |
+| `network_error`, `env_error` | Connection refused or reset; no Docker daemon, missing database or table |
 | `failed_command` | Any other failing shell command that is not a build, run or test |
 | `failed_request` | WebFetch / WebSearch errors |
 
@@ -42,6 +45,7 @@ Failures of commands that build, run, lint or test code. These include `python`,
 | `test_failure` | FAILED, assertion errors, "N failed" |
 | `import_error` | ModuleNotFoundError, cannot find module, unresolved import |
 | `runtime` | Traceback, uncaught exception, panic, segfault |
+| `lint_error` | Any failure of `eslint`, `ruff`, `biome`, `prettier`, `flake8`, `pylint`, `clippy`, `golangci-lint` |
 | `build` | Any other failure of these commands |
 
 A user message that says the code is broken ("there's a bug", "it still crashes", "same error", or a pasted stack trace) is also typed `code`, with subtype `logic_bug`, `test_failure` or `syntax`.
@@ -52,8 +56,8 @@ Explicit correction language from the user:
 
 - Starts with "no," or "nope,". Friendly openers such as "no worries" and "no thanks" do not count.
 - "that's wrong / incorrect / not what I asked"
-- "you misunderstood / missed / overlooked …"
-- "don't assume / stop guessing"
+- "you misunderstood …"
+- "you missed / overlooked …" and "don't assume / stop guessing", only together with another signal such as "again"
 - "wrong file / function / language / branch …"
 - "stop using / adding …"
 
@@ -65,7 +69,8 @@ The user points back at something they already said:
 
 - "as I said / mentioned / told you"
 - "I already told you", "I specifically asked"
-- "you forgot / ignored …", "we already agreed"
+- "you forgot / ignored …"
+- "we already agreed", only together with another signal such as "again"
 - "for the third time"
 
 Subtypes: `forgot_preference`, `forgot_context`, `contradicted`.
@@ -87,23 +92,17 @@ Because tool failures must repeat the *same* error, three different failing test
 
 ## Learning what fixed a failure
 
-Every tool call is noted in `PreToolUse`. After a tool failure, the pattern keeps an *open failure*. The next call that targets the same thing is a candidate fix: the same tool, plus the same command or the same file. If no failure arrives for that call, it is recorded as the fix, with up to 3 calls made in between.
+Every tool call is noted in `PreToolUse`. After a tool failure, the pattern keeps an *open failure*. The next call by the same agent that targets the same thing is a candidate fix: the same tool with the same program or file, or, for a missing program, the same arguments with another program.
 
-A candidate is confirmed in one of three ways:
-
-- At the end of the turn (`Stop`) or the next prompt.
-- After 4 more tool calls.
-- On Codex, by its `PostToolUse` success event, right away.
-
-If a failure arrives for the candidate's `tool_use_id`, the candidate is discarded.
+A candidate becomes a fix only when the harness reports that it worked. A call that reports nothing (refused, cancelled, or still running in the background) is dropped at the end of the turn, and a failure reported for it discards it at once. On Codex, whose hooks are not told the exit status, it is read from the session transcript when the turn ends.
 
 Fixes are used in three places:
 
-- **Early warning** (count = threshold − 1): "Last time this worked: …".
+- **Early warning** (one occurrence before a rule is requested): "Last time this worked: …".
 - **Rule request**: "What worked after an earlier failure: …".
 - **Draft rule**: an edit failure fixed after a read becomes "always read the current file contents right before the edit". A command fixed by a different command becomes "always use `X` instead of `Y`". Drafts are offered only if they pass validation.
 
-A failure whose input is byte-for-byte the same as the previous failure in its pattern is a *blind retry* and is flagged at once.
+A failure of the same call as the previous failure in its pattern, with nothing changed in between, is a *blind retry*. Two calls are the same when the tool and its input match; the description an agent gives a command is ignored.
 
 ## Preflight
 
@@ -111,7 +110,7 @@ A failure whose input is byte-for-byte the same as the previous failure in its p
 
 - `tool_usage` failures, such as a wrong flag, a missing command or a wrong path, warn on every identical rerun.
 - `code` failures, such as tests and builds, warn only if nothing changed since the failure. "Changed" means a file tool or `apply_patch`, or a shell command that writes, installs or changes git state (`sed -i`, `>`, `npm install`, `git checkout` ...).
-- With `preflight block`, a call is denied when it fails twice identically, nothing has changed since, and it is retried immediately.
+- With `preflight block`, a call that failed twice identically, with nothing changed since, is denied once when it is made again immediately.
 
 ## Linking to user rules
 
@@ -136,9 +135,16 @@ How many occurrences are needed depends on how strong the evidence is. The thres
 
 | Evidence | Rule created |
 |---|---|
-| A retry worked with no file changed: the same command after `cd <dir> &&`, or another program in place of a missing one | After 1 failure, written by Reflector from the fix |
+| A fix the harness confirms: in the same turn, with no file changed, the retry ends with exit status 0 | After 1 failure, written by Reflector from the fix, in the two cases below |
 | A correction that says how it is done ("never …", "from now on …", "we always …") | Asked for at once |
-| A shell command that cannot work as run (missing program, unknown option, missing module, permission, port in use, dependency conflict), an identical retry with nothing changed, or "I already told you" | On occurrence 2 (threshold minus 1) |
-| Anything else, such as failing tests or failed edits | At the threshold |
+| A shell command that cannot work as run (missing program, unknown option, missing module, permission, port in use, dependency conflict), an identical retry with nothing changed, or "I already told you" | Asked for on occurrence 2 (threshold minus 1) |
+| Anything else, such as failing tests or failed edits | Asked for at the threshold |
+
+Reflector writes a rule from a fix only in two cases:
+
+- **A directory.** The same command worked after `cd <dir> &&`, the directory is inside the project, and the error says something was not found: "When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory."
+- **A replacement.** The error says a program is missing and the same arguments worked with another one: "When running `python`, always use `python3` instead because `python` is not installed here."
+
+The text comes from the agent's command and fixed phrases, never from tool output. A rule you removed, rejected or dismissed is not written again. Harnesses that report no exit status for a successful command, such as Gemini CLI and Crush, get no rules of this kind.
 
 `smart off` uses the threshold for everything and writes no rule on its own.
