@@ -162,6 +162,7 @@ Harnesses
   harnesses                   Which AI coding harnesses are on this machine, and where Reflector is
   install <harness|all>       Add Reflector to a harness (gemini, copilot, qwen, opencode, pi, ...)
   uninstall <harness|all>     Remove it again, leaving your other settings
+                              (--dry-run: show which files either would change)
 
 Viewing
   status                      Overview: mode, counts, rules, patterns close to the threshold (default)
@@ -225,7 +226,13 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         "help" | "-h" | "--help" => return Ok(Output::ok(help())),
         "version" | "--version" => return Ok(Output::ok(VERSION)),
         verb @ ("install" | "uninstall" | "harnesses") => {
-            let (ok, out) = install::command_line(&Places::from_env(), &install::this_binary()?, verb, &cmd.args);
+            let (ok, out) = install::command_line(
+                &Places::from_env(),
+                &install::this_binary()?,
+                verb,
+                &cmd.args,
+                cmd.flags.dry_run,
+            );
             return Ok(if ok { Output::ok(out) } else { Output::failed(out) });
         }
         _ => {}
