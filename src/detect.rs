@@ -273,8 +273,19 @@ pub fn summarize_call(tool: &str, input: &Value) -> String {
     }
 }
 
+/// Identifies a call: the same tool with the same input. What an agent writes to describe a command
+/// changes from one try to the next and changes nothing about what runs, so it is left out.
 pub fn hash_input(tool: &str, input: &Value) -> String {
-    fnv1a_hex(&format!("{tool}\0{input}"))
+    let runs = input.get("command").or_else(|| input.get("cmd")).is_some();
+    match input.as_object().filter(|_| runs) {
+        Some(fields) => {
+            let mut fields = fields.clone();
+            fields.remove("description");
+            fields.remove("justification");
+            fnv1a_hex(&format!("{tool}\0{}", Value::Object(fields)))
+        }
+        None => fnv1a_hex(&format!("{tool}\0{input}")),
+    }
 }
 
 // ---------------------------------------------------------------- tool failures

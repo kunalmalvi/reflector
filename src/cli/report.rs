@@ -133,12 +133,17 @@ pub(super) fn status(state: &State, cfg: &Config) -> String {
     out.join("\n")
 }
 
+/// "1 turn", "2 turns".
+fn counted(n: i64, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 pub(super) fn stats(state: &State, cfg: &Config) -> String {
     let mut out = vec![format!(
-        "Mistakes by type (session {}, {} turns, {} tool calls):",
+        "Mistakes by type (session {}, {}, {}):",
         short_id(&state.session_id),
-        state.clock.turn,
-        state.clock.tool_calls
+        counted(state.clock.turn, "turn"),
+        counted(state.clock.tool_calls, "tool call")
     )];
     for &t in MistakeType::ALL {
         let ignored = if cfg.tracks(t) { "" } else { "  (not tracked)" };
@@ -252,12 +257,12 @@ pub(super) fn report(state: &State, cfg: &Config) -> String {
         "# Reflector session report".to_owned(),
         String::new(),
         format!(
-            "Session {} ({}): {} turns, {} tool calls, {} mistakes ({counts}).",
+            "Session {} ({}): {}, {}, {} ({counts}).",
             short_id(&state.session_id),
             state.platform,
-            state.clock.turn,
-            state.clock.tool_calls,
-            state.mistakes.len()
+            counted(state.clock.turn, "turn"),
+            counted(state.clock.tool_calls, "tool call"),
+            counted(state.mistakes.len() as i64, "mistake")
         ),
     ];
     if failed > 0 {

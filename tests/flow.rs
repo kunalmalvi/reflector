@@ -206,6 +206,17 @@ fn codex_is_told_to_type_dollar_reflector() {
 }
 
 #[test]
+fn a_command_described_differently_is_still_the_same_call() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    let call = |description: &str| json!({ "command": "pytest -q", "description": description });
+    s.fail_call("Bash", call("Run the tests"), MISSING_MODULE);
+    let (_, warned) = s.pre("Bash", call("Try the tests again"));
+    assert!(warned.contains("This exact call already failed once"), "{warned}");
+}
+
+#[test]
 fn mode_off_tracks_and_a_tool_call_is_counted_once() {
     let env = Env::new();
     let s = env.session("s1");
