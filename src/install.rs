@@ -899,9 +899,13 @@ fn blank(name: &str, text: &str) -> bool {
 fn runs_reflector(text: &str, name: &str) -> bool {
     Node::parse(text.trim_start_matches(BOM)).is_some_and(|doc| own::contains_hook(&doc, name))
         || text.contains(&format!("const PLATFORM = \"{name}\""))
-        || text
-            .lines()
-            .any(|line| line.contains("reflector") && line.contains(&format!("--platform {name}")))
+        // The program itself being run, not a path that has the word in it.
+        || text.lines().any(|line| {
+            let marker = format!("--platform {name}");
+            line.split_once(&marker).is_some_and(|(before, _)| {
+                re!(r#"(?i)(?:^|[/\\"' \t])reflector(?:\.exe)?\\*["']?[ \t]+hook[ \t]+[a-z-]+[ \t]+$"#).is_match(before)
+            })
+        })
 }
 
 /// Whether a shared file already has something of Reflector's.
@@ -1236,6 +1240,10 @@ fn list(places: &Places) -> String {
 
 /// The `harnesses`, `install` and `uninstall` commands: (succeeded, what to print).
 pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String], dry_run: bool) -> (bool, String) {
+    // A mistyped `--dry-run` must not turn a look into a change.
+    if let Some(option) = names.iter().find(|name| name.starts_with('-')) {
+        return (false, format!("Unknown option \"{option}\". Nothing was changed."));
+    }
     if let Err(e) = check_home(places) {
         return (false, e.to_string());
     }

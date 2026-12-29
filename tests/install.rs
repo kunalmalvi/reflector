@@ -961,3 +961,15 @@ impl Home {
         fs::read_to_string(self.dir.join(rel)).unwrap_or_default()
     }
 }
+
+#[test]
+fn a_mistyped_option_changes_nothing() {
+    let home = TempDir::new();
+    let places = Places::at(home.path());
+    let names = ["gemini".to_owned(), "--dryrun".to_owned()];
+    for verb in ["install", "uninstall"] {
+        let (ok, said) = reflector::install::command_line(&places, &source(&home), verb, &names, false);
+        assert!(!ok && said.contains("Nothing was changed"), "{said}");
+        assert!(!home.join(".gemini").exists() && !places.binary().exists());
+    }
+}

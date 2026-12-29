@@ -165,7 +165,7 @@ fn doctor(cmd: &Command) -> Output {
             "FAIL {e}. Hooks change nothing until the settings can be read."
         )),
         Ok(Some(raw)) if serde_json::from_slice::<Value>(&raw).is_err() => lines.push(format!(
-            "FAIL config is not valid JSON, so defaults are in use: {}",
+            "FAIL config is not valid JSON, so no rule is written and nothing is pruned until it is fixed: {}",
             config.display()
         )),
         Ok(_) => {}

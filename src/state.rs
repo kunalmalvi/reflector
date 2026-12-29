@@ -851,11 +851,26 @@ impl Store {
     /// The settings in force. An unreadable file reads as the defaults, so whatever writes must use
     /// [`Store::try_load_config`] or go through [`Store::update_state`], which fail instead.
     pub fn load_config(&self) -> Config {
-        self.effective(&read_json_object(&self.config_path()).unwrap_or_default())
+        self.settings(read_if_present(&self.config_path()).ok().flatten().as_deref())
     }
 
     pub fn try_load_config(&self) -> io::Result<Config> {
-        Ok(self.effective(&read_object(&self.config_path())?))
+        Ok(self.settings(read_if_present(&self.config_path())?.as_deref()))
+    }
+
+    /// A settings file with a typing mistake must not read as no settings, or `{"mode":"off",}`
+    /// would turn rules on and a longer `ttl_hours` would be forgotten: until it is fixed, no
+    /// rule is written and nothing is pruned.
+    fn settings(&self, raw: Option<&[u8]>) -> Config {
+        let text = raw.map(|raw| raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw));
+        let stored = text.and_then(parse_object);
+        let broken = stored.is_none() && text.is_some_and(|t| !t.iter().all(u8::is_ascii_whitespace));
+        let mut cfg = self.effective(&stored.unwrap_or_default());
+        if broken {
+            cfg.mode = self.mode.unwrap_or(Mode::Off);
+            cfg.ttl_hours = 0;
+        }
+        cfg
     }
 
     fn effective(&self, stored: &Map<String, Value>) -> Config {

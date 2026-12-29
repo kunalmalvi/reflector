@@ -368,3 +368,18 @@ fn data_from_the_old_directory_name_moves_over() {
         base.join("reflector")
     );
 }
+
+#[test]
+fn a_settings_file_with_a_typing_mistake_turns_no_rule_on_and_prunes_nothing() {
+    let env = Env::new();
+    std::fs::write(env.data.join("config.json"), "{\"mode\":\"off\",}").unwrap();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Adding rule [p1]: \"{EDIT_RULE}\""));
+    assert!(s.state().rules.is_empty());
+    assert_eq!(env.store.load_config().ttl_hours, 0);
+    // An empty file is no settings at all.
+    std::fs::write(env.data.join("config.json"), "\n").unwrap();
+    assert_eq!(env.store.load_config().ttl_hours, 72);
+}
