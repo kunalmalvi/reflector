@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::normalize_file_key;
-use crate::detect::{call_targets, only_looks, own_status, CallTargets};
+use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets};
 use crate::state::{Attempt, Call, Config, Fix, MistakeType, OpenFailure, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
@@ -241,6 +241,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
         ..
     } = new;
     let call = Call {
+        after_cd: state.shell_moved,
         dir: new.dir.to_owned(),
         input_hash: new.input_hash.to_owned(),
         id: new.id.to_owned(),
@@ -255,6 +256,9 @@ pub fn note_call(state: &mut State, new: &Announced) {
         ..Call::default()
     };
     let files: HashSet<&String> = targets.files.iter().collect();
+    // Claude Code reports where its shell is, and Codex starts a new one for each call. Elsewhere a
+    // `cd` may still be in force without the hook's directory showing it.
+    let directory_known = matches!(state.platform.as_str(), "claude" | "codex") || !call.after_cd;
     for p in &state.patterns {
         let Some(open) = &p.open else { continue };
         // A missing program is fixed by another one with the same arguments.
@@ -278,7 +282,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
             clean: open.turn == call.turn && state.last_write_call <= open.call && state.last_unsafe_call <= open.call,
             masked: !own_status(&targets.command),
             // A directory is only worth naming when both calls started at the project's root.
-            dir: if open.dir == call.dir && at_root(state, &call.dir) {
+            dir: if directory_known && open.dir == call.dir && at_root(state, &call.dir) {
                 call.dir.clone()
             } else {
                 String::new()
@@ -289,6 +293,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
     if !only_looks(&targets.tool, &targets.command) {
         state.last_unsafe_call = call.call;
     }
+    state.shell_moved |= changes_directory(&targets.command);
     state.recent_calls.push(call);
 }
 

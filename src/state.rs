@@ -142,6 +142,8 @@ record!(
         agent: String,
         // The directory the call started in.
         dir: String,
+        // A shell command before this one changed directory.
+        after_cd: bool,
     }
 );
 
@@ -270,6 +272,8 @@ record!(
         settled: bool,
         // The directory it started in.
         dir: String,
+        // A shell command before this one changed directory.
+        after_cd: bool,
     }
 );
 
@@ -369,6 +373,8 @@ record!(
     last_unsafe_call: i64,
     // The directory the session started in.
     home: String,
+    // Some command has changed directory, which a shell kept between calls remembers.
+    shell_moved: bool,
     last_prompt: LastPrompt,
     attempts: Vec<Attempt>,
     last_reply: LastReply,

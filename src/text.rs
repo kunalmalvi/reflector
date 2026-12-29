@@ -246,26 +246,41 @@ fn stands_in(value: &str) -> bool {
         || re!(r#"\A["'`]?\{[A-Za-z_][A-Za-z0-9_.]*\}["'`]?\z"#).is_match(value)
 }
 
-/// A piece of code that yields a value, unquoted and code from start to end: `os.getenv("X")`,
-/// `config.token`, `Option<String>`. A password that merely looks a little like code is not.
+/// A piece of code that yields a value, unquoted: `os.getenv("X")`, `config.token`,
+/// `Option<String>`, `f"user:{id}"`. A password that merely looks a little like code is not.
 fn is_code(value: &str) -> bool {
+    // A call on something (`jwt.sign(`, `Hash::make(`, `$request->input(`) is code however it goes on.
+    if re!(r#"\A\$?[A-Za-z_]\w*(?:(?:\?\.|\.|::|->)[A-Za-z_]\w*)+[(\[](?:[)\]]|[\{\[\$"'A-Za-z_0-9]|\z)"#).is_match(value)
+        // `str(uuid.uuid4())`, and the parameters of a function: `(ctx) => …`.
+        || re!(r"\A[A-Za-z_]\w*\([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\(|\A\([A-Za-z_]*[,)]").is_match(value)
+    {
+        return true;
+    }
+    // A template that fills in names.
+    if re!(r#"\Af["'][^"']*\{[A-Za-z_][\w.]*\}"#).is_match(value) {
+        return true;
+    }
     if value.len() > 100 {
         return false;
     }
-    let value = value.trim_end_matches(['.', ',', ';', ':', '?', '}', '&', '|']);
-    // A call or a lookup, with nothing but names, short numbers and quoted names inside.
+    let value = value.trim_end_matches(['.', ',', ';', ':', '?', '!', '}', '&', '|', ')']);
+    // A call or a lookup of one name, with nothing but names, quoted names and indexes inside.
     let call = re!(
-        r#"\A[A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)*(?:(?:\((?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})?\)?|\[(?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})?\]?)(?:(?:\.|::)[A-Za-z_]\w*)*)+\)?\z"#
+        r#"\A[A-Za-z_]\w*(?:\((?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?)?|\[(?:(?:[A-Za-z_][\w.]*)?(?:[+-]?[0-9]{1,3})?|["'][A-Za-z_][\w.-]*["']?)\]?)\z"#
     );
     // A generic type.
     let generic = re!(r"\A[A-Z][A-Za-z]*<(?:[A-Z&\[]|u8|i32|str|string|number|boolean)[\w.<>\[\], &]*\z");
     // An attribute of the environment, of the settings, or one that is named for what it holds.
-    let path = re!(r"\A[A-Za-z_]+(?:\.[A-Za-z_]+)+\z").is_match(value)
-        && (re!(r"\A(?:process|import|os|ENV|env|config|settings|self|this|options|args|req|request)\.")
+    let path = re!(r"\A[A-Za-z_]+(?:\??\.[A-Za-z_]+)+\z").is_match(value)
+        && (re!(r"\A(?:process|import|os|ENV|env|config|settings|self|this|options|args|req|request)\??\.")
             .is_match(value)
             || value.rsplit('.').next().is_some_and(names_credential));
     let environment = re!(r"\A(?:process\.env|import\.meta\.env|os\.environ)\.[A-Z][A-Z0-9_]*\z").is_match(value);
-    path || environment || call.is_match(value) || generic.is_match(value)
+    // `headers["token"]`, `tokens[i+1]`
+    let lookup =
+        re!(r#"\A[A-Za-z_][\w.]*\[(?:[A-Za-z_][\w.]*(?:[+-][0-9]{1,3})?|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})\]?\z"#)
+            .is_match(value);
+    path || environment || lookup || call.is_match(value) || generic.is_match(value)
 }
 
 /// Whether an identifier such as `AWS_SECRET_ACCESS_KEY` names a credential.
@@ -376,7 +391,7 @@ fn redact_url_passwords(s: &str) -> String {
             continue;
         };
         // `localhost:5173/@vite` holds a port, not a password. `2024#x@host` holds no port.
-        if re!(r#"\A[0-9]{1,5}(?:[/"'<>\s]|\z)"#).is_match(&s[start..token_end]) {
+        if re!(r#"\A[0-9]{1,5}(?:[/"'<>\s]|\z|[?#](?:/|[\w.%-]+=|\z))"#).is_match(&s[start..token_end]) {
             continue;
         }
         let query = first_from(&queries, first).unwrap_or(token_end);
@@ -504,7 +519,7 @@ fn redact_program_passwords(input: &str) -> String {
     s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
         .replace_all(&s, "${1}[redacted]");
     // SQL: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`.
-    s = re!(r"(?i)(?-u:\b)((?:password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")
+    s = re!(r"(?i)(?-u:\b)((?:(?:with|encrypted|unencrypted|(?:user|role)[ \t]+[^ \t\n']+)[ \t]+password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")
         .replace_all(&s, "${1}'[redacted]'");
     if s.contains("password") {
         // netrc: `machine host login me password X`, on one line or several.
@@ -535,7 +550,10 @@ fn redact_cookies(s: &str) -> String {
         for g in pair.captures_all(found) {
             let start = g[0].as_ptr() as usize - found.as_ptr() as usize;
             // Attributes of the cookie, not its value.
-            let attribute = matches!(g[2].to_ascii_lowercase().as_str(), "path=" | "domain=" | "expires=");
+            let attribute = matches!(
+                g[2].to_ascii_lowercase().as_str(),
+                "path=" | "domain=" | "expires=" | "max-age=" | "samesite=" | "priority="
+            );
             if !attribute {
                 out.push_str(&found[rest..start]);
                 out.push_str(g[1]);
@@ -569,7 +587,7 @@ pub fn redact(input: &str) -> String {
         &s,
         re!(r#"(?i)(?-u:\b)(authorization)\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:(bearer|basic|token|apikey|bot)[ \t]+)?"#),
         re!(r#"\A[^\s"',;\\]{8,}"#),
-        |g, v| !stands_in(v) && (!g[2].is_empty() || has_digit(v)),
+        |g, v| !stands_in(v) && (!g[2].is_empty() || has_digit(v) && !is_code(v)),
     );
     s = redact_after(
         &s,
@@ -631,7 +649,8 @@ pub fn redact(input: &str) -> String {
             let next_name = v.len() < 80 && v.ends_with(':');
             let password = ["password", "passwd", "pwd", "secret", "passphrase"]
                 .iter()
-                .any(|word| name.contains(word));
+                .any(|word| name.contains(word))
+                || re!(r"pass(?:$|[_-])").is_match(&name);
             let unquoted = !v.starts_with(['"', '\'', '\\']);
             // `auth::tests`, `npm run auth:check` and `token:user:1` are names, and
             // `auth: AuthConfig` names a type.
@@ -639,9 +658,21 @@ pub fn redact(input: &str) -> String {
                 || (!password
                     && unquoted
                     && ((g[0].ends_with(':') && re!(r"\A[A-Za-z][A-Za-z_-]*(?::[A-Za-z0-9_*-]+)*\z").is_match(v))
-                        || re!(r"\A(?:[A-Z][a-z]+){2,}\z").is_match(v)));
+                        || (name.ends_with("auth") && re!(r"\A(?:[A-Z][a-z]+){2,}\z").is_match(v))));
+            // `SESSION_KEY = 'cart'` names a place to look; a key itself looks generated.
+            let plain_key = re!(r"(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key")
+                .is_match(&name)
+                && !password
+                && !looks_generated(v.trim_matches(['"', '\'', ';', ',']));
             let code = unquoted && is_code(v);
-            !location && !tally && !next_name && !namespace && !code && !stands_in(v) && names_credential(g[1])
+            !location
+                && !tally
+                && !next_name
+                && !namespace
+                && !code
+                && !plain_key
+                && !stands_in(v)
+                && names_credential(g[1])
         },
     )
 }

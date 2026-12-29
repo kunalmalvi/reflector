@@ -50,7 +50,7 @@ It is strict about proof. Reflector writes a rule of its own only when all of th
 - The harness itself reports exit status 0. A status a command merely prints does not count, and neither does a call that was refused, cancelled or left running.
 - The retry comes in the same turn, after nothing but looking around: reading files, `ls`, `git status`.
 - No pipe, `;`, `||` or `&` could have hidden a failure.
-- For a `cd`, both calls started at the project's root, the directory is inside the project and the error says something was not found.
+- For a `cd`, both calls started at the project's root, the directory is inside the project and the error says something was not found. Outside Claude Code and Codex, an earlier `cd` in the session rules it out, because the tool's shell may still be there.
 - For a replacement, the error says the old program is missing.
 
 Reflector does not see changes you make yourself.

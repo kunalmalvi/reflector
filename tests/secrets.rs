@@ -563,3 +563,42 @@ fn many_addresses_in_one_word_take_linear_time() {
     redact(&"a://h:***/@".repeat(60_000));
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }
+
+#[test]
+fn a_name_ending_in_pass_holds_a_password() {
+    for (text, secret) in [
+        ("DB_PASS=HorseStaple", "HorseStaple"),
+        ("export DB_PASS=SunShine && ./run.sh", "SunShine"),
+        ("docker run -e MYSQL_PASS=BlueMonkey img", "BlueMonkey"),
+        ("api_key: QwErTyUiOpAsDfGhJkLz", "QwErTyUiOp"),
+        ("DB_PASSWORD=Passw0rd(1)", "Passw0rd"),
+    ] {
+        assert!(!redact(text).contains(secret), "{text:?} -> {:?}", redact(text));
+    }
+}
+
+#[test]
+fn ordinary_code_stays_as_written() {
+    for text in [
+        "const token = req.cookies?.token;",
+        "const apiKey = process.env.API_KEY!;",
+        "const token = jwt.sign({ id: user.id }, secretKey)",
+        "$password = Hash::make($request->password);",
+        "password_hash = hashlib.sha256(pw.encode()).hexdigest()",
+        "token = str(uuid.uuid4())",
+        "String token = authHeader.substring(7);",
+        "const authorization = getOauth2Header(user);",
+        "token = tokens[i+1]",
+        "token = request.headers[\"Authorization\"].split()[1]",
+        "auth: (ctx) => ctx.user",
+        "SESSION_KEY = 'cart'",
+        "session_key = f\"user:{user_id}\"",
+        "grep -rn password 'src/' 'tests/'",
+        "ValueError: password 'confirm_password' is a required field",
+        "curl http://localhost:3000?email=test@example.test",
+        "http://localhost:5173#/users/@me",
+        "Set-Cookie: sid=abc; Max-Age=31536000; SameSite=Lax",
+    ] {
+        assert_eq!(redact(text), text);
+    }
+}

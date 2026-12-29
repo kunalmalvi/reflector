@@ -132,25 +132,73 @@ fn is_shell_tool(tool: &str) -> bool {
     re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool)
 }
 
+/// `command` as the shell reads its structure: each quoted or escaped part is a plain `q`, and
+/// comments are gone. `None` if a quote is left open.
+fn shell_skeleton(command: &str) -> Option<String> {
+    let mut out = String::with_capacity(command.len());
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+                out.push('q');
+            }
+            '\'' => {
+                chars.by_ref().find(|&c| c == '\'')?;
+                out.push('q');
+            }
+            '"' => loop {
+                match chars.next()? {
+                    '"' => {
+                        out.push('q');
+                        break;
+                    }
+                    '\\' => {
+                        chars.next();
+                    }
+                    _ => {}
+                }
+            },
+            // A comment starts a word; `${#name}` and `a#b` do not.
+            '#' if out.chars().next_back().is_none_or(|p| " \t\n;&|(".contains(p)) => {
+                if chars.by_ref().any(|c| c == '\n') {
+                    out.push('\n');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// Whether the exit status of `command` is that of everything it ran. A pipe, `;`, `||`, `&` or a
 /// new line lets an earlier failure pass unseen; `&&` does not.
 pub fn own_status(command: &str) -> bool {
-    let bare = re!(r#"'[^']*'|"(?:\\.|[^"\\])*""#).replace_all(command.trim(), "q");
-    let bare = re!(r"[0-9]*>&[0-9]*-?|&>>?").replace_all(&bare, " ");
+    let Some(bare) = shell_skeleton(command.trim()) else {
+        return false;
+    };
+    let bare = re!(r"[0-9]*>&[0-9]*-?|&>>?").replace_all(bare.trim(), " ");
     !bare.replace("&&", " ").contains(['|', ';', '&', '\n'])
+}
+
+/// Whether a command may move a shell that is kept from one call to the next.
+pub fn changes_directory(command: &str) -> bool {
+    re!(r"(?i)(?:^|[;&|({\n])[ \t]*(?:cd|pushd|popd|set-location|sl)(?:[ \t;&|\n]|$)").is_match(command)
 }
 
 /// Whether a call can only look, so that it cannot be why a later retry worked. What is not known
 /// to be harmless counts as a change.
 pub fn only_looks(tool: &str, command: &str) -> bool {
     if command.is_empty() {
-        return re!(r"(?i)^(read|notebookread|grep|glob|ls|list_dir|list_directory|list_files|read_many_files|search|search_files|search_file_content|grep_search|find_by_name|codebase_search|webfetch|websearch|web_fetch|web_search|fetch|todowrite|todoread|update_plan|think)$")
+        return re!(r"(?i)^(read|notebookread|grep|glob|ls|list_dir|list_directory|list_files|read_many_files|search|search_files|search_file_content|grep_search|find_by_name|codebase_search|webfetch|websearch|web_fetch|web_search|fetch|todowrite|todoread|update_plan|think|taskcreate|taskupdate|tasklist|taskget|toolsearch)$")
             .is_match(tool);
     }
     if !is_shell_tool(tool) || command.contains("$(") || command.contains('`') || command.contains("<(") {
         return false;
     }
-    let bare = re!(r#"'[^']*'|"(?:\\.|[^"\\$])*""#).replace_all(command, "q");
+    let Some(bare) = shell_skeleton(command) else {
+        return false;
+    };
     // Redirections that write nothing.
     let bare = re!(r"[0-9]*>&[0-9]+|(?:&|[0-9]*)>>?[ \t]*/dev/null").replace_all(&bare, " ");
     if bare.contains('>') {
@@ -160,27 +208,44 @@ pub fn only_looks(tool: &str, command: &str) -> bool {
 }
 
 fn looks_only(part: &str) -> bool {
-    let words: Vec<&str> = part
-        .split_whitespace()
+    let all: Vec<&str> = part.split_whitespace().collect();
+    let words: Vec<&str> = all
+        .iter()
+        .copied()
         .skip_while(|w| re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(w))
         .collect();
-    let Some((&program, rest)) = words.split_first() else {
-        return true;
+    let Some((&program, mut rest)) = words.split_first() else {
+        // `NAME=value` on its own changes the shell.
+        return all.is_empty();
     };
+    // `git -C dir status`
+    while program == "git" && matches!(rest.first(), Some(&("-C" | "--no-pager"))) {
+        let skip = if rest[0] == "-C" { 2 } else { 1 };
+        rest = rest.get(skip..).unwrap_or(&[]);
+    }
     let has = |flags: &[&str]| rest.iter().any(|w| flags.iter().any(|f| w.starts_with(f)));
+    // A one-letter flag, also among others: `-ni`.
+    let short = |letter: char| {
+        rest.iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letter))
+    };
     let first = rest.first().copied().unwrap_or("");
     // `python --version` asks a program about itself.
     if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "--help" | "-V")) {
         return true;
     }
-    match program {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "ag" | "wc" | "stat" | "file" | "which" | "type" | "pwd"
-        | "tree" | "echo" | "printf" | "cd" | "test" | "[" | "du" | "df" | "basename" | "dirname" | "realpath"
-        | "readlink" | "uname" | "whoami" | "date" | "printenv" | "true" => true,
+    match program.to_ascii_lowercase().as_str() {
+        "ls" | "dir" | "cat" | "head" | "tail" | "grep" | "wc" | "stat" | "file" | "which" | "type" | "pwd"
+        | "echo" | "printf" | "cd" | "test" | "[" | "du" | "df" | "basename" | "dirname" | "realpath" | "readlink"
+        | "uname" | "whoami" | "date" | "printenv" | "true" | "get-childitem" | "get-content" | "get-location"
+        | "select-string" | "test-path" => true,
+        "rg" | "ag" => !has(&["--pre"]),
+        "tree" => !short('o'),
+        "sort" => !short('o') && !has(&["--output"]),
         "find" => !has(&["-delete", "-exec", "-ok", "-fprint", "-fls"]),
-        "fd" => !has(&["-x", "-X", "--exec"]),
+        "fd" => !short('x') && !short('X') && !has(&["--exec"]),
         "command" => first == "-v",
-        "sed" => has(&["-n"]) && !has(&["-i", "--in-place"]),
+        "sed" => short('n') && !short('i') && !has(&["--in-place"]),
         "git" => match first {
             "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "blame" | "grep" => !has(&["--output"]),
             "branch" | "remote" => rest[1..]
@@ -196,7 +261,8 @@ fn looks_only(part: &str) -> bool {
 
 /// The directory a call starts in: the hook's, moved by a working directory among the arguments.
 pub fn start_dir(cwd: &str, input: &Value) -> String {
-    let given = ["workdir", "dir_path", "directory", "cwd", "working_dir"]
+    // Antigravity says `Cwd`.
+    let given = ["workdir", "dir_path", "directory", "cwd", "Cwd", "working_dir"]
         .iter()
         .find_map(|key| input.get(*key).and_then(Value::as_str))
         .filter(|d| !d.is_empty() && *d != ".");

@@ -313,3 +313,94 @@ fn codex_reads_a_json_report_by_its_status_field() {
     );
     assert!(rules(&env, "s1").is_empty());
 }
+
+#[test]
+fn quotes_and_comments_do_not_hide_what_runs_between() {
+    for between in [
+        "echo \"$PWD\"; python make_package.py; echo \"made\"",
+        "ls \"$HOME/.config\" && npm run build && echo \"built\"",
+        "ls -la # see what's there\ndocker compose up -d\necho 'started'",
+        "echo 'it'\\''s here'; make generate; echo 'ok'",
+        "PYTHONPATH=src",
+        "sed -ni /x/!p .env",
+        "tree -o README.tree",
+        "git remote add up https://example.test/r.git",
+    ] {
+        let written = learned("pytest -q", &[("Bash", run(between))], "cd backend && pytest -q");
+        assert!(written.is_empty(), "{between}: {written:?}");
+    }
+    for between in [
+        "# check the layout\nls",
+        "find . -name '*.ini' | sort",
+        "git -C . status",
+        "echo \"a # b\"",
+    ] {
+        let written = learned("pytest -q", &[("Bash", run(between))], "cd backend && pytest -q");
+        assert_eq!(written.len(), 1, "{between}");
+    }
+}
+
+#[test]
+fn a_shell_kept_between_calls_may_be_anywhere_after_a_cd() {
+    // OpenHands, Copilot and others report the project folder whatever the shell's `cd` said.
+    let env = Env::new();
+    let cwd = env.repo.str();
+    let say = |hook: &str, payload: Value| {
+        harness::run(&env.store, hook, &payload, "openhands").unwrap();
+    };
+    let base = |extra: Value| {
+        let mut payload = json!({ "session_id": "s1", "working_dir": cwd });
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        payload
+    };
+    let call = |command: &str| base(json!({ "tool_name": "terminal", "tool_input": { "command": command } }));
+    let result = |command: &str, code: i64, text: &str| {
+        let mut payload = call(command);
+        payload["tool_response"] = json!({ "exit_code": code, "is_error": code != 0, "content": [{ "text": text }] });
+        payload
+    };
+    say("user-prompt", base(json!({ "message": "run the tests" })));
+    for (command, code, text) in [
+        ("cd services", 0, ""),
+        ("pytest", 1, "ModuleNotFoundError: No module named 'app'"),
+        ("cd api && pytest", 0, "ok"),
+    ] {
+        say("pre-tool", call(command));
+        say("post-tool", result(command, code, text));
+    }
+    say("stop", base(json!({})));
+    assert!(rules(&env, "s1").is_empty());
+}
+
+#[test]
+fn antigravitys_directory_argument_is_read() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    let say = |hook: &str, step: u32, command: &str, dir: &str, result: &str| {
+        let payload = json!({
+            "conversationId": "s1", "rootConversationId": "s1", "cwd": cwd, "stepIdx": step,
+            "toolCall": { "id": format!("c{step}"), "name": "run_command",
+                          "args": { "CommandLine": command, "Cwd": dir } },
+            "error": "", "result": result,
+        });
+        harness::run(&env.store, hook, &payload, "antigravity").unwrap();
+    };
+    let (docs, services) = (format!("{cwd}/docs"), format!("{cwd}/services"));
+    let failed = "Command exited with code 1.\n\nModuleNotFoundError: No module named 'app'";
+    say("pre-tool", 1, "pytest", &docs, "");
+    say("post-tool", 1, "pytest", &docs, failed);
+    say("pre-tool", 2, "cd backend && pytest", &services, "");
+    say(
+        "post-tool",
+        2,
+        "cd backend && pytest",
+        &services,
+        "Command exited with code 0.\n\nok",
+    );
+    let stop = json!({ "conversationId": "s1", "rootConversationId": "s1", "cwd": cwd });
+    harness::run(&env.store, "stop", &stop, "antigravity").unwrap();
+    assert!(rules(&env, "s1").is_empty());
+}
