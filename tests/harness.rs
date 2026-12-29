@@ -435,7 +435,7 @@ fn program_with(env: &Env, home: &Path, args: &[&str], stdin: &str, vars: &[(&st
         command.env_remove(name);
     }
     command.envs(vars.iter().copied());
-    let mut child = command.spawn().unwrap();
+    let mut child = start(&mut command);
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{args:?}");

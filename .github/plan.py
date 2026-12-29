@@ -22,6 +22,9 @@ NPM = {
     "cline": "cline@3.0.77",
     "deepseek": "@deepseek-ai/dsh@0.4.0-rc.1",
 }
+# Where a system needs another version. Copilot 1.0.128 and 1.0.129 crash on Intel Macs as they load
+# ("unsupported thread-local, larger than 4GB").
+NPM_FOR = {"macos": {"copilot": "@github/copilot@1.0.127"}}
 # name -> {system: (path on GitHub, program inside the archive, name to run it by)}
 RELEASE = {
     "antigravity": {
@@ -76,7 +79,8 @@ RUNNER = {"linux": "ubuntu-latest", "macos": "macos-15-intel", "windows": "windo
 def harnesses(systems):
     rows = []
     for system in systems:
-        commands = {name: f"npm install --global {package}" for name, package in NPM.items()}
+        packages = {**NPM, **NPM_FOR.get(system, {})}
+        commands = {name: f"npm install --global {package}" for name, package in packages.items()}
         for name, builds in RELEASE.items():
             if system in builds:
                 url, inside, run_as = builds[system]

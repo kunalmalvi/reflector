@@ -2,7 +2,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use reflector::cli::{self, Context};
 use reflector::hooks::run_hook;
@@ -14,6 +16,15 @@ pub const EDIT_ERROR: &str =
 pub const EDIT_RULE: &str = "When editing a file with the Edit tool, always Read the file first and copy old_string from that output because edits from memory failed with \"String to replace not found\".";
 pub const PYTEST_RULE: &str = "When running `pytest` in this repo, always run it from the backend directory because running it from the root fails with ModuleNotFoundError.";
 pub const MISSING_MODULE: &str = "Exit code 2\nModuleNotFoundError: No module named 'app'";
+
+/// Starts a program, one at a time. macOS marks a new pipe close-on-exec in a second step, so a
+/// program that another test starts in between keeps the pipe open, and this one never sees its
+/// input end.
+pub fn start(command: &mut Command) -> Child {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn().unwrap()
+}
 
 /// A directory removed when the test ends.
 pub struct TempDir(pub PathBuf);

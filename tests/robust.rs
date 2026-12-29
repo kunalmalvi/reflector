@@ -39,7 +39,7 @@ fn command(data: &Path, args: &[&str]) -> Command {
 }
 
 fn feed(mut cmd: Command, stdin: &[u8]) -> Output {
-    let mut child = cmd.spawn().unwrap();
+    let mut child = start(&mut cmd);
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
 }
@@ -307,9 +307,7 @@ fn a_payload_with_a_lone_surrogate_is_read() {
 
 /// Runs a hook whose standard input is never closed, and returns what it printed.
 fn with_open_input(data: &Path, platform: &str) -> String {
-    let mut child = command(data, &["hook", "pre-tool", "--platform", platform])
-        .spawn()
-        .unwrap();
+    let mut child = start(&mut command(data, &["hook", "pre-tool", "--platform", platform]));
     let mut held_open = child.stdin.take().unwrap();
     held_open.write_all(br#"{"session_id":"s"}"#).unwrap();
     let started = Instant::now();
@@ -383,7 +381,7 @@ fn clear_waits_for_the_hook_at_work() {
     env.session("s1").prompt("go");
     let file = env.store.session_path("s1");
     let held = hold_lock(&file);
-    let mut clear = command(env.data.path(), &["clear", "--session", "s1"]).spawn().unwrap();
+    let mut clear = start(&mut command(env.data.path(), &["clear", "--session", "s1"]));
     std::thread::sleep(Duration::from_millis(500));
     assert!(clear.try_wait().unwrap().is_none(), "cleared under a running hook");
     // The hook writes, as it would, before it lets go.

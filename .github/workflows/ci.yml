@@ -30,7 +30,7 @@ jobs:
       - run: rustup override set 1.92
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
 
   minimum-rust:
     runs-on: ubuntu-latest
