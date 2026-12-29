@@ -96,13 +96,15 @@ Every tool call is noted in `PreToolUse`. After a tool failure, the pattern keep
 
 A candidate becomes a fix only when the harness reports that it worked. A call that reports nothing (refused, cancelled, or still running in the background) is dropped at the end of the turn, and a failure reported for it discards it at once. On Codex, whose hooks are not told the exit status, it is read from the session transcript when the turn ends.
 
+A success that neither runs the failed command again nor swaps its program, such as `npm run` after `npm test`, is kept as a hint and leaves the failure open.
+
 Fixes are used in three places:
 
 - **Early warning** (one occurrence before a rule is requested): "Last time this worked: …".
 - **Rule request**: "What worked after an earlier failure: …".
 - **Draft rule**: an edit failure fixed after a read becomes "always read the current file contents right before the edit". A command fixed by a different command becomes "always use `X` instead of `Y`". Drafts are offered only if they pass validation.
 
-A failure of the same call as the previous failure in its pattern, with nothing changed in between, is a *blind retry*. Two calls are the same when the tool and its input match; the description an agent gives a command is ignored.
+A failure of the same call as the previous failure in its pattern, with no file changed in between, is a *blind retry*. Two calls are the same when the tool and its input match; the description an agent gives a command is ignored.
 
 ## Preflight
 
@@ -135,16 +137,20 @@ How many occurrences are needed depends on how strong the evidence is. The thres
 
 | Evidence | Rule created |
 |---|---|
-| A fix the harness confirms: in the same turn, with no file changed, the retry ends with exit status 0 | After 1 failure, written by Reflector from the fix, in the two cases below |
+| A fix the harness confirms (all the conditions below) | After 1 failure, written by Reflector from the fix |
 | A correction that says how it is done ("never …", "from now on …", "we always …") | Asked for at once |
 | A shell command that cannot work as run (missing program, unknown option, missing module, permission, port in use, dependency conflict), an identical retry with nothing changed, or "I already told you" | Asked for on occurrence 2 (threshold minus 1) |
 | Anything else, such as failing tests or failed edits | Asked for at the threshold |
 
-Reflector writes a rule from a fix only in two cases:
+Reflector writes a rule from a fix only when all of these hold:
 
-- **A directory.** The same command worked after `cd <dir> &&`, the directory is inside the project, and the error says something was not found: "When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory."
-- **A replacement.** The error says a program is missing and the same arguments worked with another one: "When running `python`, always use `python3` instead because `python` is not installed here."
+- The harness's own report says the retry exited with status 0. Nothing the command printed counts. Gemini CLI and Crush report no status for a success, so they get no rules of this kind.
+- The retry is in the same turn, by the same agent, and every call since the failure could only look: read and search tools, and shell commands such as `ls`, `cat`, `grep`, `git status` or `--version`. Anything else counts as a possible change, MCP tools and subagents included.
+- The retry's exit status is its own: no `|`, `;`, `||`, `&` or new line.
+- It is one of these two changes:
+  - **A directory.** The same command worked after `cd <dir> &&`. Both calls started at the project's root (where the session started, or the top of a repository), the directory is inside the project, and the error says something was not found: "When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory."
+  - **A replacement.** The error says a program is missing, and the same arguments worked with the same program under another name, such as `python3` for `python`, `pip3` for `pip` or `podman` for `docker`: "When running `python`, always use `python3` instead because `python` is not installed here."
 
-The text comes from the agent's command and fixed phrases, never from tool output. A rule you removed, rejected or dismissed is not written again. Harnesses that report no exit status for a successful command, such as Gemini CLI and Crush, get no rules of this kind.
+The text comes from the agent's command and fixed phrases, never from tool output. A rule you removed, rejected or dismissed is not written again.
 
 `smart off` uses the threshold for everything and writes no rule on its own.

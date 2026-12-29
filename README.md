@@ -40,12 +40,20 @@ Reflector acts as soon as the evidence is strong enough, and waits when it is no
 
 | Evidence | When a rule is created |
 |---|---|
-| **A fix the harness confirms**: in the same turn, with no file changed, the retry ends with exit status 0 after adding `cd <dir> &&`, or with another program in place of a missing one | **After one failure.** Reflector writes the rule itself, with no extra model call |
+| **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
 | **You say how it is done**: "never use npm here", "from now on …" | **After that one message** |
 | **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
 | Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
 
-It is strict about proof. Reflector writes no rule of its own from a retry that was refused, cancelled or left running in the background, from one made after a file changed, or from a narrowed test run. A `cd` counts only for a directory inside the project and an error that says something was not found. A replacement counts only if the error says the old program is missing. Reflector does not see files that you or an MCP tool change.
+It is strict about proof. Reflector writes a rule of its own only when all of this holds:
+
+- The harness itself reports exit status 0. A status a command merely prints does not count, and neither does a call that was refused, cancelled or left running.
+- The retry comes in the same turn, after nothing but looking around: reading files, `ls`, `git status`.
+- No pipe, `;`, `||` or `&` could have hidden a failure.
+- For a `cd`, both calls started at the project's root, the directory is inside the project and the error says something was not found.
+- For a replacement, the error says the old program is missing.
+
+Reflector does not see changes you make yourself.
 
 ## See it in action
 
@@ -163,7 +171,7 @@ When the program changes, CI installs Reflector into the real tool, has it work 
 
 Two things differ between tools:
 
-- **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not report it, so there the model is asked for a rule after repeated failures.
+- **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not, so there the model is asked for a rule after repeated failures. The same is expected of Devin, Factory Droid, Kiro and Augment.
 - **No "rule saved" notice** appears in Antigravity, OpenCode, Kilo Code, Cline, DeepSeek, OpenClaw, Goose, Crush, OpenHands, Hermes, Cursor, Devin or Kiro. `/reflector list` shows the rules there.
 
 ### Beta: built from the docs, help wanted

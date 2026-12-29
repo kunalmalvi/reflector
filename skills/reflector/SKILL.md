@@ -31,7 +31,7 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 
 **Rules learned earlier in this session** (you are a subagent). Follow them like your own instructions. If Reflector asks you for a rule, put the rule line in your final report.
 
-**Learned rN from a fix that worked.** The harness reported that your retry ended with exit status 0, with no file changed, so Reflector wrote the rule itself. Follow it. If it is wrong, say so and remove or revise it.
+**Learned rN from a fix that worked.** The harness reported that your retry ended with exit status 0, after nothing that could have changed the outcome, so Reflector wrote the rule itself. Follow it. If it is wrong, say so and remove or revise it.
 
 **Repeated mistake: pattern pN**, or **Remember this: pattern pN** (the user told you how it is done). Before you continue the task:
 

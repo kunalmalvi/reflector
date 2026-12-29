@@ -8,13 +8,14 @@ An audit of 1.2.0 found serious defects. Update to this version.
 
 ### Fixed
 
-- 1.2.0 counted a retry as successful when no failure arrived, so a retry that was refused, interrupted, left in the background or failed quietly could become a rule. A rule is now written from a fix only when the harness reports exit status 0, in the same turn, with no file changed, by the same agent.
-- Rules written from a fix could quote what a tool printed. They now contain only the agent's command and fixed phrases. A `cd` rule needs a directory inside the project and a "not found" error; a replacement rule needs the error to name the missing program.
+- 1.2.0 counted a retry as successful when no failure arrived, so a retry that was refused, interrupted, left in the background or failed quietly could become a rule. A rule is now written from a fix only when the harness's own report says exit status 0 (never text the command printed), in the same turn, by the same agent, after nothing but looking around, and with no pipe, `;`, `||` or `&` that could hide a failure.
+- A `cd` rule could name the wrong directory, and unrelated programs could be taken for replacements (`node` for `python`). A `cd` rule now needs both calls to start at the project's root and a "not found" error. A replacement must be the same program under another name.
+- Rules written from a fix could quote what a tool printed. They now contain only the agent's command and fixed phrases.
 - A rule you removed or dismissed could be written again.
-- Secrets in several formats were stored, and redacting a long input could stall a hook. More formats are redacted, before text is split up, in linear time. A rule that holds a secret is refused.
+- Secrets in many formats were stored, and redacting a long input could stall a hook. More formats are redacted, before text is split up, in linear time. A rule that holds a secret is refused. Commands that only name one, such as `cargo test auth::tests`, are left as written.
 - More wordings of rules that weaken tests, checks, lint, hooks or history are refused.
 - `install` and `uninstall` could change or remove settings and files that were not Reflector's. All changes are now checked first and made together or not at all, shared files are backed up, and links, file modes and line endings are kept.
-- A session, settings or memory file that could not be read was treated as empty and overwritten.
+- A session, settings or memory file that could not be read was treated as empty and overwritten. A `config.json` with a typing mistake was read as the defaults; now no rule is written and nothing is pruned until it is fixed.
 - Goose, OpenHands and Hermes could refuse the same call twice in a row. `preflight block` now denies once per failure.
 - Payloads with broken Unicode were ignored. Waiting on input or a lock now has a time limit, and `clear` waits for running hooks.
 - Pruning deletes only Reflector's own files, and `ttl_hours: 0` turns it off.
@@ -26,7 +27,7 @@ An audit of 1.2.0 found serious defects. Update to this version.
 
 - Harnesses that report no exit status for a successful command, such as Gemini CLI and Crush, no longer get rules written from a fix. The model is asked after repeated failures, as before.
 - Most hooks take 2 to 5 ms instead of 7 to 30 ms.
-- `install` and `uninstall` accept `--dry-run`, and `uninstall claude|codex` prints the commands that remove the plugin.
+- `install` and `uninstall` accept `--dry-run`, refuse options they do not know, and `uninstall claude|codex` prints the commands that remove the plugin.
 
 ## 1.2.0
 

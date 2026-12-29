@@ -38,7 +38,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 |---|---|---|
 | Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
 | Rules still there after `/clear` | The harness does not tell hooks about `/clear` | `/reflector clear` |
-| No rule written from a fix | The harness reports no exit status for a successful command, a file changed before the retry, or the change was not a `cd` or a replaced program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
+| No rule written from a fix | The harness reports no exit status for a successful command, something other than looking around happened before the retry, the retry used a pipe or `;`, or the change was not a `cd` from the project's root or a renamed program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
 | A `*.corrupt-<timestamp>` file appeared | A session, config or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
 | `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
