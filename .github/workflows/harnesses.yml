@@ -15,7 +15,9 @@ on:
       - .github/plan.py
       - src/**
       - plugins/**
-      - tests/e2e/**
+      - tests/e2e/harnesses.py
+      - tests/e2e/model.py
+      - tests/e2e/cline_acp.py
 
 permissions:
   contents: read
@@ -29,9 +31,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      macos: ${{ steps.plan.outputs.macos }}
       os: ${{ steps.plan.outputs.os }}
-      os_arm: ${{ steps.plan.outputs.os_arm }}
       harnesses: ${{ steps.plan.outputs.harnesses }}
     steps:
       - uses: actions/checkout@v7
@@ -41,8 +41,28 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 .github/plan.py
 
-  harness:
+  # One build per system, shared by every harness job.
+  build:
     needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reflector-${{ matrix.os }}
+          path: |
+            target/release/reflector
+            target/release/reflector.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  harness:
+    needs: [plan, build]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.harnesses) }}
@@ -51,8 +71,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Build Reflector
-        run: cargo build --release --locked
+      - uses: actions/download-artifact@v8
+        with:
+          name: reflector-${{ matrix.os }}
+          path: target/release
+      - if: runner.os != 'Windows'
+        run: chmod +x target/release/reflector
       - uses: actions/setup-node@v7
         with:
           node-version: 24

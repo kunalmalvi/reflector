@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    # Documentation alone changes nothing these jobs check.
+    paths-ignore: ["*.md", LICENSE, ".github/*.md", ".github/ISSUE_TEMPLATE/**", ".claude/**", ".kiro/**", assets/banner.svg]
   pull_request:
+    # Documentation alone changes nothing these jobs check.
+    paths-ignore: ["*.md", LICENSE, ".github/*.md", ".github/ISSUE_TEMPLATE/**", ".claude/**", ".kiro/**", assets/banner.svg]
   workflow_dispatch:
     inputs:
       macos:
@@ -23,10 +27,9 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      macos: ${{ steps.plan.outputs.macos }}
       os: ${{ steps.plan.outputs.os }}
-      os_arm: ${{ steps.plan.outputs.os_arm }}
-      harnesses: ${{ steps.plan.outputs.harnesses }}
+      build: ${{ steps.plan.outputs.build }}
+      smoke: ${{ steps.plan.outputs.smoke }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
@@ -59,16 +62,11 @@ jobs:
 
   # The binaries that get committed to dist/ (see scripts/vendor.sh).
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, targets: "x86_64-unknown-linux-musl=reflector-linux-x86_64" }
-          - { os: ubuntu-24.04-arm, targets: "aarch64-unknown-linux-musl=reflector-linux-aarch64" }
-          # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
-          - os: macos-15-intel
-            targets: "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64"
-          - { os: windows-latest, targets: "x86_64-pc-windows-msvc=reflector.exe" }
+        include: ${{ fromJSON(needs.plan.outputs.build) }}
     runs-on: ${{ matrix.os }}
     env:
       # No Visual C++ runtime needed on the user's machine.
@@ -96,17 +94,30 @@ jobs:
           name: bin-${{ matrix.os }}
           path: out/
           if-no-files-found: error
+          # Long enough to run scripts/vendor.sh.
+          retention-days: 7
 
-  # Runs the exact hook commands of the manifests with the binaries built above, on every platform.
+  # Runs the exact hook commands of the manifests: with the committed binaries (which must also be
+  # intact and of the manifest's version), then with the ones built above.
   smoke:
     needs: [plan, build]
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os_arm) }}
+        os: ${{ fromJSON(needs.plan.outputs.smoke) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check the committed binaries
+        if: hashFiles('dist/SHA256SUMS') != ''
+        shell: bash
+        run: |
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
+          test "$(dist/reflector version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$(git rev-parse HEAD:src HEAD:Cargo.lock)" != "$(cat dist/SOURCE)" ]; then
+            echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
+          fi
+          python scripts/smoke.py
       - uses: actions/download-artifact@v8
         with:
           pattern: bin-*
@@ -115,51 +126,6 @@ jobs:
       - if: runner.os != 'Windows'
         run: chmod +x dist/reflector-*
       - run: python scripts/smoke.py
-
-  # The committed binaries: intact, the manifest version, and working.
-  shipped:
-    needs: plan
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os_arm) }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check the committed binaries
-        if: hashFiles('dist/SHA256SUMS') != ''
-        shell: bash
-        run: |
-          (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
-          test "$(dist/reflector version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$(git rev-parse HEAD:src HEAD:Cargo.lock)" != "$(cat dist/SOURCE)" ]; then
-            echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
-          fi
-          python scripts/smoke.py
-
-  # Everything that needs Apple silicon, in one job: those runners often queue until GitHub gives up.
-  apple-silicon:
-    needs: [plan, build]
-    if: needs.plan.outputs.macos == 'true'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check the committed binaries
-        if: hashFiles('dist/SHA256SUMS') != ''
-        shell: bash
-        run: |
-          (cd dist && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
-          test "$(dist/reflector version)" = "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [ "$(git rev-parse HEAD:src HEAD:Cargo.lock)" != "$(cat dist/SOURCE)" ]; then
-            echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
-          fi
-          python scripts/smoke.py
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: bin-*
-          merge-multiple: true
-          path: dist
-      - run: chmod +x dist/reflector-* && python scripts/smoke.py
 
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
