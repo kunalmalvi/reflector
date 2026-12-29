@@ -193,6 +193,14 @@ static TOKEN_PATTERNS: LazyLock<Vec<Re>> = LazyLock::new(|| {
         r"(?-u:\b)ya29\.[A-Za-z0-9_-]{20,}",
         r"(?-u:\b)dckr_(?:pat|oat)_[A-Za-z0-9_-]{20,}",
         r"(?-u:\b)shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}",
+        r"(?-u:\b)(?:gsk_|xai-)[A-Za-z0-9]{20,}",
+        r"(?-u:\b)GOCSPX-[A-Za-z0-9_-]{20,}",
+        r"(?-u:\b)xapp-[A-Za-z0-9-]{10,}",
+        r"(?-u:\b)ATATT3[A-Za-z0-9_=-]{20,}",
+        r"(?-u:\b)(?:glptt-|gldt-|glrt-|lin_api_|NRAK-)[A-Za-z0-9_-]{16,}",
+        r"(?-u:\b)(?:r8_[A-Za-z0-9]{30,}|dop_v1_[0-9a-f]{40,}|hvs\.[A-Za-z0-9_-]{20,})",
+        // Twilio and Mailgun keys.
+        r"(?-u:\b)(?:SK|key-)[0-9a-f]{32}(?-u:\b)",
         // Telegram bots: the id, a colon and the key, often written straight after `bot` in a URL.
         r"[0-9]{8,12}:AA[A-Za-z0-9_-]{30,}",
     ]
@@ -215,8 +223,8 @@ fn looks_generated(value: &str) -> bool {
         || (value.len() >= 16 && re!(r"[a-z][A-Z]").is_match(value))
 }
 
-/// Values that name or describe a secret instead of being one: `$TOKEN`, `<password>`,
-/// `os.getenv(…)`, `string`, or a plain word of a sentence.
+/// Values that name or describe a secret instead of being one, wherever they stand: variables,
+/// placeholders, masks and the words used where an example goes.
 fn stands_in(value: &str) -> bool {
     if value.len() > 100 {
         return false;
@@ -225,32 +233,58 @@ fn stands_in(value: &str) -> bool {
     v.is_empty()
         || v.starts_with('<')
         || v.starts_with("[redacted")
-        // Shell, PowerShell, Windows and CI variables, and masks.
-        || re!(r"\A(?:\$\z|\$[({]|\$(?:env:)?[A-Za-z_]+\z|\$[A-Z_][A-Z0-9_]*(?:\z|[:/}])|%[A-Za-z_]+%?\z|\*+\z|[xX]{3,}\z)")
+        // Shell, PowerShell, Windows and CI variables, and masks. A variable's name is all one
+        // case or says what it holds; `$uperSecret1` is a password.
+        || re!(r"\A(?:\$\z|\$[({]|\$(?:env:)?(?:[A-Z_]+|[a-z_]+|[A-Za-z_]*(?:[Pp]assword|[Tt]oken|[Kk]ey|[Ss]ecret|[Pp]ass|[Pp]wd))\z|\$[A-Z_][A-Z0-9_]*(?:\z|[:/}])|%[A-Za-z_]+%?\z|\*+\z|[xX]{3,}\z)")
             .is_match(v)
-        // Types, literals and words used where an example goes.
-        || re!(r"(?i)\A(?:str|string|number|int|integer|bool|boolean|bytes|any|object|true|false|yes|no|on|off|null|nil|none|undefined|nan|required|optional|empty|missing|unset|invalid|incorrect|expired|value|example|placeholder|redacted|hidden|secret|password|passwd|token|api[_-]?key|changeme|bearer|basic|oauth2?|jwt|digest|inherit|read|write|header|authentication|authorization|credentials?|(?:your|my)[-_](?:[a-z]+[-_])*(?:token|key|password|secret|pass)(?:[-_]here)?)\z")
+        // Types, literals, words used where an example goes and words an error message puts after a
+        // program's name (`mkpasswd: command not found`).
+        || re!(r"(?i)\A(?:str|string|number|int|integer|bool|boolean|bytes|any|object|true|false|yes|no|on|off|null|nil|none|undefined|nan|required|optional|empty|missing|unset|invalid|incorrect|expired|value|example|placeholder|redacted|hidden|secret|password|passwd|token|api[_-]?key|changeme|bearer|basic|oauth2?|jwt|digest|inherit|read|write|header|authentication|authorization|credentials?|command|permission|file|directory|unknown|unrecognized|error|cannot|syntax|line|await|new|(?:your|my)[-_](?:[a-z]+[-_])*(?:token|key|password|secret|pass)(?:[-_]here)?)\z")
             .is_match(v)
         || STOPWORDS.contains(v.to_lowercase().as_str())
-        // Generic types, calls, lookups and attribute paths in code.
-        || re!(r"\A(?:(?:process|import\.meta)\.env(?-u:\b)|(?:os\.environ|ENV|env|config|settings|self|this|options|args|req|request)[.\[]|[A-Za-z_]+(?:\.[A-Za-z_]+)+\z)")
-            .is_match(v)
         // `{GITHUB_TOKEN}` in a format string.
         || re!(r#"\A["'`]?\{[A-Za-z_][A-Za-z0-9_.]*\}["'`]?\z"#).is_match(value)
-        || re!(r#"\A["'`]?(?:[A-Z][A-Za-z]*<|[A-Za-z_]+[(\[]|[A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)+[(\[])"#).is_match(value)
+}
+
+/// A piece of code that yields a value, unquoted and code from start to end: `os.getenv("X")`,
+/// `config.token`, `Option<String>`. A password that merely looks a little like code is not.
+fn is_code(value: &str) -> bool {
+    if value.len() > 100 {
+        return false;
+    }
+    let value = value.trim_end_matches(['.', ',', ';', ':', '?', '}', '&', '|']);
+    // A call or a lookup, with nothing but names, short numbers and quoted names inside.
+    let call = re!(
+        r#"\A[A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)*(?:(?:\((?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})?\)?|\[(?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})?\]?)(?:(?:\.|::)[A-Za-z_]\w*)*)+\)?\z"#
+    );
+    // A generic type.
+    let generic = re!(r"\A[A-Z][A-Za-z]*<(?:[A-Z&\[]|u8|i32|str|string|number|boolean)[\w.<>\[\], &]*\z");
+    // An attribute of the environment, of the settings, or one that is named for what it holds.
+    let path = re!(r"\A[A-Za-z_]+(?:\.[A-Za-z_]+)+\z").is_match(value)
+        && (re!(r"\A(?:process|import|os|ENV|env|config|settings|self|this|options|args|req|request)\.")
+            .is_match(value)
+            || value.rsplit('.').next().is_some_and(names_credential));
+    let environment = re!(r"\A(?:process\.env|import\.meta\.env|os\.environ)\.[A-Z][A-Z0-9_]*\z").is_match(value);
+    path || environment || call.is_match(value) || generic.is_match(value)
 }
 
 /// Whether an identifier such as `AWS_SECRET_ACCESS_KEY` names a credential.
 /// `author` and `authorization` do not; authorization headers have their own rule.
 fn names_credential(identifier: &str) -> bool {
     let lower = identifier.to_lowercase();
+    // `auth_mode`, `token_url` and `secret_name` say how or where, not what.
+    if re!(r"[_-](?:mode|type|method|provider|strategy|url|uri|host|endpoint|enabled|disabled|required|scope|flow|field|name|label|prompt|policy|length|expiry|expires_in|ttl|env|var|variable)$")
+        .is_match(&lower)
+    {
+        return false;
+    }
     // `max_tokens`, `tokenizer` and `token_count` are about counting words.
     if re!(r"tokeni[sz]|(?:max|min|num|total|input|output|prompt|completion)[_-]?tokens|token[_-]?(?:count|limit|length|budget|usage)")
         .is_match(&lower)
     {
         return false;
     }
-    if re!(r"password|passwd|pwd|passphrase|[_-]pass(?:$|[_-])|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret")
+    if re!(r"password|passwd|pwd|passphrase|(?:[_-]|ssh|smtp|db|mysql|redis|ftp|proxy)pass(?:$|[_-])|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key|client-key-data")
         .is_match(&lower)
     {
         return true;
@@ -297,6 +331,11 @@ fn redact_after(s: &str, head: &Re, value: &Re, hide: impl Fn(&[&str], &str) -> 
     out
 }
 
+/// The first of `positions`, which ascend, at or after `from`.
+fn first_from(positions: &[usize], from: usize) -> Option<usize> {
+    positions.get(positions.partition_point(|&p| p < from)).copied()
+}
+
 /// `scheme://user:password@host`. A password may hold `/` or `@` itself, so it runs to the last `@`
 /// before any query that does not open a path segment (as in `/@scope/pkg`).
 fn redact_url_passwords(s: &str) -> String {
@@ -304,39 +343,56 @@ fn redact_url_passwords(s: &str) -> String {
     let Some(regex) = head.on(s) else { return s.to_owned() };
     let mut out = String::with_capacity(s.len());
     let mut caps = regex.create_captures();
-    // `token_end` is found once per run of text, and `barren` marks a run without any `@`.
-    let (mut copied, mut from, mut token_end, mut barren) = (0, 0, 0, 0);
+    let (mut copied, mut from) = (0, 0);
+    // Where each `@`, each `@` that does not open a path segment, and each `?` or `#` are in the run
+    // of text being read. They are found once per run, however many URLs start in it.
+    let (mut token_end, mut ats, mut ends, mut queries) = (0, Vec::new(), Vec::new(), Vec::new());
     while from <= s.len() {
         regex.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
         let Some(m) = caps.get_match() else { break };
         from = m.end();
-        let rest = &s[m.end()..];
-        // `localhost:5173/@vite` holds a port, not a password.
-        if m.end() < barren || re!(r#"\A\d{1,5}(?:[/?#"'\s]|\z)"#).is_match(rest) {
-            continue;
+        let start = m.end();
+        if token_end <= start {
+            let rest = &s[start..];
+            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '`'));
+            token_end = start + end.unwrap_or(rest.len());
+            (ats, ends, queries) = (Vec::new(), Vec::new(), Vec::new());
+            let mut previous = ':';
+            for (i, c) in s[start..token_end].char_indices() {
+                match c {
+                    '@' => {
+                        ats.push(start + i);
+                        if previous != '/' {
+                            ends.push(start + i);
+                        }
+                    }
+                    '?' | '#' => queries.push(start + i),
+                    _ => {}
+                }
+                previous = c;
+            }
         }
-        if token_end <= m.end() {
-            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '`' | '<' | '>'));
-            token_end = m.end() + end.unwrap_or(rest.len());
-        }
-        let token = &s[m.end()..token_end];
-        let Some(first) = token.find('@') else {
-            barren = token_end;
+        let Some(first) = first_from(&ats, start) else {
             continue;
         };
-        let query = token[first..].find(['?', '#']).map_or(token.len(), |i| first + i);
-        let at = token[..query]
-            .rmatch_indices('@')
-            .map(|(i, _)| i)
-            .find(|&i| !token[..i].ends_with('/'))
-            .unwrap_or(first);
-        if at == 0 || stands_in(&token[..at]) {
+        // `localhost:5173/@vite` holds a port, not a password. `2024#x@host` holds no port.
+        if re!(r#"\A[0-9]{1,5}(?:[/"'<>\s]|\z)"#).is_match(&s[start..token_end]) {
             continue;
         }
-        out.push_str(&s[copied..m.end()]);
+        let query = first_from(&queries, first).unwrap_or(token_end);
+        let at = ends
+            .get(..ends.partition_point(|&p| p < query))
+            .and_then(<[usize]>::last)
+            .copied()
+            .filter(|&p| p >= start)
+            .unwrap_or(first);
+        if at == start || stands_in(&s[start..at]) {
+            continue;
+        }
+        out.push_str(&s[copied..start]);
         out.push_str(MARK);
-        copied = m.end() + at;
-        from = copied;
+        copied = at;
+        from = at;
     }
     out.push_str(&s[copied..]);
     out
@@ -348,7 +404,7 @@ fn redact_program_passwords(input: &str) -> String {
     let word = re!(r#"\A[^\s"']+"#);
     if s.contains("curl") {
         let head = re!(
-            r#"(?-u:\b)(curl(?:(?:[ \t]|\\\r?\n)+[^\s|;]+)*?(?:[ \t]|\\\r?\n)+(?:-u|--user|-U|--proxy-user))(?:[ \t]+|=)?\\*["']?([^\s"':\\]*):"#
+            r#"(?-u:\b)(curl(?:(?:[ \t]|\\\r?\n)+[^\s|;&][^\s|;]*)*?(?:[ \t]|\\\r?\n)+(?:-[a-zA-Z]*[uU]|--user|--proxy-user))(?:[ \t]+|=)?\\*["']?([^\s"':\\]*):"#
         );
         s = redact_after(&s, head, word, |g, v| {
             let ids = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
@@ -357,16 +413,99 @@ fn redact_program_passwords(input: &str) -> String {
     }
     if s.contains("mysql") || s.contains("mariadb") {
         // Only the attached form: `-p 8080` asks for the password and names a database.
-        let head =
-            re!(r#"(?-u:\b)((?:mysql|mariadb)[a-z-]*(?:(?:[ \t]|\\\r?\n)+[^\s|;&]+)*?(?:[ \t]|\\\r?\n)+-p)\\*["']?"#);
+        // The program being run, not a directory of that name.
+        let head = re!(
+            r#"(?:\A|[\s;&|("'`]|bin/)((?:mysql|mariadb)[a-z-]*(?:(?:[ \t]|\\\r?\n)+[^\s|;&]+)*?(?:[ \t]|\\\r?\n)+-p)\\*["']?"#
+        );
         s = redact_after(&s, head, word, |_, v| {
-            !stands_in(v) && !re!(r"\A(?:[\d.]*:)?\d+:\d+").is_match(v)
+            // `find -name mysql -print` passes no password.
+            let option = matches!(v, "rint" | "rint0" | "rintf" | "rune" | "ath" | "erm" | "arallel");
+            !option && !stands_in(v) && !re!(r"\A(?:[\d.]*:)?\d+:\d+").is_match(v)
         });
     }
     if s.contains("sshpass") {
         let head = re!(r#"(?-u:\b)(sshpass(?:[ \t]+-[a-oq-zA-Z]+)*[ \t]+-p)[ \t]*\\*["']?"#);
         s = redact_after(&s, head, word, |_, v| !stands_in(v));
     }
+    let given: &[(&str, &Re)] = &[
+        (
+            "login",
+            re!(
+                r#"(?-u:\b)((?:docker|podman|nerdctl|registry|az)[ \t]+login(?:[ \t]+[^\s|;&]+)*?[ \t]+-p)(?:[ \t]+|=)\\*["']?"#
+            ),
+        ),
+        (
+            "redis-cli",
+            re!(r#"(?-u:\b)(redis-cli(?:[ \t]+[^\s|;&]+)*?[ \t]+-a)[ \t]+\\*["']?"#),
+        ),
+        // `npm config set …:_authToken X`, `aws configure set aws_secret_access_key X`.
+        (
+            "set",
+            re!(
+                r#"(?i)(?-u:\b)(config(?:ure)?[ \t]+set[ \t]+[^\s=]*(?:token|secret|password|_auth|access_key)[^\s=]*)[ \t]+\\*["']?"#
+            ),
+        ),
+        (
+            "openssl",
+            re!(r#"(?-u:\b)(openssl[ \t]+enc(?:[ \t]+[^\s|;&]+)*?[ \t]+-k)[ \t]+\\*["']?"#),
+        ),
+        (
+            "ldap",
+            re!(
+                r#"(?-u:\b)(ldap(?:search|add|modify|delete|whoami|passwd)(?:[ \t]+[^\s|;&]+)*?[ \t]+-w)[ \t]+\\*["']?"#
+            ),
+        ),
+        ("--with-token", re!(r#"(--with-token[ \t]*<<<)[ \t]*\\*["']?"#)),
+        (
+            "http",
+            re!(r#"(?-u:\b)(https?(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-a|--auth))(?:[ \t]+|=)\\*["']?[^\s"':|;&]+:"#),
+        ),
+        (
+            "curl",
+            re!(r#"(?-u:\b)(curl(?:[ \t]+[^\s|;&][^\s|;]*)*?[ \t]+(?:-b|--cookie))[ \t]+\\*["']?[\w.-]+="#),
+        ),
+        (
+            "secret",
+            re!(r#"(?-u:\b)(gh[ \t]+secret[ \t]+set(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:--body|-b))(?:[ \t]+|=)\\*["']?"#),
+        ),
+    ];
+    for (needs, head) in given {
+        if s.contains(needs) {
+            s = redact_after(&s, head, word, |_, v| !stands_in(v) && !v.starts_with('-'));
+        }
+    }
+    if s.contains("pass") {
+        // `openssl -passin pass:X`.
+        s = re!(r#"(-pass(?:in|out)?[ \t]+["']?pass:)[^\s"'$<\[]+"#).replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("zip") {
+        s = re!(r#"(?-u:\b)((?:un)?zip(?:[ \t]+-[a-zA-Z]+)*[ \t]+-P[ \t]+["']?)[^\s"'$<\[]+"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("smbclient") {
+        // `smbclient -U user%password`.
+        s = re!(r#"(?-u:\b)(smbclient[^\n|;&]*?[ \t]-U[ \t]*["']?[^\s"'%]+%)[^\s"'$<\[]+"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("set") {
+        // `setx NAME value` and fish's `set -x NAME value`.
+        s = re!(r#"(?i)(?-u:\b)((?:setx|set[ \t]+-[a-z]*x)[ \t]+(?-u:\w)*(?:token|secret|password|passwd|api_?key)(?-u:\w)*[ \t]+["']?)[^\s"'$<%\[-][^\s"']*"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("</") {
+        s = re!(r"(?i)(<(?:password|secret|token|api[_-]?key)>)[^<>$\[{\n]+(</)").replace_all(&s, "${1}[redacted]${2}");
+    }
+    if s.contains("sudo") || s.contains("-stdin") {
+        // A word piped into `sudo -S` or `--password-stdin` is the password, when it looks like one.
+        s = re!(r#"(?-u:\b)(echo[ \t]+["']?)[^\s"'|$<\[]*[0-9!@#%^&*][^\s"'|]*(["']?[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-[a-zA-Z]+[ \t]+)*-[a-zA-Z]*S|[^|;&\n]*--(?:password|token)-stdin))"#)
+            .replace_all(&s, "${1}[redacted]${2}");
+    }
+    // "the password is X", typed by a person.
+    s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
+        .replace_all(&s, "${1}[redacted]");
+    // SQL: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`.
+    s = re!(r"(?i)(?-u:\b)((?:password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")
+        .replace_all(&s, "${1}'[redacted]'");
     if s.contains("password") {
         // netrc: `machine host login me password X`, on one line or several.
         let entry = re!(
@@ -384,6 +523,34 @@ fn redact_program_passwords(input: &str) -> String {
     s
 }
 
+/// Every value in a `Cookie:` or `Set-Cookie:` header, not only the first.
+fn redact_cookies(s: &str) -> String {
+    let header = re!(r#"(?i)(?-u:\b)(?:set-)?cookie:[^\r\n"']+"#);
+    let pair = re!(r#"([ :;\t])((?-u:[\w.-])+=)[^\s;"'\[]{8,}"#);
+    let (mut out, mut copied) = (String::with_capacity(s.len()), 0);
+    for found in header.find_iter(s) {
+        let at = found.as_ptr() as usize - s.as_ptr() as usize;
+        out.push_str(&s[copied..at]);
+        let mut rest = 0;
+        for g in pair.captures_all(found) {
+            let start = g[0].as_ptr() as usize - found.as_ptr() as usize;
+            // Attributes of the cookie, not its value.
+            let attribute = matches!(g[2].to_ascii_lowercase().as_str(), "path=" | "domain=" | "expires=");
+            if !attribute {
+                out.push_str(&found[rest..start]);
+                out.push_str(g[1]);
+                out.push_str(g[2]);
+                out.push_str(MARK);
+                rest = start + g[0].len();
+            }
+        }
+        out.push_str(&found[rest..]);
+        copied = at + found.len();
+    }
+    out.push_str(&s[copied..]);
+    out
+}
+
 /// Removes obvious credentials. Mistake logs quote prompts and error output, so this runs before
 /// anything touches disk. Takes time in proportion to the length of the text.
 pub fn redact(input: &str) -> String {
@@ -391,11 +558,13 @@ pub fn redact(input: &str) -> String {
     for pattern in TOKEN_PATTERNS.iter() {
         s = pattern.replace_all(&s, MARK);
     }
-    s = re!(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
+    s = re!(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)")
         .replace_all(&s, KEY_MARK);
-    s = re!(r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[A-Za-z0-9_/-]{10,}")
+    s = re!(r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/|hooks\.zapier\.com/hooks/catch/|\.office\.com/webhook/)[A-Za-z0-9_/@.-]{10,}")
         .replace_all(&s, "${1}[redacted]");
-    s = re!(r#"(?i)(?-u:\b)((?:set-)?cookie:[ \t]*(?-u:[\w.-])+=)[^\s;"']{8,}"#).replace_all(&s, "${1}[redacted]");
+    // `https://TOKEN@host`: a token where the user name goes.
+    s = re!(r"(?i)(https?://)[0-9a-f]{32,}@").replace_all(&s, "${1}[redacted]@");
+    s = redact_cookies(&s);
     s = redact_after(
         &s,
         re!(r#"(?i)(?-u:\b)(authorization)\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:(bearer|basic|token|apikey|bot)[ \t]+)?"#),
@@ -428,7 +597,7 @@ pub fn redact(input: &str) -> String {
         s = redact_after(
             &s,
             re!(
-                r"(?i)(?:[?&]|&amp;)(key|sig|signature|pass|(?-u:[\w-])*(?:token|secret|password|passwd|api[_-]?key))="
+                r"(?i)(?:[?&]|&amp;)(key|sig|pass|(?-u:[\w-])*(?:signature|token|secret|password|passwd|api[_-]?key))="
             ),
             re!(r#"\A[^&\s#"'`<>\\]+"#),
             |_, v| !stands_in(v) && (v.len() >= 8 || has_digit(v)),
@@ -441,7 +610,7 @@ pub fn redact(input: &str) -> String {
     redact_after(
         &s,
         re!(
-            r#"(?i)(?-u:\b)((?-u:[\w-])*?(?:password|passwd|pwd|passphrase|pass|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|auth)(?-u:[\w-])*)\\*["']?\]?\s*(?:(?::[ \t]*|[ \t]+)(?:string|str|&str)[ \t]*=|===|!==|==|!=|:=|=>|=|:)\s*"#
+            r#"(?i)(?-u:\b)((?-u:[\w-])*?(?:password|passwd|pwd|passphrase|pass|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key|client-key-data|auth)(?-u:[\w-])*)\\*["']?\]?\s*(?:(?::[ \t]*|[ \t]+)(?:string|str|&str)[ \t]*=|===|!==|==|!=|:=|=>|=|:)\s*"#
         ),
         re!(
             r#"\A(?:\\+"(?:[^"\\]|\\+[^"\\])*\\+"|\\+'(?:[^'\\]|\\+[^'\\])*\\+'|"[^"]*"|'[^']*'|"[^\n]*|'[^\n]*|\\+["'][^\n]*|[^\s,;]+)"#
@@ -460,7 +629,19 @@ pub fn redact(input: &str) -> String {
                     .all(|b| b.is_ascii_digit());
             // A value ending in a colon is the next name, not a secret.
             let next_name = v.len() < 80 && v.ends_with(':');
-            !location && !tally && !next_name && !stands_in(v) && names_credential(g[1])
+            let password = ["password", "passwd", "pwd", "secret", "passphrase"]
+                .iter()
+                .any(|word| name.contains(word));
+            let unquoted = !v.starts_with(['"', '\'', '\\']);
+            // `auth::tests`, `npm run auth:check` and `token:user:1` are names, and
+            // `auth: AuthConfig` names a type.
+            let namespace = v.starts_with(':')
+                || (!password
+                    && unquoted
+                    && ((g[0].ends_with(':') && re!(r"\A[A-Za-z][A-Za-z_-]*(?::[A-Za-z0-9_*-]+)*\z").is_match(v))
+                        || re!(r"\A(?:[A-Z][a-z]+){2,}\z").is_match(v)));
+            let code = unquoted && is_code(v);
+            !location && !tally && !next_name && !namespace && !code && !stands_in(v) && names_credential(g[1])
         },
     )
 }

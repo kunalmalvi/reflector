@@ -480,3 +480,86 @@ fn no_path_writes_or_repeats_a_secret() {
         }
     }
 }
+
+#[test]
+fn a_password_that_looks_a_little_like_code_is_still_redacted() {
+    for password in [
+        "abc(123)XYZ",
+        "kJ[9x!2mQvT",
+        "Zx<9aB!c2",
+        "$uperSecret1",
+        "env.Pr0d2024",
+        "2024#Secret",
+    ] {
+        for text in [
+            format!("DB_PASSWORD={password}"),
+            format!("\"password\": \"{password}\""),
+            format!("postgres://app:{password}@db/x"),
+        ] {
+            let out = redact(&text);
+            assert!(!out.contains(password), "{text:?} -> {out:?}");
+        }
+    }
+}
+
+#[test]
+fn passwords_handed_to_programs_are_redacted() {
+    let text = |line: &str| line.replace("PW", PW);
+    for line in [
+        "curl -sku admin:PW https://x.test",
+        "docker login -u ci -p PW registry.test",
+        "redis-cli -h cache -a PW ping",
+        "aws configure set aws_secret_access_key PW",
+        "npm config set //r.test/:_authToken PW",
+        "gh secret set DEPLOY --body PW",
+        "SSHPASS=PW sshpass -e ssh host",
+        "echo PW | sudo -S apt-get update",
+        "echo PW | docker login -u me --password-stdin",
+        "psql -c \"ALTER ROLE app WITH PASSWORD 'PW'\"",
+        "curl -H \"Cookie: theme=dark; session=PW\" https://x.test",
+        "curl 'https://b.test/k?X-Amz-Signature=PW'",
+        "openssl rsa -passin pass:PW -in k",
+        "zip -P PW a.zip f",
+        "smbclient //h/s -U admin%PW",
+        "MASTER_KEY=PW",
+        "setx API_TOKEN PW",
+        "the password is PW",
+    ] {
+        let line = text(line);
+        let out = redact(&line);
+        assert!(!out.contains(PW), "{line:?} -> {out:?}");
+    }
+}
+
+#[test]
+fn code_and_commands_that_only_name_secrets_stay_as_written() {
+    for text in [
+        "use `cargo test auth::tests`",
+        "use crate::auth::Session;",
+        "pytest t.py::TestAuth::test_ok",
+        "npm run auth:check",
+        "redis-cli GET token:user:1",
+        "const token = await getToken()",
+        "auth: AuthConfig",
+        "--auth-mode=login",
+        "find /var/lib/mysql -print",
+        "find . -name mysql -print",
+        "go test ./store/mysql -parallel=4",
+        "curl -sf localhost && docker run -u root:root img",
+        "mkpasswd: command not found",
+        "bash: oauth2-proxy: command not found",
+        "echo hello | sudo -S tee /etc/x",
+    ] {
+        assert_eq!(redact(text), text);
+    }
+    let rule = "When running the auth tests, always use `cargo test auth::tests` because plain filters match too much.";
+    assert!(validate_rule(rule, &[], None).ok());
+}
+
+#[test]
+fn many_addresses_in_one_word_take_linear_time() {
+    let started = Instant::now();
+    redact(&"a://h:$X/@".repeat(60_000));
+    redact(&"a://h:***/@".repeat(60_000));
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+}
