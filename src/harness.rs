@@ -975,31 +975,37 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
     Some((hook, Value::Object(input)))
 }
 
-/// Copilot writes its transcript a moment after the turn ends.
+/// Copilot writes its transcript a moment after the turn ends. On the first turn of a session the file
+/// may not exist yet when Stop runs.
 fn wait_for_transcript(path: &str) {
     const LONGEST: Duration = Duration::from_millis(1500);
     const TAIL: u64 = 64 * 1024;
+    if path.is_empty() {
+        return;
+    }
     let started = Instant::now();
     let mut read_at = None;
     loop {
-        let Ok(mut file) = fs::File::open(path) else { return };
-        let Ok(size) = file.metadata().map(|m| m.len()) else {
-            return;
-        };
-        if read_at != Some(size) {
-            read_at = Some(size);
-            let mut bytes = Vec::new();
-            if file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).is_err()
-                || file.take(TAIL).read_to_end(&mut bytes).is_err()
-            {
+        if let Ok(mut file) = fs::File::open(path) {
+            let Ok(size) = file.metadata().map(|m| m.len()) else {
                 return;
-            }
-            let tail = String::from_utf8_lossy(&bytes);
-            let written = tail
-                .rfind("\"agentStop\"")
-                .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt));
-            if written {
-                return;
+            };
+            // Read again only when the file has grown.
+            if read_at != Some(size) {
+                read_at = Some(size);
+                let mut bytes = Vec::new();
+                if file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).is_err()
+                    || file.take(TAIL).read_to_end(&mut bytes).is_err()
+                {
+                    return;
+                }
+                let tail = String::from_utf8_lossy(&bytes);
+                let written = tail
+                    .rfind("\"agentStop\"")
+                    .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt));
+                if written {
+                    return;
+                }
             }
         }
         if started.elapsed() >= LONGEST {
