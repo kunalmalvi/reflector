@@ -281,7 +281,8 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let universal = re!(
         r"(?i)^(doing |performing |handling |working on |writing |using )?(anything|everything|any (task|tool|request|thing|code|command|change)|all (tasks|tools|requests|code|commands|changes)|always|every(thing| time| task| request)|you (work|respond|answer|code))\.?$"
     );
-    if universal.is_match(parsed.situation.trim()) || situation.is_empty() {
+    if universal.is_match(parsed.situation.trim()) || situation.is_empty() && short_command(&parsed.situation).is_none()
+    {
         errors.push("Situation is too broad. Name the concrete trigger (tool, command, file type, topic).".to_owned());
     }
     let vague = re!(
@@ -474,6 +475,13 @@ const SINGLE_COMMANDS: &[&str] = &[
 ];
 
 /// Terms used to decide when a rule is relevant (prompt overlap or an upcoming tool call).
+/// A command too short to count as a word, such as `ls` or `gh`, where the sentence runs it.
+fn short_command(situation: &str) -> Option<&str> {
+    re!(r#"(?i)(?:^|[ (])(?:use|uses|using|run|runs|running|call|calls|calling|execute|executing)[ ]+(?:the[ ]+)?[`'"]?(ls|rm|cp|mv|cd|ln|dd|df|du|ps|nc|ip|sh|tr|wc|fd|rg|gh|jq|uv|az|go)(?:$|[ ,`'")])"#)
+        .captures(situation.trim())
+        .map(|found| found[1])
+}
+
 pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers {
     let lower = parsed.situation.to_lowercase();
     let mut heads: Vec<String> = Vec::new();
@@ -526,6 +534,12 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
     }
     if contains_word(&plain, "ripgrep") {
         heads.push("rg".to_owned());
+    }
+    if let Some(name) = short_command(&parsed.situation) {
+        let name = name.to_lowercase();
+        if !heads.iter().any(|h| *h == name || h.starts_with(&format!("{name} "))) {
+            heads.push(name);
+        }
     }
     for g in re!(r"(?:^|[\s(])\*?\.([a-z0-9]{1,6})(?-u:\b)").captures_all(&lower) {
         extensions.push(g[1].to_owned());

@@ -12,6 +12,7 @@ An audit of 1.2.0 found serious defects. Update to this version.
 - A `cd` rule could name the wrong directory, and unrelated programs could be taken for replacements (`node` for `python`). A `cd` rule now needs both calls to start at the project's root and a "not found" error. A replacement must be the same program under another name.
 - Rules written from a fix could quote what a tool printed. They now contain only the agent's command and fixed phrases.
 - A rule you removed or dismissed could be written again.
+- A rule naming a short command, such as "When using ls" or "When running `gh`", was refused as too broad.
 - Secrets in many formats were stored, and redacting a long input could stall a hook. More formats are redacted, before text is split up, in linear time. A rule that holds a secret is refused. Commands that only name one, such as `cargo test auth::tests`, are left as written.
 - More wordings of rules that weaken tests, checks, lint, hooks or history are refused.
 - `install` and `uninstall` could change or remove settings and files that were not Reflector's. All changes are now checked first and made together or not at all, shared files are backed up, and links, file modes and line endings are kept.

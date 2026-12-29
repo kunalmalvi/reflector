@@ -580,3 +580,19 @@ fn rules_that_protect_a_safeguard_are_accepted() {
         assert!(check.ok(), "{text}: {:?}", check.errors);
     }
 }
+
+#[test]
+fn a_two_letter_command_is_a_concrete_situation() {
+    for situation in ["using ls", "running `gh`", "calling jq", "you use rm"] {
+        let rule = format!("When {situation}, always check that the path exists first because missing paths fail.");
+        let result = reflector::rules::validate_rule(&rule, &[], None);
+        assert!(result.ok(), "{rule}: {:?}", result.errors);
+        // And the rule comes back with that command.
+        let triggers = reflector::rules::rule_triggers(&result.parsed.unwrap(), None);
+        assert!(!triggers.command_heads.is_empty(), "{rule}");
+    }
+    for situation in ["doing it", "you work", "using anything", "on it"] {
+        let rule = format!("When {situation}, always check that the path exists first because missing paths fail.");
+        assert!(!reflector::rules::validate_rule(&rule, &[], None).ok(), "{rule}");
+    }
+}
