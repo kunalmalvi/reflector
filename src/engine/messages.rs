@@ -57,15 +57,33 @@ fn quote_code(s: &str, max: usize) -> String {
 
 /// A directory inside the project that a command moved into: `cd DIR && <the same command>`.
 pub fn moved_into(failed: &str, worked: &str, cwd: &str) -> Option<String> {
-    let found = re!(r"^cd\s+([\w./-]+)\s*&&\s*(.+)$").captures(worked.trim())?;
-    if found[2].trim() != failed.trim() || failed.trim().is_empty() {
+    let found = re!(r#"^cd\s+(?:"([^"]+)"|'([^']+)'|([\w./\\:~-]+))\s*&&\s*(.+)$"#).captures(worked.trim())?;
+    if found[4].trim() != failed.trim() || failed.trim().is_empty() {
         return None;
     }
-    let mut dir = found[1];
-    let root = cwd.trim_end_matches('/');
-    if dir.starts_with('/') {
-        // Inside the project only, and said relative to it.
-        dir = dir.strip_prefix(root).filter(|_| !root.is_empty())?.strip_prefix('/')?;
+    let given = [found[1], found[2], found[3]].concat().replace('\\', "/");
+    let root = cwd.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let drive = root.as_bytes().get(1) == Some(&b':');
+    // Git Bash writes `C:/work` as `/c/work`.
+    let given = match given.as_bytes() {
+        [b'/', letter, b'/', ..] if drive && letter.is_ascii_alphabetic() => {
+            format!("{}:{}", *letter as char, &given[2..])
+        }
+        _ => given,
+    };
+    let mut dir = given.as_str();
+    if dir.starts_with('/') || dir.starts_with('~') || dir.as_bytes().get(1) == Some(&b':') {
+        // Inside the project only, and said relative to it. Windows paths ignore case.
+        let head = dir.get(..root.len()).filter(|_| !root.is_empty())?;
+        if !(head == root || drive && head.eq_ignore_ascii_case(root)) {
+            return None;
+        }
+        dir = dir[root.len()..].strip_prefix('/')?;
+    }
+    // A name the rule can hold as it is.
+    if !re!(r"^[\w./-]+$").is_match(dir) {
+        return None;
     }
     let dir = dir.trim_start_matches("./").trim_end_matches('/');
     let elsewhere = dir.is_empty() || dir == "." || dir.starts_with('-') || dir.split('/').any(|part| part == "..");

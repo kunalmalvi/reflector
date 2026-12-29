@@ -383,3 +383,18 @@ fn a_settings_file_with_a_typing_mistake_turns_no_rule_on_and_prunes_nothing() {
     std::fs::write(env.data.join("config.json"), "\n").unwrap();
     assert_eq!(env.store.load_config().ttl_hours, 72);
 }
+
+#[test]
+fn a_later_dismiss_from_the_model_does_not_undo_a_saved_rule() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Adding rule [p1]: \"{EDIT_RULE}\""));
+    s.prompt("what next?");
+    s.stop("Reflector: dismiss p1");
+    assert_eq!(s.state().rules[0].status.as_str(), "active");
+    // The user can.
+    env.cli(&["dismiss", "p1", "--session", "s1"]);
+    assert_eq!(s.state().rules[0].status.as_str(), "removed");
+}

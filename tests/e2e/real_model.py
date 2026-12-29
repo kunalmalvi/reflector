@@ -65,6 +65,27 @@ def called(requests):
     return found
 
 
+def tool_traffic(requests):
+    """Each tool call and result in what the agent sent, once: what to read when a check fails."""
+    seen = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            kind = str(value.get("type", ""))
+            if kind.startswith(("tool_", "function_call", "custom_tool_call", "local_shell_call")):
+                line = json.dumps(value)[:400]
+                if line not in seen:
+                    seen.append(line)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(requests)
+    return seen
+
+
 def saved_state(data):
     states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
     mistakes = sum(len(s.get("mistakes", [])) for s in states)
@@ -303,6 +324,7 @@ def agent(name, model):
     ran = called(SENT)
     if len(ran) < 3:
         if saved_state(data)[0] < len(ran):
+            print(*tool_traffic(SENT), sep="\n")
             sys.exit(f"FAIL {name} with {model}: a command failed and Reflector did not record it")
         why = f"the model ran {len(ran)} of the 3 commands"
         print(f"::warning::{name} with {model} is inconclusive: {why}")
@@ -335,6 +357,7 @@ def agent(name, model):
     report(f"| {model} | {name} | {passed}/{len(checks)} checks, {len(rules)} rule(s): "
            f"{'; '.join(r['text'] for r in rules)} |")
     if passed != len(checks):
+        print(*tool_traffic(SENT), sep="\n")
         for state in (json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")):
             print(json.dumps({k: state.get(k) for k in ("recent_calls", "patterns", "rules")})[:4000])
         sys.exit(f"FAIL {name} with {model}")

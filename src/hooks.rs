@@ -868,8 +868,18 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
     let mut saved = Vec::new();
     let mut problems: Vec<(Option<String>, String)> = Vec::new();
     for id in &reply.dismissals {
-        let dismissed = pattern_index(state, id).is_some_and(|i| state.patterns[i].status == PatternStatus::Dismissed);
-        if let Some(p) = dismiss_pattern(state, id).filter(|_| !dismissed) {
+        // A dismissal is said instead of a rule. Once a rule is saved, only the user undoes it
+        // (`/reflector dismiss`): small models write the line again for no reason.
+        let settled = pattern_index(state, id).is_some_and(|i| {
+            matches!(
+                state.patterns[i].status,
+                PatternStatus::Dismissed | PatternStatus::Ruled
+            )
+        });
+        if settled {
+            continue;
+        }
+        if let Some(p) = dismiss_pattern(state, id) {
             saved.push(format!("pattern {} dismissed", state.patterns[p].id));
         }
     }

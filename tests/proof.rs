@@ -404,3 +404,31 @@ fn antigravitys_directory_argument_is_read() {
     harness::run(&env.store, "stop", &stop, "antigravity").unwrap();
     assert!(rules(&env, "s1").is_empty());
 }
+
+#[test]
+fn a_directory_is_read_from_the_way_each_system_writes_it() {
+    use reflector::engine::messages::moved_into;
+    let into = |worked: &str, root: &str| moved_into("make", worked, root);
+    let app = Some("app".to_owned());
+    for worked in ["cd app && make", "cd ./app/ && make", "cd \"/work/repo/app\" && make"] {
+        assert_eq!(into(worked, "/work/repo"), app, "{worked}");
+    }
+    for worked in [
+        r"cd C:\Work\Repo\app && make",
+        r#"cd "c:\work\repo\app" && make"#,
+        "cd /c/Work/Repo/app && make",
+        "cd C:/Work/Repo/app && make",
+    ] {
+        assert_eq!(into(worked, r"C:\Work\Repo"), app, "{worked}");
+    }
+    for worked in [
+        "cd /work/repo2/app && make",
+        "cd ~/app && make",
+        "cd ../app && make",
+        "cd \"my app\" && make",
+        r"cd D:\Work\Repo\app && make",
+    ] {
+        assert_eq!(into(worked, "/work/repo"), None, "{worked}");
+        assert_eq!(into(worked, r"C:\Work\Repo"), None, "{worked}");
+    }
+}
