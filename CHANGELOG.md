@@ -26,7 +26,7 @@ An audit of 1.2.0 found serious defects. Update to this version.
 ### Changed
 
 - Harnesses that report no exit status for a successful command, such as Gemini CLI and Crush, no longer get rules written from a fix. The model is asked after repeated failures, as before.
-- Most hooks take 2 to 5 ms instead of 7 to 30 ms.
+- Hooks are about three times faster in a typical session: 6 to 14 ms instead of 17 to 51 ms with the shipped Linux program.
 - `install` and `uninstall` accept `--dry-run`, refuse options they do not know, and `uninstall claude|codex` prints the commands that remove the plugin.
 
 ## 1.2.0

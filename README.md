@@ -320,7 +320,7 @@ No. Rules learned from a confirmed fix cost nothing, because Reflector writes th
 <details>
 <summary><b>Does it slow my agent down?</b></summary>
 
-Each hook starts a small native program that takes a few milliseconds on Linux: 2 to 4 ms in a typical session, and about 25 ms in a very large one.
+Each hook starts a small native program. On Linux it takes about 5 to 15 ms in a typical session, and about 50 ms in a very large one.
 </details>
 
 <details>
