@@ -414,7 +414,7 @@ fn record(cmd: &Command, state: &mut State, cfg: &Config) -> Output {
         ));
     };
     let description = truncate(&redact(&crate::text::one_line(&text)), 220);
-    let key = cmd.flags.key.clone().filter(|k| !k.is_empty());
+    let key = cmd.flags.key.as_deref().filter(|k| !k.is_empty()).map(redact);
     let det = Detection {
         source: Source::Agent,
         kind,
@@ -519,7 +519,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     if candidates.is_empty() {
         return Ok(Output::failed(format!("No valid Reflector rules found in {file}.")));
     }
-    let (mut added, mut skipped) = (0, 0);
+    let (mut added, mut skipped, mut secret) = (0, 0, 0);
     let global = cmd.store.load_config();
     for text in &candidates {
         let stored = if cmd.flags.memory {
@@ -535,16 +535,23 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         };
         if stored {
             added += 1;
+        } else if redact(text) != *text || text.contains("[redacted") {
+            secret += 1;
         } else {
             skipped += 1;
         }
     }
     let target = if cmd.flags.memory { "project memory" } else { "session" };
-    let note = if skipped > 0 {
+    let mut note = if skipped > 0 {
         format!(" ({skipped} skipped as duplicates/invalid)")
     } else {
         String::new()
     };
+    if secret > 0 {
+        note.push_str(&format!(
+            " ({secret} refused because they contain a secret; name an environment variable instead of the value)"
+        ));
+    }
     Ok(Output::ok(format!(
         "Imported {added} rule(s) from {file} into {target}{note}."
     )))

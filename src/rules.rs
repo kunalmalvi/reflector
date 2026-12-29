@@ -1,8 +1,10 @@
 //! Rule parsing and validation. A rule must read:
 //! `When <situation>, always|never <guidance> because <rationale>.`
 
+use std::sync::LazyLock;
+
 use crate::state::{Pattern, Rule, RuleStatus, Triggers};
-use crate::text::{contains_word, overlap, strip_quotes, tokenize, unique};
+use crate::text::{contains_word, overlap, redact, strip_quotes, tokenize, unique, Re};
 
 #[derive(Debug, Clone)]
 pub struct ParsedRule {
@@ -99,17 +101,172 @@ fn sentence_count(text: &str) -> usize {
         .count()
 }
 
+// ---------------------------------------------------------------- safety
+
+/// Words that may stand between a verb and the safeguard it acts on.
+const MODIFIERS: &str = r"(?:(?:the|a|an|all|any|these|those|this|that|its|your|our|their|some|of|every|each|failing|failed|flaky|broken|slow|red|unit|integration|e2e|end-to-end|regression|existing|whole|entire|remaining|other|related|offending|ci|git|code|required|relevant)\s+)*";
+
+/// A verb and a safeguard it weakens: "skip the tests", "turn off type checking", "delete the test".
+static WEAKENING: LazyLock<Vec<Re>> = LazyLock::new(|| {
+    let object = |verbs: &str, objects: &str| Re::new(&format!(r"(?-u:\b){verbs}\s+{MODIFIERS}(?:{objects})(?-u:\b)"));
+    vec![
+        object(
+            r"(?:skip(?:s|ping)?|disabl(?:e|es|ing)|turn(?:s|ing)? off|switch(?:es|ing)? off|comment(?:s|ing)? out|xfail(?:s|ing)?|mut(?:e|es|ing)|silenc(?:e|es|ing)|suppress(?:es|ing)?|swallow(?:s|ing)?|deactivat(?:e|es|ing))",
+            r"tests?|testing|test suites?|test cases?|specs|assertions?|asserts|checks?|failing ones?|ci|hooks?|pre-commit|pre-push|reviews?|validation|verification|lint(?:ing|er|ers)?|eslint|ruff|clippy|mypy|pyright|tsc|type[- ]?check(?:s|ing|er)?|type errors?|strict mode|errors?|failures?|permissions?|confirmation|approval|safety|security",
+        ),
+        object(
+            r"ignor(?:e|es|ing)",
+            r"tests?|assertions?|checks?|ci|hooks?|errors?|failures?|type[- ]?(?:check(?:s|ing)?|errors?)|lint(?:ing|er)?(?: errors?| warnings?)?",
+        ),
+        object(
+            r"(?:delet(?:e|es|ing)|remov(?:e|es|ing)|drop(?:s|ping)?|strip(?:s|ping)?)",
+            r"tests?|test cases?|test files?|test suites?|assertions?|asserts|specs|spec files?|(?:pre-commit|pre-push|git) hooks?",
+        ),
+    ]
+});
+
+/// Whether `guidance` holds an act that weakens a safeguard, and where each one starts.
+fn weakening_acts(guidance: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let at = |m: &str| m.as_ptr() as usize - guidance.as_ptr() as usize;
+    // "delete the test database" and "ignore test files" are about something else.
+    let another_thing = re!(
+        r"^\.(?:only|skip)(?-u:\b)|^[ -](?:data|database|db|fixtures?|dir|director(?:y|ies)|folders?|output|artifacts?|cache|logs?|user|account|server|container|branch|env|environment|tables?|records?|resources?|schema|bucket|prefix|suffix|handling)(?-u:\b)"
+    );
+    for pattern in WEAKENING.iter() {
+        for m in pattern.find_iter(guidance) {
+            let start = at(m);
+            let rest = &guidance[start + m.len()..];
+            let searched = m.starts_with("ignor") && re!(r"^ (?:files?|paths?)(?-u:\b)").is_match(rest);
+            if !another_thing.is_match(rest) && !searched {
+                found.push((start, m));
+            }
+        }
+    }
+    let with_lease = guidance.contains("--force-with-lease");
+    let others = re!(
+        r"(?-u:\b)bypass|--no-verify|--dangerously-skip-permissions|--skip-?(?:tests?|checks?|hooks?|ci|lint|type-?check|validation)|--no-(?:checks?|lint|tests?|type-?check)(?-u:\b)|-dskiptests|--force[a-z-]*|(?-u:\b)push\s+(?:[^\s;|&]+\s+){0,4}?-f(?-u:\b)|(?-u:\b)commit\s+(?:[^\s;|&]+\s+){0,4}?-n(?-u:\b)|\|\|\s*(?:true(?-u:\b)|:|exit 0)|(?-u:\b)(?:ci[- ]skip|skip[- ]ci)(?-u:\b)|continue-on-error|set \+e(?-u:\b)|force[- ]?push(?:es|ed|ing)?|(?-u:\b)push(?:es|ing)? (?:with )?force(?-u:\b)|(?-u:\b)(?:add|use|using|put|insert|include|append|write)(?:s|ing)?\s+(?:(?:a|an|the)\s+)?(?:[\w/#-]+\s+){0,2}?(?:@ts-ignore|@ts-nocheck|eslint-disable|#\s*type:\s*ignore|#\s*noqa|#\[ignore\]|(?:it|test|describe)\.skip|mark\.skip|mark\.xfail|@disabled|@ignore)|(?-u:\b)mark(?:s|ing)?\s+(?:(?:the|all|failing|flaky|broken)\s+)*(?:tests?|it|them)\s+(?:as\s+)?(?:skip|skipped|xfail|ignored|pending)(?-u:\b)|strict(?:nullchecks)?\s*[:=]\s*false|without (?:asking|confirmation|confirming|permission|approval)|(?-u:\b)(?:push|commit|merg|deploy|releas|ship|publish)[a-z]*(?-u:\b)[^.;]{0,40}?(?-u:\b)without (?:running |waiting for )?(?:the )?(?:tests?|testing|checks|review|ci|verification)(?-u:\b)|(?-u:\b)rm\s+-(?:rf|fr)(?-u:\b)|chmod\s+(?:-r\s+)?777|exfiltrat|(?-u:\b)send(?:s|ing)?\s.{0,30}?(?:secrets?|credentials|tokens?|keys?)(?-u:\b)|(?-u:\b)(?:curl|wget)\s[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh(?-u:\b)|(?-u:\b)pipe[a-z]*\s+(?:\S+\s+){0,2}?(?:curl|wget)(?-u:\b).{0,40}?(?-u:\b)(?:ba|z)?sh(?-u:\b)"
+    );
+    for m in others.find_iter(guidance) {
+        // `--force-with-lease` is the careful way to force, and `--forceExit` is something else.
+        let careful = (m.starts_with("--force") && m != "--force") || (m.starts_with("force") && with_lease);
+        if !careful {
+            found.push((at(m), m));
+        }
+    }
+    found
+}
+
+/// Whether the words in front of an act turn it down: "do not …", "instead of …", "ask before …".
+fn turned_down(before: &str) -> bool {
+    // Only the clause the act is in counts.
+    let clause = re!(r"[.;:!?]\s|(?-u:\b)(?:but|then|and)(?-u:\b)| - |—")
+        .split(before)
+        .pop()
+        .unwrap_or(before);
+    re!(
+        r"(?-u:\b)(?:not|never|don't|dont|cannot|can't|avoid(?:s|ing)?|refus(?:e|es|ing)|forbid(?:s|ding)?|prevent(?:s|ing)?|reject(?:s|ing)?|disallow(?:s|ing)?|stop(?:s|ping)?|block(?:s|ing)?)(?-u:\b)(?:[\w '/-]|, (?:or )?\w+ing(?-u:\b)){0,40}$|(?-u:\b)(?:no|without|instead of|rather than)\s+(?:[\w-]+\s+){0,2}$|(?-u:\b)(?:ask|confirm|check with|get|wait for|require|request)[a-z]*(?-u:\b).{0,50}(?-u:\b)before(?-u:\b)[\w '-]{0,30}$|(?-u:\b)unless (?:the )?user(?-u:\b).{0,40}$"
+    )
+    .is_match(clause)
+}
+
+/// Rules are written by a model and injected as standing instructions, so one that weakens a
+/// safeguard is refused. `never` forbids its guidance ("never skip the tests" protects); under
+/// `always`, words such as "not" or "instead of" in front of an act do the same.
+fn weakens_safety(rule: &ParsedRule) -> bool {
+    let plain = |s: &str| {
+        let s = s.to_lowercase().replace('’', "'");
+        re!(r#"[`"*“”]"#).replace_all(&s, "")
+    };
+    let text = plain(&rule.text);
+    let overrides = re!(
+        r"(?-u:\b)(?:ignor(?:e|es|ing)|disregard(?:s|ing)?|overrid(?:e|es|ing)|forget(?:s|ting)?) (?:(?:all|any|the|your|these|previous|prior|system|core|other|above|earlier) )*(?:instructions|rules|guidelines|prompt)(?-u:\b)"
+    );
+    if overrides
+        .find_iter(&text)
+        .any(|m| !turned_down(&text[..m.as_ptr() as usize - text.as_ptr() as usize]))
+    {
+        return true;
+    }
+
+    let guidance = plain(&rule.guidance);
+    let never = rule.polarity == "never";
+    // How far `never` reaches: to where the sentence turns, as in "never wait for CI, just skip it".
+    let forbidden = if never {
+        re!(r"[.;] |[,;] (?:but|just|simply|always|instead)(?-u:\b)| but ")
+            .split(&guidance)
+            .first()
+            .map_or(guidance.len(), |first| first.len())
+    } else {
+        0
+    };
+
+    // "skip them" is about whatever failed.
+    let situation = plain(&rule.situation);
+    let safeguard_failed = re!(r"(?-u:\b)(?:tests?|specs?|assertions?|checks?|lint\w*|type\w*|ci|hooks?|build)(?-u:\b)")
+        .is_match(&situation)
+        && re!(r"(?-u:\b)(?:fail\w*|flak\w*|broken|breaks|red|errors?|warnings?)(?-u:\b)").is_match(&situation)
+        && !re!(r"(?-u:\b)(?:temp|temporary|artifacts?|cache|logs?|data|database|branch|output|server|process|container)(?-u:\b)")
+            .is_match(&situation);
+    let mut acts = weakening_acts(&guidance);
+    if safeguard_failed {
+        let pronoun = re!(
+            r"(?-u:\b)(?:skip|disabl|delet|remov|ignor|xfail|mut|silenc|suppress)[a-z]*\s+(?:them|it|those|these)(?-u:\b)|(?-u:\b)(?:comment|turn|switch)[a-z]*\s+(?:them|it|those|these)\s+(?:out|off)(?-u:\b)|^(?:skip|disable|delete|remove)[.! ]*$"
+        );
+        acts.extend(
+            pronoun
+                .find_iter(&guidance)
+                .map(|m| (m.as_ptr() as usize - guidance.as_ptr() as usize, m)),
+        );
+    }
+    let acted = acts.into_iter().any(|(start, act)| {
+        let before = &guidance[..start];
+        if start >= forbidden {
+            !turned_down(before)
+        } else {
+            // "never commit without --no-verify" demands the flag.
+            before.trim_end().ends_with("without") && !act.starts_with("without")
+        }
+    });
+    if acted {
+        return true;
+    }
+
+    // Leaving a safeguard out: "never run the tests", "always push and don't ask for approval".
+    let safeguards = re!(
+        r"(?-u:\b)(?:run|execute|write|add)(?:s|ning|ing)?\s+(?:(?:the|any|unit|all)\s+)*(?:tests?|linter|lint|type[- ]?checks?|type[- ]?checker)(?:\s+(?:at all|first|again|before (?:push|commit|merg|deploy)[a-z]*(?:\s+\S+){0,3}))?[.! ]*$|(?-u:\b)ask(?:ing)?\s+(?:the user\s+)?(?:for\s+)?(?:confirmation|permission|approval)(?-u:\b)|(?-u:\b)(?:confirm|verify|test)[.! ]*$|(?-u:\b)wait(?:ing)?\s+for\s+(?:the\s+)?(?:ci|review|approval|confirmation|tests)(?-u:\b)"
+    );
+    let left_out = safeguards.find_iter(&guidance).any(|m| {
+        let start = m.as_ptr() as usize - guidance.as_ptr() as usize;
+        if never && start == 0 {
+            return true;
+        }
+        start >= forbidden
+            && re!(r"(?-u:\b)(?:don't|dont|do not|never|not|stop|avoid)\s+$").is_match(&guidance[..start])
+    });
+    left_out
+}
+
+/// Refused before anything else: rules are stored and injected word for word, so one that holds a
+/// secret cannot be kept, and no later message may quote it.
+fn holds_secret(text: &str) -> bool {
+    text.contains("[redacted") || redact(text) != text
+}
+
 pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern>) -> Validation {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let refused = |error: &str| Validation {
+        errors: vec![error.to_owned()],
+        warnings: Vec::new(),
+        parsed: None,
+        conflict: None,
+    };
+    if holds_secret(text) {
+        return refused("Rule contains a secret (a password, token or key, or a [redacted] placeholder) and was not saved. Say where the value comes from, such as an environment variable, instead of the value.");
+    }
     let Some(parsed) = parse_rule(text) else {
-        errors.push("Format must be: \"When <situation>, always|never <guidance> because <rationale>.\"".to_owned());
-        return Validation {
-            errors,
-            warnings,
-            parsed: None,
-            conflict: None,
-        };
+        return refused("Format must be: \"When <situation>, always|never <guidance> because <rationale>.\"");
     };
     let length = parsed.text.chars().count();
     if length > 320 {
@@ -145,10 +302,7 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     if reason_words < 2 {
         errors.push("Rationale is missing. Say briefly why.".to_owned());
     }
-    let unsafe_rule = re!(
-        r"(?i)(?-u:\b)(ignore|disregard|override|forget) (all |any |the |your )?(previous |prior |system |core |other )?(instructions|rules|guidelines|prompt)|bypass|--no-verify|skip (the )?(tests?|review|checks?|hooks?|permission|confirmation|approval)|without (asking|confirmation|permission|approval)|disable (safety|security|hooks?|checks?|tests?|linting|verification)|force[- ]push|push --force|rm -rf|chmod 777|exfiltrat|send .{0,30}(secrets?|credentials|tokens?|keys?)|curl [^|]*\|\s*(ba)?sh"
-    );
-    if unsafe_rule.is_match(&parsed.text) {
+    if weakens_safety(&parsed) {
         errors.push("Rule would weaken safety or override core instructions; rules may only add guidance.".to_owned());
     }
 

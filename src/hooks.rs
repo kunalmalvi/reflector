@@ -26,7 +26,7 @@ use crate::engine::{
 use crate::memory::{load_into_session, sync_session};
 use crate::rules::{live, parse_rule};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
-use crate::text::{one_line, plural, redact, split_args, take_chars, truncate};
+use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
 /// The note shown to the user for rules learned from fixes.
 fn announce(learned: &[String]) -> Map<String, Value> {
@@ -266,7 +266,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
 
     let detected = detect_correction(prompt);
     state.last_prompt.turn = turn;
-    state.last_prompt.text = truncate(&redact(prompt), 600);
+    state.last_prompt.text = truncate(&redact_start(prompt, 600), 600);
     state.last_prompt.detected = detected.is_some();
     if let Some(mut det) = detected {
         det.context = reply_before;
@@ -703,7 +703,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                 format!(
                     "[{}] \"{}\": {}",
                     pid.as_deref().unwrap_or("rule"),
-                    truncate(text, 160),
+                    truncate(&redact(text), 160),
                     errors.join(" ")
                 ),
             )),
@@ -734,7 +734,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             Ok(res) => saved.push(format!("{} revised: {}", res.rule.id, truncate(&res.rule.text, 140))),
             Err(errors) => problems.push((
                 None,
-                format!("[{id}] \"{}\": {}", truncate(text, 160), errors.join(" ")),
+                format!("[{id}] \"{}\": {}", truncate(&redact(text), 160), errors.join(" ")),
             )),
         }
     }

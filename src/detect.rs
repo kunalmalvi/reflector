@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::state::{MistakeType, Source};
 use crate::text::{
-    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, one_line, redact, take_chars, tokenize, truncate,
-    unique, Re,
+    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_start,
+    take_chars, tokenize, truncate, unique, Re,
 };
 
 /// One detected mistake, before it is grouped into a pattern.
@@ -113,12 +113,17 @@ const WRAPPERS: &[&str] = &[
     "sudo", "env", "time", "timeout", "nice", "command", "exec", "xargs", "nohup", "stdbuf",
 ];
 
+/// How much of a command is read for its head and excerpts.
+const COMMAND_WINDOW: usize = 4_000;
+
 fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// First meaningful words of a shell command: `cd app && npm run test -- -x` -> `npm run test`.
 pub fn command_head(command: &str) -> String {
+    // Before anything is cut or lowercased: a token may be the second word (`npm token …`).
+    let command = redact_start(command, COMMAND_WINDOW);
     let segments: Vec<&str> = re!(r"&&|\|\||;|\n")
         .split(command.trim())
         .into_iter()
@@ -146,7 +151,7 @@ pub fn command_head(command: &str) -> String {
             words = &words[1..];
         }
     }
-    let Some(first) = words.first() else {
+    let Some(first) = words.first().filter(|w| !w.contains("[redacted")) else {
         return String::new();
     };
     let exe = re!(r"(?i)\.(exe|cmd|bat)$").replace_all(base_name(first), "");
@@ -159,6 +164,7 @@ pub fn command_head(command: &str) -> String {
     for word in &words[1..] {
         if word.starts_with(['-', '<', '>', '|', '&'])
             || word.contains(['\\', '/', '.', '=', ':'])
+            || word.contains("[redacted")
             || parts.len() > depth
         {
             break;
@@ -237,7 +243,8 @@ pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
 pub fn summarize_call(tool: &str, input: &Value) -> String {
     let t = call_targets(tool, input);
     if !t.command.is_empty() {
-        return truncate(&format!("{}: {}", t.tool, one_line(&redact(&t.command))), 160);
+        let command = redact_start(&t.command, COMMAND_WINDOW);
+        return truncate(&format!("{}: {}", t.tool, one_line(&command)), 160);
     }
     if !t.files.is_empty() {
         let short: Vec<String> = t
@@ -248,11 +255,14 @@ pub fn summarize_call(tool: &str, input: &Value) -> String {
                 parts[parts.len().saturating_sub(2)..].join("/")
             })
             .collect();
-        return truncate(&format!("{} {}", t.tool, short.join(", ")), 160);
+        return truncate(&format!("{} {}", t.tool, redact(&short.join(", "))), 160);
     }
     let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
     match text("url").or_else(|| text("query")) {
-        Some(url) => truncate(&format!("{} {}", t.tool, one_line(&redact(url))), 160),
+        Some(url) => truncate(
+            &format!("{} {}", t.tool, one_line(&redact_start(url, COMMAND_WINDOW))),
+            160,
+        ),
         None => truncate(&t.tool, 160),
     }
 }
@@ -509,7 +519,8 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
 /// Reads a `PostToolUse` or `PostToolUseFailure` payload. Interrupts and user denials are not
 /// mistakes.
 pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
-    let text = redact(&clip(&extract_failure(input)?));
+    // Redacted before clipping, which could cut a credential in two and hide its shape.
+    let text = clip(&redact(&extract_failure(input)?));
     let denial = re!(
         r"(?i)user (doesn't|does not) want|was (rejected|denied) by the user|user (rejected|denied|declined)|permission to use .* (was )?denied|operation (was )?cancell?ed by (the )?user|interrupted by user"
     );
@@ -528,10 +539,11 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     let (kind, subtype) = classify(&tool, &head, &text);
     let fingerprint = fingerprint_error(&text);
     let error = truncate(&one_line(&first_error_line(&text)), 180);
+    // Redacted whole: the file tag below keeps only a piece, too short to be recognised later.
     let target = ["file_path", "path", "url"]
         .iter()
         .find_map(|k| tool_input.get(*k).and_then(Value::as_str))
-        .unwrap_or("");
+        .map_or_else(String::new, |t| redact_start(t, COMMAND_WINDOW));
     let at = if head.is_empty() {
         String::new()
     } else {
@@ -540,22 +552,21 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     let file = if target.is_empty() {
         String::new()
     } else {
-        format!(" [{}]", truncate(base_name(target), 50))
+        format!(" [{}]", truncate(base_name(&target), 50))
     };
     let words = subtype.replace('_', " ");
-    let command = if targets.command.is_empty() {
-        String::new()
-    } else {
-        truncate(&one_line(&redact(&targets.command)), 200)
-    };
-    let evidence = [targets.command.as_str(), target, error.as_str()]
+    let shown = redact_start(&targets.command, COMMAND_WINDOW);
+    let command = truncate(&one_line(&shown), 200);
+    let evidence = [shown.as_str(), target.as_str(), error.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .copied()
         .collect::<Vec<_>>()
         .join(" | ");
+    // A test failure's fingerprint is only its name; the error line supplies the words.
+    let line = normalize_error(&first_error_line(&text));
     let keywords = tokenize(
-        &format!("{head} {words} {}", re!(r"<(?-u:\w)+>").replace_all(&fingerprint, " ")),
+        &format!("{head} {words} {}", re!(r"<(?-u:\w)+>").replace_all(&line, " ")),
         10,
     );
     Some(Detection {
@@ -573,7 +584,7 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
         input_hash: hash_input(&tool, tool_input),
         key: format!("{}|{head}|{subtype}|{fingerprint}", tool.to_lowercase()),
         description: truncate(&format!("{tool} {words}{at}: {error}{file}"), 220),
-        evidence: truncate(&one_line(&redact(&evidence)), 300),
+        evidence: truncate(&one_line(&evidence), 300),
         command_head: head,
         fingerprint,
         keywords,
@@ -863,7 +874,7 @@ fn is_command(prompt: &str) -> bool {
 }
 
 fn correction(prompt: &str) -> Detection {
-    let shown = one_line(&redact(&clip(prompt)));
+    let shown = one_line(&redact_start(prompt, 300));
     Detection {
         source: Source::Prompt,
         description: truncate(&shown, 200),
@@ -877,7 +888,10 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     if prompt.trim().is_empty() || is_command(prompt) {
         return None; // slash or skill commands are instructions, not feedback
     }
-    let lower = prompt.to_lowercase().replace(['’', '‘'], "'");
+    // Redacted before lowercasing and tokenising, which would disguise a credential. Only the start
+    // of a long prompt is read.
+    let clean = redact_start(prompt, 20_000);
+    let lower = clean.to_lowercase().replace(['’', '‘'], "'");
     let head = take_chars(&lower, 700);
     let neutral = re!(
         r"^\s*(no (worries|problem|prob|rush|pressure|deadline|preference|complaints|need to (apologi[sz]e|worry))|no,? (thanks|thank you|that's (fine|great|good|perfect|ok|okay|all)|not yet|nothing|we (don't|do not) have)|not bad|(nope|nah),? (no |nothing|not yet|(that's|looks) (fine|good|great)))"
@@ -901,7 +915,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         MistakeType::Reasoning => 1,
         _ => 2,
     };
-    let raw = take_chars(prompt, 20_000);
+    let raw = take_chars(&clean, 20_000);
     // Phrases that contain a correction's words without being one.
     let harmless = re!(
         r"(?-u:\b)(?:i (?:just )?wanted to (?:ask|say|know|check|thank|see|let)|the one i (?:meant|mentioned|asked for|wanted)|(?:yes|yep|yeah)[,! ]+(?:that|this)(?: [a-z]+){0,4} i (?:meant|mentioned|asked for|wanted)|still not sure|that's not (?:a )?(?:problem|bad|urgent|necessary|needed|an issue))(?-u:\b)"
