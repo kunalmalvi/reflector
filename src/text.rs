@@ -257,11 +257,12 @@ fn names_credential(identifier: &str) -> bool {
 /// to be replaced. That keeps the work linear.
 fn redact_after(s: &str, head: &Re, value: &Re, hide: impl Fn(&[&str], &str) -> bool) -> String {
     const LOOK: usize = 200;
+    let Some(regex) = head.on(s) else { return s.to_owned() };
     let mut out = String::with_capacity(s.len());
-    let mut caps = head.0.create_captures();
+    let mut caps = regex.create_captures();
     let (mut copied, mut from) = (0, 0);
     while from <= s.len() {
-        head.0.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
+        regex.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
         let Some(m) = caps.get_match() else { break };
         let rest = &s[m.end()..];
         let hidden = value
@@ -291,12 +292,13 @@ fn redact_after(s: &str, head: &Re, value: &Re, hide: impl Fn(&[&str], &str) -> 
 /// before any query that does not open a path segment (as in `/@scope/pkg`).
 fn redact_url_passwords(s: &str) -> String {
     let head = re!(r#"(?i)(?-u:\b)[a-z][a-z0-9+.-]*://[^\s:/@\[\]?#"'<>]*:"#);
+    let Some(regex) = head.on(s) else { return s.to_owned() };
     let mut out = String::with_capacity(s.len());
-    let mut caps = head.0.create_captures();
+    let mut caps = regex.create_captures();
     // `token_end` is found once per run of text, and `barren` marks a run without any `@`.
     let (mut copied, mut from, mut token_end, mut barren) = (0, 0, 0, 0);
     while from <= s.len() {
-        head.0.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
+        regex.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
         let Some(m) = caps.get_match() else { break };
         from = m.end();
         let rest = &s[m.end()..];
