@@ -14,7 +14,7 @@ use crate::engine::{
     RuleSource, Saved, Verdict,
 };
 use crate::json::Field;
-use crate::memory::{load_memory, remember_rule, Remember, Remembered};
+use crate::memory::{remember_rule, try_load_memory, Remember, Remembered};
 use crate::packs;
 use crate::rules::{live, validate_rule};
 use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
@@ -46,9 +46,9 @@ pub(super) fn run(cmd: &Command, session_id: &str) -> io::Result<Output> {
         name,
         "status" | "list" | "stats" | "log" | "export" | "report" | "validate" | "sync-md"
     ) {
-        let state = cmd.store.load_state(session_id, &meta);
+        let state = cmd.store.try_load_state(session_id, &meta)?;
         let cfg = cmd.store.load_config().for_session(&state);
-        return Ok(view(cmd, &state, &cfg));
+        return view(cmd, &state, &cfg);
     }
     if name == "clear" {
         cmd.store.delete_state(session_id)?;
@@ -63,7 +63,7 @@ pub(super) fn run(cmd: &Command, session_id: &str) -> io::Result<Output> {
     })?
 }
 
-fn view(cmd: &Command, state: &State, cfg: &Config) -> Output {
+fn view(cmd: &Command, state: &State, cfg: &Config) -> io::Result<Output> {
     let name = cmd.name.as_str();
     if cmd.flags.json && !matches!(name, "validate" | "sync-md") {
         let mut json = state.encode();
@@ -80,9 +80,9 @@ fn view(cmd: &Command, state: &State, cfg: &Config) -> Output {
             );
         }
         json["settings"] = settings;
-        return Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default());
+        return Ok(Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default()));
     }
-    match name {
+    Ok(match name {
         "status" => Output::ok(report::status(state, cfg)),
         "list" => {
             let rules: Vec<String> = state
@@ -101,7 +101,7 @@ fn view(cmd: &Command, state: &State, cfg: &Config) -> Output {
         "log" => Output::ok(report::log(state, cmd.flags.limit)),
         "export" => Output::ok(report::export(state, cmd.flags.proven)),
         "report" => Output::ok(report::report(state, cfg)),
-        "sync-md" => sync_markdown(cmd, state),
+        "sync-md" => sync_markdown(cmd, state)?,
         _ => {
             let res = validate_rule(&cmd.args.join(" "), &live(&state.rules), None);
             let (title, lines, prefix) = if res.ok() {
@@ -116,7 +116,7 @@ fn view(cmd: &Command, state: &State, cfg: &Config) -> Output {
                 out: out.join("\n"),
             }
         }
-    }
+    })
 }
 
 /// The directory project files of this session live in.
@@ -128,21 +128,21 @@ fn project_cwd(cmd: &Command, state: &State) -> String {
         .unwrap_or_else(|| cmd.cwd())
 }
 
-fn sync_markdown(cmd: &Command, state: &State) -> Output {
+fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
     let cwd = project_cwd(cmd, state);
     let mut rules: Vec<String> = active_rules(state)
         .filter(|r| !cmd.flags.proven || verdict(state, r) == Verdict::Worked)
         .map(|r| r.text.clone())
         .collect();
     if cmd.flags.memory {
-        rules.extend(load_memory(cmd.store, &cwd).rules.into_iter().map(|k| k.text));
+        rules.extend(try_load_memory(cmd.store, &cwd)?.rules.into_iter().map(|k| k.text));
     }
     if rules.is_empty() {
-        return Output::failed(if cmd.flags.proven {
+        return Ok(Output::failed(if cmd.flags.proven {
             "No proven rules to sync yet."
         } else {
             "No active rules to sync."
-        });
+        }));
     }
     let superseded: Vec<String> = state
         .rules
@@ -158,7 +158,7 @@ fn sync_markdown(cmd: &Command, state: &State) -> Output {
     };
     let res = match sync_rules(&request) {
         Ok(res) => res,
-        Err(message) => return Output::failed(format!("Sync failed: {message}")),
+        Err(message) => return Ok(Output::failed(format!("Sync failed: {message}"))),
     };
     if cmd.flags.json {
         let skipped: Vec<Value> = res
@@ -171,7 +171,7 @@ fn sync_markdown(cmd: &Command, state: &State) -> Output {
             "changed": res.changed, "dryRun": cmd.flags.dry_run, "addedCount": res.added,
             "syncedCount": res.synced.len(), "syncedRules": res.synced, "skipped": skipped, "block": res.block,
         });
-        return Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default());
+        return Ok(Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default()));
     }
     let skipped = res.skipped.len();
     if cmd.flags.dry_run {
@@ -185,7 +185,7 @@ fn sync_markdown(cmd: &Command, state: &State) -> Output {
             res.synced.len(),
             res.relative
         );
-        return Output::ok(format!("{header}\n\n{}", res.block));
+        return Ok(Output::ok(format!("{header}\n\n{}", res.block)));
     }
     let unchanged = if res.changed { "" } else { " (already up to date)" };
     let note = if skipped > 0 {
@@ -193,11 +193,11 @@ fn sync_markdown(cmd: &Command, state: &State) -> Output {
     } else {
         String::new()
     };
-    Output::ok(format!(
+    Ok(Output::ok(format!(
         "Synced {} rule(s) into {}{unchanged}{note}.",
         res.synced.len(),
         res.relative
-    ))
+    )))
 }
 
 fn saved(result: Result<Saved, Vec<String>>, verb: &str) -> Output {
@@ -374,7 +374,7 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     let cwd = project_cwd(cmd, state);
     if let Some(k) = &rule.memory_id {
         // It may have been forgotten since.
-        if load_memory(cmd.store, &cwd).rules.iter().any(|x| &x.id == k) {
+        if try_load_memory(cmd.store, &cwd)?.rules.iter().any(|x| &x.id == k) {
             return Ok(Output::ok(format!(
                 "{} is already kept for this project as {k}.",
                 rule.id
@@ -414,7 +414,7 @@ fn record(cmd: &Command, state: &mut State, cfg: &Config) -> Output {
         ));
     };
     let description = truncate(&redact(&crate::text::one_line(&text)), 220);
-    let key = cmd.flags.key.clone().filter(|k| !k.is_empty());
+    let key = cmd.flags.key.as_deref().filter(|k| !k.is_empty()).map(redact);
     let det = Detection {
         source: Source::Agent,
         kind,
@@ -519,7 +519,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     if candidates.is_empty() {
         return Ok(Output::failed(format!("No valid Reflector rules found in {file}.")));
     }
-    let (mut added, mut skipped) = (0, 0);
+    let (mut added, mut skipped, mut secret) = (0, 0, 0);
     let global = cmd.store.load_config();
     for text in &candidates {
         let stored = if cmd.flags.memory {
@@ -535,16 +535,23 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         };
         if stored {
             added += 1;
+        } else if redact(text) != *text || text.contains("[redacted") {
+            secret += 1;
         } else {
             skipped += 1;
         }
     }
     let target = if cmd.flags.memory { "project memory" } else { "session" };
-    let note = if skipped > 0 {
+    let mut note = if skipped > 0 {
         format!(" ({skipped} skipped as duplicates/invalid)")
     } else {
         String::new()
     };
+    if secret > 0 {
+        note.push_str(&format!(
+            " ({secret} refused because they contain a secret; name an environment variable instead of the value)"
+        ));
+    }
     Ok(Output::ok(format!(
         "Imported {added} rule(s) from {file} into {target}{note}."
     )))

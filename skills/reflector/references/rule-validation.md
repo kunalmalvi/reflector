@@ -8,7 +8,7 @@ Every rule passes through `validate_rule()` in `src/rules.rs` before it is saved
 When <situation>, always|never <guidance> because <rationale>.
 ```
 
-`never` is allowed for prohibitions. Surrounding quotes, `**bold**` markers and list bullets are stripped before parsing.
+`never` is allowed for prohibitions. Quotes or `**bold**` around the whole rule are stripped before parsing. The rule itself starts with `When`.
 
 ## Checks
 

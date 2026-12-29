@@ -146,7 +146,9 @@ fn learns_what_fixed_a_failure_and_drafts_a_rule() {
     s.prompt("run tests");
     s.fail_call("Bash", json!({ "command": "pytest -q" }), MISSING_MODULE);
     s.pre("Read", json!({ "file_path": "backend/conftest.py" }));
-    s.pre("Bash", json!({ "command": "cd backend && pytest -q" }));
+    let fix = json!({ "command": "cd backend && pytest -q" });
+    let (id, _) = s.pre("Bash", fix.clone());
+    s.succeed("Bash", fix, "ok", &id);
     s.stop("Tests pass.");
     s.prompt("add a test");
     let call = json!({ "command": "pytest -q tests/test_new.py" });
@@ -185,6 +187,33 @@ fn confirm_mode_proposes_and_approve_activates() {
         .out
         .contains("Activated r1"));
     assert_eq!(s.state().rules[0].status.as_str(), "active");
+}
+
+#[test]
+fn codex_is_told_to_type_dollar_reflector() {
+    // The Codex app rejects `/reflector`.
+    let env = Env::new();
+    let s = env.codex("s1");
+    s.prompt("go");
+    env.cli(&["mode", "confirm", "--session", "s1"]);
+    s.prompt(
+        "$reflector add 'When running `dist/reflector selftest`, always read its output because it lists each step.'",
+    );
+    let shown = s.prompt("$reflector remove r9");
+    assert!(shown.contains("See $reflector list."), "{shown}");
+    let listed = s.prompt("$reflector list");
+    assert!(listed.contains("`dist/reflector selftest`"), "{listed}");
+}
+
+#[test]
+fn a_command_described_differently_is_still_the_same_call() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    let call = |description: &str| json!({ "command": "pytest -q", "description": description });
+    s.fail_call("Bash", call("Run the tests"), MISSING_MODULE);
+    let (_, warned) = s.pre("Bash", call("Try the tests again"));
+    assert!(warned.contains("This exact call already failed once"), "{warned}");
 }
 
 #[test]
@@ -338,4 +367,34 @@ fn data_from_the_old_directory_name_moves_over() {
         reflector::state::migrate_legacy_dir(base.path()),
         base.join("reflector")
     );
+}
+
+#[test]
+fn a_settings_file_with_a_typing_mistake_turns_no_rule_on_and_prunes_nothing() {
+    let env = Env::new();
+    std::fs::write(env.data.join("config.json"), "{\"mode\":\"off\",}").unwrap();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Adding rule [p1]: \"{EDIT_RULE}\""));
+    assert!(s.state().rules.is_empty());
+    assert_eq!(env.store.load_config().ttl_hours, 0);
+    // An empty file is no settings at all.
+    std::fs::write(env.data.join("config.json"), "\n").unwrap();
+    assert_eq!(env.store.load_config().ttl_hours, 72);
+}
+
+#[test]
+fn a_later_dismiss_from_the_model_does_not_undo_a_saved_rule() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Adding rule [p1]: \"{EDIT_RULE}\""));
+    s.prompt("what next?");
+    s.stop("Reflector: dismiss p1");
+    assert_eq!(s.state().rules[0].status.as_str(), "active");
+    // The user can.
+    env.cli(&["dismiss", "p1", "--session", "s1"]);
+    assert_eq!(s.state().rules[0].status.as_str(), "removed");
 }

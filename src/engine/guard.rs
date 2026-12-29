@@ -1,10 +1,13 @@
 //! Checks before a tool call (preflight, stale edits, thrashing) and the log of recent calls used
 //! to learn which retry fixed a failure.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::normalize_file_key;
-use crate::detect::{call_targets, CallTargets};
+use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets};
 use crate::state::{Attempt, Call, Config, Fix, MistakeType, OpenFailure, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
@@ -90,7 +93,7 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
 }
 
 /// Has this exact call already failed, with nothing changed since?
-pub fn preflight_check(state: &State, input_hash: &str, cfg: &Config) -> Option<Guard> {
+pub fn preflight_check(state: &mut State, input_hash: &str, cfg: &Config) -> Option<Guard> {
     if cfg.preflight == Preflight::Off || input_hash.is_empty() {
         return None;
     }
@@ -128,7 +131,14 @@ pub fn preflight_check(state: &State, input_hash: &str, cfg: &Config) -> Option<
     lines.push("  Change the call or fix the cause first.".to_owned());
     let immediate =
         state.recent_calls.len() >= 2 && state.recent_calls[state.recent_calls.len() - 2].call == failed.call;
-    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate;
+    // Deny once per failure: the cause may since have been fixed where Reflector cannot see it.
+    let block =
+        cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate && !failed.blocked;
+    if block {
+        if let Some(failed) = state.failed_calls.get_mut(input_hash) {
+            failed.blocked = true;
+        }
+    }
     Some(Guard {
         text: lines.join("\n"),
         block,
@@ -185,7 +195,8 @@ fn first_word(s: &str) -> &str {
     s.split(' ').next().unwrap_or("")
 }
 
-fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
+/// `files` are those of `call`, as a set: a patch may name very many.
+fn same_target(open: &OpenFailure, call: &CallTargets, files: &HashSet<&String>) -> bool {
     if !open.tool.eq_ignore_ascii_case(&call.tool) {
         return false;
     }
@@ -193,39 +204,71 @@ fn same_target(open: &OpenFailure, call: &CallTargets) -> bool {
         return first_word(&call.head) == first_word(&open.head);
     }
     if !open.files.is_empty() {
-        return call.files.iter().any(|f| open.files.contains(f));
+        return open.files.iter().any(|f| files.contains(f));
     }
     true
 }
 
+/// Whether a result event with `id` and `hash` is about the call recorded as `attempt`. Some
+/// harnesses give no id, or give it only with the result.
+pub fn is_about(attempt: &Attempt, id: &str, hash: &str) -> bool {
+    if !id.is_empty() && !attempt.id.is_empty() {
+        attempt.id == id
+    } else {
+        !hash.is_empty() && attempt.input_hash == hash
+    }
+}
+
+/// A call that is about to run, as the hook describes it.
+pub struct Announced<'a> {
+    pub id: &'a str,
+    /// The subagent making it; empty for the main agent.
+    pub agent: &'a str,
+    pub targets: &'a CallTargets,
+    pub summary: &'a str,
+    /// The command as it may be stored: redacted, on one line.
+    pub command: &'a str,
+    pub input_hash: &'a str,
+    pub dir: &'a str,
+}
+
 /// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
-pub fn note_call(
-    state: &mut State,
-    id: &str,
-    targets: &CallTargets,
-    summary: &str,
-    command: &str,
-    input_hash: &str,
-) -> Vec<String> {
+pub fn note_call(state: &mut State, new: &Announced) {
+    let &Announced {
+        agent,
+        targets,
+        command,
+        ..
+    } = new;
     let call = Call {
-        input_hash: input_hash.to_owned(),
-        id: id.to_owned(),
+        after_cd: state.shell_moved,
+        dir: new.dir.to_owned(),
+        input_hash: new.input_hash.to_owned(),
+        id: new.id.to_owned(),
+        agent: agent.to_owned(),
         call: state.clock.tool_calls,
         turn: state.clock.turn,
         tool: targets.tool.clone(),
         head: targets.head.clone(),
         files: targets.files.clone(),
-        summary: summary.to_owned(),
+        summary: new.summary.to_owned(),
         command: command.to_owned(),
         ..Call::default()
     };
+    let files: HashSet<&String> = targets.files.iter().collect();
+    // Claude Code reports where its shell is, and Codex starts a new one for each call. Elsewhere a
+    // `cd` may still be in force without the hook's directory showing it.
+    let directory_known = matches!(state.platform.as_str(), "claude" | "codex") || !call.after_cd;
     for p in &state.patterns {
         let Some(open) = &p.open else { continue };
         // A missing program is fixed by another one with the same arguments.
         let replaced = p.subtype == "missing_command"
             && open.command.split_once(' ').map(|c| c.1) == command.split_once(' ').map(|c| c.1)
             && !command.is_empty();
-        if p.status == PatternStatus::Dismissed || !(same_target(open, targets) || replaced) {
+        if p.status == PatternStatus::Dismissed
+            || open.agent != agent
+            || !(same_target(open, targets, &files) || replaced)
+        {
             continue;
         }
         state.attempts.retain(|a| a.pattern_id != p.id);
@@ -235,11 +278,28 @@ pub fn note_call(
             call: call.call,
             summary: call.summary.clone(),
             command: call.command.clone(),
+            input_hash: call.input_hash.clone(),
+            clean: open.turn == call.turn && state.last_write_call <= open.call && state.last_unsafe_call <= open.call,
+            masked: !own_status(&targets.command),
+            // A directory is only worth naming when both calls started at the project's root.
+            dir: if directory_known && open.dir == call.dir && at_root(state, &call.dir) {
+                call.dir.clone()
+            } else {
+                String::new()
+            },
             ..Attempt::default()
         });
     }
+    if !only_looks(&targets.tool, &targets.command) {
+        state.last_unsafe_call = call.call;
+    }
+    state.shell_moved |= changes_directory(&targets.command);
     state.recent_calls.push(call);
-    confirm_attempts(state, |state, a| state.clock.tool_calls - a.call >= 4)
+}
+
+/// Where the session started, or the top of a repository.
+fn at_root(state: &State, dir: &str) -> bool {
+    !dir.is_empty() && (dir == state.home.trim_end_matches(['/', '\\']) || Path::new(dir).join(".git").exists())
 }
 
 /// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
@@ -250,35 +310,29 @@ pub fn drop_call(state: &mut State) {
 }
 
 /// A failure arrived for this call, so it was not a fix.
-pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str) {
-    let logged = if tool_use_id.is_empty() {
-        state
-            .recent_calls
-            .iter_mut()
-            .rev()
-            .find(|c| c.tool == tool && !c.failed)
-    } else {
-        state.recent_calls.iter_mut().find(|c| c.id == tool_use_id)
-    };
-    if let Some(c) = logged {
-        c.failed = true;
+pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str, input_hash: &str) {
+    let calls = &mut state.recent_calls;
+    let found = calls
+        .iter()
+        .rposition(|c| !tool_use_id.is_empty() && c.id == tool_use_id)
+        .or_else(|| {
+            calls
+                .iter()
+                .rposition(|c| !c.failed && !input_hash.is_empty() && c.input_hash == input_hash)
+        })
+        .or_else(|| {
+            calls
+                .iter()
+                .rposition(|c| !c.failed && tool_use_id.is_empty() && c.tool == tool)
+        });
+    if let Some(i) = found {
+        calls[i].failed = true;
     }
-    if !tool_use_id.is_empty() {
-        state.attempts.retain(|a| a.id != tool_use_id);
-    } else if !tool.is_empty() {
-        let tool = tool.to_lowercase();
-        if let Some(i) = state
-            .attempts
-            .iter()
-            .rposition(|a| a.summary.to_lowercase().starts_with(&tool))
-        {
-            state.attempts.remove(i);
-        }
-    }
+    state.attempts.retain(|a| !is_about(a, tool_use_id, input_hash));
 }
 
 /// A call that worked no longer counts as failed, and an edit that worked clears its file.
-fn forget_failures(state: &mut State, attempt: &Attempt) {
+pub fn forget_failures(state: &mut State, attempt: &Attempt) {
     let Some(call) = state.recent_calls.iter().find(|c| c.call == attempt.call) else {
         return;
     };
@@ -296,7 +350,15 @@ fn is_edit_tool(tool: &str) -> bool {
     re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool)
 }
 
-/// Records as fixes the attempts `succeeded` accepts: they did not fail.
+/// Ends a turn: attempts seen to work become fixes, and the rest are forgotten. Silence is not
+/// success, since a call that was refused, cancelled or is still running reports nothing.
+pub fn end_turn(state: &mut State) -> Vec<String> {
+    let fixed = confirm_attempts(state, |_, a| a.seen);
+    state.attempts.clear();
+    fixed
+}
+
+/// Records as fixes the attempts `succeeded` accepts.
 /// Returns the patterns that got a fix.
 pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) -> Vec<String> {
     let (confirmed, waiting): (Vec<Attempt>, Vec<Attempt>) = std::mem::take(&mut state.attempts)
@@ -305,13 +367,21 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
     state.attempts = waiting;
     let turn = state.clock.turn;
     let mut fixed = Vec::new();
-    let written = state.last_write_call;
     for a in confirmed {
         forget_failures(state, &a);
         let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
             continue;
         };
-        let Some(open) = p.open.take() else { continue };
+        let Some(open) = &p.open else { continue };
+        // A success that neither runs the failed command again nor swaps its program, such as
+        // `npm run` after `npm test`, leaves the failure open for the retry that follows.
+        let related = open.command.is_empty()
+            || a.command.ends_with(&open.command)
+            || a.command.split_once(' ').map(|c| c.1) == open.command.split_once(' ').map(|c| c.1);
+        let open = open.clone();
+        if related {
+            p.open = None;
+        }
         let between: Vec<String> = state
             .recent_calls
             .iter()
@@ -320,7 +390,11 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
             .collect();
         fixed.push(p.id.clone());
         p.fixes.push(Fix {
-            clean: !(written > open.call && written < a.call),
+            call_id: a.id.clone(),
+            clean: a.clean,
+            verified: a.verified,
+            masked: a.masked,
+            dir: a.dir,
             failed: open.summary,
             worked: a.summary,
             failed_command: open.command,

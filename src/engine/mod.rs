@@ -10,8 +10,8 @@ pub mod messages;
 use crate::detect::{call_targets, Detection};
 use crate::rules::{live, rule_triggers, validate_rule};
 use crate::state::{
-    Config, EditFailure, FailedCall, Fix, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision,
-    Rule, RuleStatus, Source, State,
+    Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
+    RuleStatus, Source, State,
 };
 use crate::text::{now_iso, overlap, tokenize, truncate};
 
@@ -201,8 +201,15 @@ fn mentions(text: &str, path: &str) -> bool {
     slashes(text).contains(slashes(path).trim_start_matches("./"))
 }
 
+fn chose_directory(command: &str) -> bool {
+    command.trim_start().starts_with("cd ")
+}
+
 fn covers(rule: &Rule, det: &Detection) -> bool {
     let t = &rule.triggers;
+    if t.at_root && (chose_directory(&det.command) || !messages::location_error(&det.subtype, &det.error)) {
+        return false;
+    }
     if det.source == Source::Tool {
         let head_hit = t.command_heads.iter().any(|h| command_score(h, &det.command_head) > 0);
         let tool_hit = t.tools.contains(&det.tool.to_lowercase());
@@ -271,8 +278,14 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
 
     let p = &mut state.patterns[index];
     if det.source == Source::Tool {
+        let ran = state.recent_calls.iter().rev().find(|c| {
+            (!det.tool_use_id.is_empty() && c.id == det.tool_use_id)
+                || (c.id.is_empty() && c.input_hash == det.input_hash)
+        });
         p.open = Some(OpenFailure {
-            call,
+            call: ran.map_or(call, |c| c.call),
+            agent: ran.map_or_else(String::new, |c| c.agent.clone()),
+            dir: ran.map_or_else(String::new, |c| c.dir.clone()),
             turn,
             id: det.tool_use_id.clone(),
             tool: det.tool.clone(),
@@ -318,6 +331,7 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         && p.status == PatternStatus::Tracking
         && cfg.mode != Mode::Off
         && p.count == threshold - 1
+        && p.count >= 2
         && !p.warned;
     if warn {
         p.warned = true;
@@ -368,22 +382,10 @@ fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
     }
 }
 
-/// A fix that changed only how the command was run, with no file changed: the lesson is certain.
-fn invocation_fix(pattern: &Pattern, fix: &Fix) -> bool {
-    let (failed, worked) = (fix.failed_command.trim(), fix.worked_command.trim());
-    if !fix.clean || failed.is_empty() {
-        return false;
-    }
-    // Looking around says nothing about how to do things here.
-    let exploring = re!(r"^(ls|cat|head|tail|grep|rg|find|fd|tree|wc|stat|which|echo|pwd)(?-u:\b)");
-    if exploring.is_match(failed) {
-        return false;
-    }
-    // The same command from the directory it belongs in, or a missing program's replacement.
-    messages::moved_into(failed, worked).is_some() || messages::replaced_program(pattern, failed, worked).is_some()
-}
-
 /// Saves the rule a proven fix speaks for, without asking the model. Returns what to tell the user.
+///
+/// Proof is narrow on purpose: the same turn, no file changed, exit status 0 reported by the harness,
+/// and a change that says how the command is run. Nothing a tool printed goes into the rule.
 pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) -> Vec<String> {
     let mut learned = Vec::new();
     if !cfg.smart || cfg.mode == Mode::Off {
@@ -395,16 +397,36 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
         };
         let pattern = &state.patterns[index];
         let open = matches!(pattern.status, PatternStatus::Tracking | PatternStatus::Pending);
-        if !open || !pattern.fixes.last().is_some_and(|fix| invocation_fix(pattern, fix)) {
-            continue;
-        }
-        let Some(draft) = messages::draft_rule(state, pattern) else {
+        let Some(fix) = pattern
+            .fixes
+            .last()
+            .filter(|f| open && f.clean && f.verified && !f.masked && !pattern.no_auto)
+        else {
             continue;
         };
-        if let Ok(saved) = add_rule(state, &draft, Some(id), RuleSource::Auto, cfg) {
+        let error = latest_mistake(state, pattern).map_or("", |m| m.error.as_str());
+        let Some((text, at_root)) = messages::proven_rule(pattern, fix, error) else {
+            continue;
+        };
+        // Said once and undone: not to be said again.
+        let undone = state.rules.iter().any(|r| {
+            r.text == text
+                && matches!(
+                    r.status,
+                    RuleStatus::Removed | RuleStatus::Rejected | RuleStatus::Retired
+                )
+        });
+        if undone {
+            continue;
+        }
+        if let Ok(saved) = add_rule(state, &text, Some(id), RuleSource::Auto, cfg) {
+            if let Some(r) = rule_index(state, &saved.rule.id) {
+                state.rules[r].triggers.at_root = at_root;
+            }
             let how = if saved.rule.status == RuleStatus::Proposed {
+                let command = crate::text::command_word(&state.platform);
                 format!(
-                    "proposed {} (approve with /reflector approve {})",
+                    "proposed {} (approve with {command} approve {})",
                     saved.rule.id, saved.rule.id
                 )
             } else {
@@ -551,6 +573,9 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
         .filter(|(_, r)| r.status == RuleStatus::Active)
     {
         let t = &r.triggers;
+        if t.at_root && chose_directory(&target.command) {
+            continue;
+        }
         let by_command = t
             .command_heads
             .iter()
@@ -605,7 +630,11 @@ fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<Str
         .filter(|r| r.status == RuleStatus::Active && r.source != "user" && r.id != added)
         .min_by_key(|r| (r.applied, r.created_turn))?;
     victim.status = RuleStatus::Retired;
-    Some(victim.id.clone())
+    let (id, pattern) = (victim.id.clone(), victim.pattern_id.clone());
+    if let Some(p) = pattern.and_then(|p| pattern_index(state, &p)) {
+        state.patterns[p].no_auto = true;
+    }
+    Some(id)
 }
 
 /// A rule that was stored or changed.
@@ -766,6 +795,7 @@ pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
     let rule = &state.rules[index];
     let linked = rule.pattern_id.as_deref().and_then(|p| pattern_index(state, p));
     if let Some(p) = linked {
+        state.patterns[p].no_auto = true;
         if state.patterns[p].rule_id.as_deref() == Some(state.rules[index].id.as_str()) {
             state.patterns[p].rule_id = None;
             if state.patterns[p].status != PatternStatus::Dismissed {
@@ -776,10 +806,23 @@ pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
     }
 }
 
+/// "That was not a mistake": stops tracking it and takes back a rule Reflector made for it.
 pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
     let index = pattern_index(state, id)?;
     state.patterns[index].status = PatternStatus::Dismissed;
+    let rule = state.patterns[index]
+        .rule_id
+        .as_deref()
+        .and_then(|r| rule_index(state, r))
+        .filter(|&r| state.rules[r].source == "auto" && live_status(state.rules[r].status));
+    if let Some(r) = rule {
+        set_rule_status(state, r, RuleStatus::Removed);
+    }
     Some(index)
+}
+
+fn live_status(status: RuleStatus) -> bool {
+    matches!(status, RuleStatus::Active | RuleStatus::Proposed)
 }
 
 pub fn pending_patterns(state: &State) -> impl Iterator<Item = usize> + '_ {

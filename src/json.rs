@@ -95,16 +95,23 @@ macro_rules! record {
 
         impl $crate::json::Field for $name {
             fn decode(value: &serde_json::Value) -> Option<Self> {
-                let mut extra = value.as_object()?.clone();
+                let map = value.as_object()?;
                 let mut out = Self::default();
                 $(
-                    if let Some(found) = extra.remove(record!(@key $field $($key)?)) {
-                        if let Some(decoded) = <$ty as $crate::json::Field>::decode(&found) {
+                    if let Some(found) = map.get(record!(@key $field $($key)?)) {
+                        if let Some(decoded) = <$ty as $crate::json::Field>::decode(found) {
                             out.$field = decoded;
                         }
                     }
                 )*
-                out.extra = extra;
+                // Only unknown fields are copied: copying the whole object at every level of a long
+                // session costs more than reading it.
+                let known = [$(record!(@key $field $($key)?)),*];
+                out.extra = map
+                    .iter()
+                    .filter(|(key, _)| !known.contains(&key.as_str()))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
                 Some(out)
             }
 

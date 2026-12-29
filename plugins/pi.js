@@ -10,7 +10,7 @@ function hook(name, payload) {
   return new Promise((resolve) => {
     let out = ""
     try {
-      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 10000 })
+      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 5000 })
       child.on("error", () => resolve({}))
       child.stdout.on("data", (chunk) => (out += chunk))
       child.on("close", () => {
@@ -77,7 +77,9 @@ export default function reflector(pi) {
     const failed = event.isError || (typeof code === "number" && code !== 0)
     const out = await hook(
       "post-tool",
-      failed ? { ...payload, error: textOf(event.content) || "tool failed" } : { ...payload, tool_response: { success: true } },
+      failed
+        ? { ...payload, error: textOf(event.content) || "tool failed" }
+        : { ...payload, tool_response: code === 0 ? { success: true, exit_code: 0 } : { success: true } },
     )
     const notes = [...waiting.splice(0), context(out)].filter(Boolean).join("\n\n")
     if (notes) return { content: [...event.content, { type: "text", text: notes }] }

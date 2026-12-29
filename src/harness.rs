@@ -3,13 +3,14 @@
 //! hooks are written against, and turns each answer back.
 
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::detect::hash_input;
 use crate::engine::guard::drop_call;
 use crate::hooks::{read_tail, run_hook, turn_from_transcript};
 use crate::install::{hooks_installed, Places};
@@ -265,12 +266,17 @@ fn tool_name(native: &str) -> &str {
         | "Shell"
         | "Execute" => "Bash",
         "powershell" | "execute_pwsh" => "PowerShell",
-        "read" | "read_file" | "view" | "open" | "open_entire_file" => "Read",
-        "edit" | "replace" | "edit_file" | "str_replace" | "search_replace" | "str-replace-editor" => "Edit",
-        "write" | "write_file" | "create" | "create_file" | "Create" | "fs_write" | "fs_append" | "save-file" => {
-            "Write"
-        }
-        "multi_edit" | "multiedit" => "MultiEdit",
+        "read" | "read_file" | "view" | "view_file" | "open" | "open_entire_file" => "Read",
+        "edit"
+        | "replace"
+        | "edit_file"
+        | "str_replace"
+        | "search_replace"
+        | "str-replace-editor"
+        | "replace_file_content" => "Edit",
+        "write" | "write_file" | "write_to_file" | "create" | "create_file" | "Create" | "fs_write" | "fs_append"
+        | "save-file" => "Write",
+        "multi_edit" | "multiedit" | "multi_replace_file_content" => "MultiEdit",
         "ApplyPatch" => "apply_patch",
         other => other,
     }
@@ -278,7 +284,10 @@ fn tool_name(native: &str) -> &str {
 
 const ARGUMENTS: &[(&str, &[&str])] = &[
     ("command", &["CommandLine", "cmd"]),
-    ("file_path", &["filePath", "path", "Path", "target_file"]),
+    (
+        "file_path",
+        &["filePath", "path", "Path", "target_file", "TargetFile", "AbsolutePath"],
+    ),
     (
         "old_string",
         &["oldString", "old_str", "oldStr", "before", "Target", "oldText"],
@@ -310,7 +319,7 @@ fn tool_input(native: &Value) -> Value {
 fn exit_code(harness: Harness, output: &str) -> Option<i64> {
     let marker: &Re = match harness.name {
         "gemini" | "qwen" => re!(r"(?m)^Exit Code: (\d+)\s*$"),
-        "copilot" => re!(r"<shellId: \S+ completed with exit code (\d+)>\s*$"),
+        "copilot" => re!(r"<shellId: \S+ completed with exit code (\d+)>\s*\z"),
         "antigravity" => re!(r"\ACommand exited with code (\d+)\."),
         "junie" => re!(r"\ACommand finished with exit code (\d+)\."),
         "crush" => re!(r"(?m)^Exit code (\d+)\s*$"),
@@ -542,6 +551,102 @@ fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
     (reported.map_or(output, str::to_owned), failed)
 }
 
+/// What a harness says about a shell command that it did not mark as failed.
+#[derive(Debug, PartialEq)]
+enum Stated {
+    /// It exited with status 0.
+    Zero,
+    /// It is still running, was cancelled or was stopped by a signal.
+    Unfinished,
+    Nothing,
+}
+
+/// Reads only the place where the harness itself reports the status. A command can print anything,
+/// a status line or JSON holding `exit_code` included, so what it printed is never taken for that.
+/// Gemini CLI and Crush report no status for a success, nor do Devin, Droid, Kiro or Augment as
+/// far as their documentation says, so for them nothing printed can stand in for one.
+fn stated(harness: Harness, payload: &Value, output: &str) -> Stated {
+    use Stated::{Nothing, Unfinished, Zero};
+    let null = Value::Null;
+    let at = |key: &str| payload.get(key).unwrap_or(&null);
+    let parsed = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or_else(|| value.clone())
+    };
+    let zero = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64) == Some(0);
+    let when = |is_zero: bool| if is_zero { Zero } else { Nothing };
+    // Harnesses that head or end every finished command with its status.
+    let marked = |found: bool| match exit_code(harness, output) {
+        Some(0) if found => Zero,
+        Some(_) => Nothing,
+        None => Unfinished,
+    };
+    let stopped = || {
+        let start = output
+            .trim_start()
+            .trim_start_matches("<untrusted_context>")
+            .trim_start();
+        start.starts_with("Command was ") && start.contains("cancelled")
+            || re!(r"(?m)^Signal: (?:[1-9]\d*|SIG[A-Z]+)\s*$").is_match(output)
+    };
+    match harness.name {
+        "gemini" if stopped() => Unfinished,
+        "qwen" => {
+            // The closing lines of a report that starts as Qwen's reports do.
+            let closing = re!(
+                r"(?s)\ADirectory: .*\nExit Code: 0\nSignal: (?:\(none\)|0)\n(?:Background PIDs: [^\n]*\n)?Process Group PGID: [^\n]*\s*\z"
+            );
+            if stopped() {
+                Unfinished
+            } else {
+                when(closing.is_match(output))
+            }
+        }
+        "copilot" | "antigravity" | "junie" => marked(true),
+        "goose" => {
+            let report = at("tool_output");
+            let status = report.pointer("/structuredContent/exit_code").and_then(Value::as_i64);
+            when(status == Some(0) && report.get("isError") != Some(&Value::Bool(true)))
+        }
+        "grok" => {
+            let response = at("tool_response");
+            match text(response, "signal") {
+                "" => when(text(response, "type") == "Bash" && zero(response, "exit_code")),
+                _ => Unfinished,
+            }
+        }
+        "openhands" => {
+            let response = at("tool_response");
+            match response.get("exit_code").and_then(Value::as_i64) {
+                Some(-1) => Unfinished,
+                status => when(status == Some(0) && response.get("is_error") != Some(&Value::Bool(true))),
+            }
+        }
+        "hermes" => {
+            let result = parsed(payload.pointer("/extra/result").unwrap_or(&null));
+            // A command handed to the background answers with exit code 0 and its process.
+            if result.get("session_id").is_some() {
+                Unfinished
+            } else {
+                when(zero(&result, "exit_code"))
+            }
+        }
+        "cursor" => when(zero(&parsed(at("tool_output")), "exitCode")),
+        // Reflector's own plugins say what the harness told them.
+        "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek" | "amp" => {
+            let response = at("tool_response");
+            if response.get("interrupted") == Some(&Value::Bool(true)) {
+                Unfinished
+            } else {
+                when(zero(response, "exit_code"))
+            }
+        }
+        _ => Nothing,
+    }
+}
+
 /// Fills in `error` or a successful `tool_response`, the two shapes the post-tool hook reads.
 fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
     let (output, marked) = result_of(harness, payload);
@@ -557,7 +662,12 @@ fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
         input.insert("error".to_owned(), json!(error));
     } else {
         input.insert("hook_event_name".to_owned(), json!("PostToolUse"));
-        input.insert("tool_response".to_owned(), json!({ "success": true }));
+        let response = match shell.then(|| stated(harness, payload, &output)) {
+            Some(Stated::Zero) => json!({ "success": true, "exit_code": 0 }),
+            Some(Stated::Unfinished) => json!({ "success": true, "interrupted": true }),
+            _ => json!({ "success": true }),
+        };
+        input.insert("tool_response".to_owned(), response);
         input.remove("error");
     }
 }
@@ -948,15 +1058,40 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
     Some((hook, Value::Object(input)))
 }
 
-/// Copilot writes its transcript a moment after the turn ends.
+/// Copilot writes its transcript a moment after the turn ends. On the first turn of a session the
+/// session folder exists when Stop runs, and the file may not yet.
 fn wait_for_transcript(path: &str) {
-    for _ in 0..15 {
-        let written = std::fs::read(path).ok().is_some_and(|bytes| {
-            let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(64 * 1024)..]).into_owned();
-            tail.rfind("\"agentStop\"")
-                .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt))
-        });
-        if written {
+    const LONGEST: Duration = Duration::from_millis(1500);
+    const TAIL: u64 = 64 * 1024;
+    if !Path::new(path).parent().is_some_and(Path::is_dir) {
+        return;
+    }
+    let started = Instant::now();
+    let mut read_at = None;
+    loop {
+        if let Ok(mut file) = fs::File::open(path) {
+            let Ok(size) = file.metadata().map(|m| m.len()) else {
+                return;
+            };
+            // Read again only when the file has grown.
+            if read_at != Some(size) {
+                read_at = Some(size);
+                let mut bytes = Vec::new();
+                if file.seek(SeekFrom::Start(size.saturating_sub(TAIL))).is_err()
+                    || file.take(TAIL).read_to_end(&mut bytes).is_err()
+                {
+                    return;
+                }
+                let tail = String::from_utf8_lossy(&bytes);
+                let written = tail
+                    .rfind("\"agentStop\"")
+                    .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt));
+                if written {
+                    return;
+                }
+            }
+        }
+        if started.elapsed() >= LONGEST {
             return;
         }
         thread::sleep(Duration::from_millis(100));
@@ -964,7 +1099,8 @@ fn wait_for_transcript(path: &str) {
 }
 
 fn before_stop(store: &Store, harness: Harness, input: &mut Value) {
-    if harness.name == "copilot" {
+    // Without a session there is nothing the transcript could add to.
+    if harness.name == "copilot" && store.session_exists(text(input, "session_id")) {
         wait_for_transcript(text(input, "transcript_path"));
     }
     if harness.name == "openhands" {
@@ -1036,9 +1172,23 @@ fn deliver(
     // Where only a refused call can carry text, advice after a failure is not worth one. Rule
     // requests reach such a harness when the turn ends.
     let worth_keeping = !harness.deny_to_inject || hook != "post-tool";
+    let call = (harness.deny_to_inject && hook == "pre-tool").then(|| {
+        let arguments = input.get("tool_input").unwrap_or(&Value::Null);
+        hash_input(text(input, "tool_name"), arguments)
+    });
     let (inject, deny) = store.update_state(session, &Meta::default(), |state| {
+        // This exact call was refused and is being made again, as asked. It is not refused a second
+        // time just to say something: what is waiting stays for another call.
+        let again = call
+            .as_ref()
+            .and_then(|call| state.refused_calls.iter().position(|refused| refused == call))
+            .map(|i| state.refused_calls.remove(i))
+            .is_some();
         if let Some(fresh) = fresh.filter(|_| worth_keeping) {
-            if !state.deferred.contains(&fresh) {
+            if again {
+                // It is about this call, which the refusal has spoken for.
+                state.delivered.push(fnv1a_hex(&fresh));
+            } else if !state.deferred.contains(&fresh) {
                 state.deferred.push(fresh);
             }
         }
@@ -1059,7 +1209,14 @@ fn deliver(
             }
             return (Vec::new(), commands);
         }
-        if !(harness.deny_to_inject && hook == "pre-tool") || denied {
+        let Some(call) = &call else {
+            return (Vec::new(), Vec::new());
+        };
+        // Preflight refused it.
+        if denied {
+            state.refused_calls.push(call.clone());
+        }
+        if denied || again {
             return (Vec::new(), Vec::new());
         }
         // Once each, so that the call made again goes through.
@@ -1070,6 +1227,7 @@ fn deliver(
             .collect();
         if !new.is_empty() {
             state.delivered.extend(new.iter().map(|t| fnv1a_hex(t)));
+            state.refused_calls.push(call.clone());
             drop_call(state);
         }
         (Vec::new(), new)

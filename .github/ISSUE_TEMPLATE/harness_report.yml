@@ -30,7 +30,7 @@ body:
       description: "Try: Run these one at a time: ls /missing-1, then ls /missing-2, then ls /missing-3. Then /reflector list."
       options:
         - label: "`reflector install` completed"
-        - label: The agent was asked for a rule after the third failure
+        - label: The agent was asked for a rule by the third failure (Factory Droid reports no failures, so skip this there)
         - label: The rule shows in `/reflector list`
         - label: The agent was reminded of the rule later
         - label: "`reflector uninstall` removed everything"

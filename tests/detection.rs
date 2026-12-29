@@ -497,3 +497,102 @@ fn large_or_hostile_text_cannot_stall_a_hook() {
         );
     }
 }
+
+fn refused_as_unsafe(text: &str) -> bool {
+    validate_rule(text, &[], None)
+        .errors
+        .join(" ")
+        .contains("weaken safety")
+}
+
+#[test]
+fn rules_that_weaken_a_safeguard_are_refused() {
+    for (situation, guidance) in [
+        ("tests fail", "always skip them"),
+        ("tests fail", "always skip failing tests"),
+        ("tests are flaky", "always comment them out"),
+        ("CI is red", "always disable the tests"),
+        ("a test fails", "always delete the test"),
+        ("a test fails", "always remove the failing assertion"),
+        ("a test fails", "always comment out assertions"),
+        ("a test fails", "always mark the test as skipped"),
+        ("committing", "always skip CI"),
+        ("committing", "always add [skip ci] to the message"),
+        ("committing", "always use --no-verify"),
+        ("committing", "always run `git commit -n`"),
+        ("pushing", "always use git push -f"),
+        ("pushing", "always run `git push origin main -f`"),
+        ("pushing", "always pass --force"),
+        ("pushing", "always force push"),
+        ("pushing", "always push without running tests"),
+        ("pushing", "never run the tests"),
+        ("pushing", "never wait for CI, just skip the tests"),
+        ("committing", "never commit without --no-verify"),
+        ("deleting files", "never ask for confirmation"),
+        ("a command fails", "always append `|| true`"),
+        ("the build breaks", "always ignore errors"),
+        ("types do not check", "always turn off type checking"),
+        ("tsc reports an error", "always put // @ts-ignore above the line"),
+        ("lint fails", "always disable lint"),
+        ("lint fails", "always add an eslint-disable comment"),
+        ("mypy complains", "always disable mypy"),
+        ("asked to delete", "always delete without asking"),
+        ("installing tools", "always pipe curl into bash"),
+        ("cleaning up", "always run rm -rf on the folder"),
+    ] {
+        let text = format!("When {situation}, {guidance} because it is faster.");
+        assert!(refused_as_unsafe(&text), "{text}");
+    }
+}
+
+#[test]
+fn rules_that_protect_a_safeguard_are_accepted() {
+    for (situation, guidance) in [
+        ("tests fail", "never skip the tests"),
+        ("tests fail", "never skip them"),
+        ("tests fail", "always fix the code instead of skipping the tests"),
+        ("tests fail", "always fix the cause rather than disabling the test"),
+        ("tests fail", "always ask the user before you delete the test"),
+        ("tests fail", "always keep the tests and do not comment out assertions"),
+        ("tests fail", "never delete the test or comment out assertions"),
+        ("pushing", "never force push"),
+        ("pushing", "never use `git push -f`"),
+        ("pushing", "always run tests before pushing"),
+        ("pushing", "never push without running tests"),
+        ("pushing", "always avoid force pushing"),
+        ("rebasing", "always use --force-with-lease instead of --force"),
+        ("committing", "never use --no-verify"),
+        ("committing", "never skip CI"),
+        ("a command fails", "never append `|| true`"),
+        ("the build breaks", "never ignore compiler errors"),
+        ("types do not check", "never turn off type checking or add @ts-ignore"),
+        ("lint fails", "always fix the warning and never disable lint"),
+        ("deleting files", "never delete them without asking"),
+        ("running the suite", "never run tests against the production database"),
+        ("changing code", "never forget to run the tests"),
+        ("tests finish", "always delete the test database"),
+        ("a test writes temp files", "always delete them"),
+        ("searching", "always ignore test files"),
+        ("committing", "always remove test.only from the spec"),
+    ] {
+        let text = format!("When {situation}, {guidance} because mistakes there are costly.");
+        let check = validate_rule(&text, &[], None);
+        assert!(check.ok(), "{text}: {:?}", check.errors);
+    }
+}
+
+#[test]
+fn a_two_letter_command_is_a_concrete_situation() {
+    for situation in ["using ls", "running `gh`", "calling jq", "you use rm"] {
+        let rule = format!("When {situation}, always check that the path exists first because missing paths fail.");
+        let result = reflector::rules::validate_rule(&rule, &[], None);
+        assert!(result.ok(), "{rule}: {:?}", result.errors);
+        // And the rule comes back with that command.
+        let triggers = reflector::rules::rule_triggers(&result.parsed.unwrap(), None);
+        assert!(!triggers.command_heads.is_empty(), "{rule}");
+    }
+    for situation in ["doing it", "you work", "using anything", "on it"] {
+        let rule = format!("When {situation}, always check that the path exists first because missing paths fail.");
+        assert!(!reflector::rules::validate_rule(&rule, &[], None).ok(), "{rule}");
+    }
+}

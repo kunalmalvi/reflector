@@ -320,7 +320,9 @@ fn drafts_cover_environment_and_directory_fixes() {
         json!({ "command": "npm test" }),
         "Error: DATABASE_URL required unless NODE_ENV=test",
     );
-    s.pre("Bash", json!({ "command": "NODE_ENV=test npm test" }));
+    let fix = json!({ "command": "NODE_ENV=test npm test" });
+    let (id, _) = s.pre("Bash", fix.clone());
+    s.succeed("Bash", fix, "ok", &id);
     s.stop_again("Tests passed with NODE_ENV=test.");
     s.prompt("Run pytest");
     s.fail_call(
@@ -328,7 +330,9 @@ fn drafts_cover_environment_and_directory_fixes() {
         json!({ "command": "pytest -q" }),
         "ModuleNotFoundError: No module named 'app'",
     );
-    s.pre("Bash", json!({ "command": "cd backend && pytest -q" }));
+    let fix = json!({ "command": "cd backend && pytest -q" });
+    let (id, _) = s.pre("Bash", fix.clone());
+    s.succeed("Bash", fix, "ok", &id);
     s.stop_again("Ran from backend.");
     let state = s.state();
     assert!(draft_rule(&state, &state.patterns[0])

@@ -26,7 +26,7 @@
 
 Coding agents repeat themselves. One runs the tests from the wrong directory, works out the fix, and twenty minutes later runs them from the wrong directory again. You correct it, and the correction is gone after the next context compaction.
 
-Reflector closes that loop. It runs inside your AI coding tool (the *harness*) through hooks, watches what fails and what you correct, keeps what it learns as short, checkable rules, and puts the right rule in front of the agent before the next matching action.
+Reflector closes that loop. It runs inside your AI coding tool (the *harness*) through hooks, watches what fails and what you correct, keeps what it learns as short, checkable rules, keeps them in front of the agent, and repeats the right one when a matching command, tool or file comes up.
 
 ```
 When <situation>, always|never <action> because <reason>.
@@ -40,12 +40,20 @@ Reflector acts as soon as the evidence is strong enough, and waits when it is no
 
 | Evidence | When a rule is created |
 |---|---|
-| **A fix that worked** with no file changed: the same command from another directory, or another program in place of a missing one | **After one failure.** Reflector writes the rule itself, with no extra model call |
+| **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
 | **You say how it is done**: "never use npm here", "from now on …" | **After that one message** |
 | **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
 | Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
 
-It is conservative about what counts as proof. A retry after you or the agent changed a file proves nothing about the command, and neither does narrowing a test run, so neither creates a rule.
+It is strict about proof. Reflector writes a rule of its own only when all of this holds:
+
+- The harness itself reports exit status 0. A status a command merely prints does not count, and neither does a call that was refused, cancelled or left running.
+- The retry comes in the same turn, after nothing but looking around: reading files, `ls`, `git status`.
+- No pipe, `;`, `||` or `&` could have hidden a failure.
+- For a `cd`, both calls started at the project's root, the directory is inside the project and the error says something was not found. Outside Claude Code and Codex, an earlier `cd` in the session rules it out, because the tool's shell may still be there.
+- For a replacement, the error says the old program is missing.
+
+Reflector does not see changes you make yourself.
 
 ## See it in action
 
@@ -56,38 +64,39 @@ $ pytest -q                    ModuleNotFoundError: No module named 'app'
 $ cd backend && pytest -q      passed
 ```
 
-At the end of the turn Reflector reports:
+Reflector reports:
 
 ```text
-Reflector: learned r1 from a fix that worked: When running `pytest`, always run it from the
-`backend` directory because it failed with "ModuleNotFoundError: No module named 'app'".
+Reflector: learned r1 from a fix that worked: When running `pytest` without a `cd`, always run
+`cd backend` first because it failed outside that directory.
 ```
 
-The next time the agent is about to repeat the mistake, it is told before the command runs:
+The rule goes into the agent's context. If the agent makes the old call anyway, Reflector says so on that call:
 
 ```text
 [Reflector] This exact call already failed once (last at turn 1): ModuleNotFoundError: No module named 'app'
   No files were changed since then, so it will most likely fail the same way.
   What worked before: Bash: cd backend && pytest -q
+  Change the call or fix the cause first.
 
-[Reflector] Rule r1 applies to this Bash call: "When running `pytest`, always run it from the `backend` directory ..."
+[Reflector] Rule r1 applies to this Bash call: "When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory."
 ```
 
 And `/reflector report` shows whether each rule worked:
 
 | Rule | Before | After | Reminders | Verdict |
 |---|---|---|---|---|
-| r1: When running `pytest`, always run it from the `backend` directory ... | 1 | 0 | 1 | worked |
+| r1: When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory. | 1 | 0 | 0 | worked |
 
 ## Capabilities
 
 | Capability | What it does |
 |---|---|
 | **Failure detection** | Failed commands, builds, tests and edits, grouped when the same error returns even if paths, line numbers or ids differ |
-| **Correction detection** | "That's wrong", "I already told you", "it is still broken", "use tabs, like the rest of the file" |
+| **Correction detection** | "That's wrong", "I already told you", "it is still broken", "never use npm here" |
 | **Evidence-based learning** | One, two or three occurrences, depending on how certain the lesson is |
-| **Timely reminders** | The rule returns right before the next matching command, tool, file type or path |
-| **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block an identical retry |
+| **Timely reminders** | The rule comes back with the next matching command, tool, file type or path |
+| **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block a third identical attempt |
 | **Self-correction** | Measures whether each rule stopped its mistake and asks for a better one if not |
 | **Memory** | Optional [project memory](#project-memory) carries proven rules into new sessions |
 | **Privacy** | No network, no telemetry, no account. Secrets are redacted before anything is stored |
@@ -111,7 +120,7 @@ codex plugin marketplace add kunalmalvi/reflector
 codex plugin add reflector@reflector
 ```
 
-Start a session, open `/hooks`, and **trust the Reflector hooks** (Codex skips untrusted hooks without any message). Then type `/reflector doctor`.
+Start a session and **trust the Reflector hooks**: Codex asks you to review new hooks, and `/hooks` shows them at any time. `codex exec` skips untrusted hooks without a message. Then type `$reflector doctor` (Codex's terminal app rejects `/reflector`).
 
 ### Every other harness
 
@@ -129,26 +138,26 @@ There is **nothing to compile**: the repository ships ready-made programs.
 |---|---|
 | Linux (any distribution) | x86_64, arm64 |
 | macOS 11 or newer | Apple silicon, Intel |
-| Windows 10 or newer | x86_64 (arm64 through emulation) |
+| Windows | x86_64 (Windows 10 or newer); Arm (Windows 11, which runs the x86_64 program) |
 
-**Removing it** is just as easy: `reflector uninstall <harness>`. Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change.
+**Removing it** is just as easy: `reflector uninstall <harness>`. Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
 
 ## Supported harnesses
 
 ### Tested with the real tool
 
-Every change is checked in CI: Reflector is installed, the real tool works through a failing task, and we confirm that a rule is requested, saved and applied, then uninstalled. A scripted stand-in plays the AI model. Checks run on Linux and, for most tools, Windows. macOS is checked for new major versions.
+When the program changes, CI installs Reflector into the real tool, has it work through a failing task, and checks that a rule is requested, saved and applied. For the tools set up with `reflector install`, it then uninstalls and checks that nothing is left. A scripted stand-in plays the AI model. Checks run on Linux and, for most tools, Windows. macOS is checked for new major versions.
 
 | Harness | Install name | Good to know |
 |---|---|---|
 | **Claude Code** | plugin | Needs version 2.1.139 or newer |
 | **Codex CLI** | plugin | Trust the hooks once in `/hooks` |
 | **Gemini CLI** | `gemini` | Reminders arrive just after the matching call |
-| **Antigravity CLI** | `antigravity` | Reminders arrive just after the call; no "rule saved" notice |
+| **Antigravity CLI** | `antigravity` | Reminders arrive just after the call |
 | **GitHub Copilot CLI** | `copilot` | |
 | **Qwen Code** | `qwen` | |
 | **JetBrains Junie CLI** | `junie` | Reads rules written in the final answer. Not tested on Windows |
-| **Goose** | `goose` | A reminder refuses the call once, which is Goose's only way to pass text |
+| **Goose** | `goose` | A reminder refuses the call once, which is how Goose takes text before a call |
 | **Crush** | `crush` | Cannot see your messages, so no corrections are learned |
 | **OpenCode** 1 and 2 | `opencode` | |
 | **Kilo Code** | `kilo` | |
@@ -159,6 +168,11 @@ Every change is checked in CI: Reflector is installed, the real tool works throu
 | **Grok Build** | `grok` | Rules arrive with tool results. Tested on Linux |
 | **OpenHands** | `openhands` | A reminder refuses the call once. Tested on Linux |
 | **Hermes Agent** | `hermes` | Approve the hooks when asked. Tested on Linux |
+
+Two things differ between tools:
+
+- **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not, so there the model is asked for a rule after repeated failures. The same is expected of Devin, Factory Droid, Kiro and Augment.
+- **No "rule saved" notice** appears in Antigravity, OpenCode, Kilo Code, Cline, DeepSeek, OpenClaw, Goose, Crush, OpenHands, Hermes, Cursor, Devin or Kiro. `/reflector list` shows the rules there.
 
 ### Beta: built from the docs, help wanted
 
@@ -180,13 +194,13 @@ Aider, Zed and Warp have no hooks yet, so Reflector cannot run in them.
 ```mermaid
 flowchart LR
     A[Failed call or<br>your correction] --> B{How strong is<br>the evidence?}
-    B -->|a fix that worked| F[Rule saved]
+    B -->|a confirmed fix| F[Rule saved]
     B -->|enough| D[Model writes a rule]
     B -->|not yet| C[Track and warn]
     C --> A
     D --> E[Validate]
     E --> F
-    F --> G[Remind before the<br>next matching action]
+    F --> G[Remind on the<br>next matching action]
     G --> H{Mistake<br>again?}
     H -->|yes| D
     H -->|no| I[Rule proven]
@@ -198,14 +212,14 @@ Details: [when a rule is created and how mistakes are grouped](skills/reflector/
 
 ## Commands
 
-Type `/reflector <command>` in your harness (Codex also accepts `$reflector`). In a terminal, run the program from your project folder: `~/.reflector/bin/reflector <command>` after `install`, or `dist/reflector <command>` in a clone.
+Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex. In a terminal, run the program from your project folder: `~/.reflector/bin/reflector <command>` after `install`, or `dist/reflector <command>` in a clone.
 
 | Command | What it does |
 |---|---|
 | `status` | Mode, counts, rules and patterns close to the threshold (the default) |
 | `list [--all]` | Your rules, with how often each was used and recurred |
 | `report` | What went wrong, which rules worked, fixes learned, rules worth keeping |
-| `stats` · `log` | Counts per type · the full mistake log |
+| `stats` · `log` | Counts per type · the last 30 mistakes (`--limit N`) |
 | `add "<rule>"` | Add your own rule |
 | `revise <rN> "<rule>"` · `remove <rN\|all>` | Change or delete rules |
 | `dismiss <pN>` | "That was not a mistake" |
@@ -242,9 +256,9 @@ Type `/reflector <command>` in your harness (Codex also accepts `$reflector`). I
 
 Off by default. Turn it on with `/reflector memory on`.
 
-- **What is kept:** only rules that proved themselves (they stopped their mistake), or rules you keep with `/reflector remember rN`.
+- **What is kept:** rules that stopped a mistake made at least twice, rules you added that were then applied, and rules you keep with `/reflector remember rN`. A rule learned from one failure or one instruction is kept only if you say so.
 - **Where:** one file per project in your state folder. Only rule text and counters. Nothing is written into your repository.
-- **Self-correcting:** a remembered rule that fails twice without being revised is dropped, and unused rules expire after 30 days.
+- **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice and the rule is not revised. Unused rules expire after 30 days.
 - **In control:** `/reflector memory` lists them, `/reflector forget kN` deletes them.
 
 ## Configuration
@@ -260,7 +274,7 @@ Defaults live in `config.json` in the state folder:
   "threshold": 3,
   "smart": true,
   "track": { "tool_usage": true, "reasoning": true, "code": true, "recall": true },
-  "thresholds": { "recall": 2 },
+  "thresholds": {},
   "reminders": true,
   "preflight": "warn",
   "stale_edit_guard": true,
@@ -273,10 +287,12 @@ Defaults live in `config.json` in the state folder:
 }
 ```
 
+`thresholds` sets a different number for one type, for example `{ "recall": 2 }`.
+
 | Variable | Effect |
 |---|---|
 | `REFLECTOR_MODE`, `REFLECTOR_THRESHOLD`, `REFLECTOR_MEMORY` | Override the settings for every session |
-| `REFLECTOR_DATA_DIR` | State folder. Default: `~/.local/state/reflector` (`%LOCALAPPDATA%\reflector` on Windows) |
+| `REFLECTOR_DATA_DIR` | State folder. Default: `$XDG_STATE_HOME/reflector`, or `~/.local/state/reflector` (`%LOCALAPPDATA%\reflector` on Windows) |
 | `REFLECTOR_HOME` | Where `install` puts the program. Default: `~/.reflector` |
 | `REFLECTOR_SESSION_ID` | The session the terminal command acts on |
 | `REFLECTOR_DEBUG=1` | Show hook errors |
@@ -286,9 +302,9 @@ Defaults live in `config.json` in the state folder:
 ## Privacy and security
 
 - **Local only.** The program makes no network connections.
-- **Session-only unless you opt in.** One file per conversation, deleted on `/clear`, pruned after 72 hours.
-- **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. On Linux and macOS, only you can read the files.
-- **Rules cannot weaken safety.** Rules that try to skip checks, override instructions or leak secrets are refused.
+- **Session-only unless you opt in.** One file per conversation, pruned after 72 hours. `/clear` deletes it where the tool tells hooks about it, as Claude Code does; some tools do not.
+- **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
+- **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
 - **Fails open.** A problem inside Reflector never blocks your agent.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
@@ -298,19 +314,19 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 <details>
 <summary><b>Does it cost extra?</b></summary>
 
-No. Rules learned from a fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens.
+No. Rules learned from a confirmed fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens.
 </details>
 
 <details>
 <summary><b>Does it slow my agent down?</b></summary>
 
-Each hook starts a small program that takes about 5 ms on Linux.
+Each hook starts a small native program. On Linux it takes about 5 to 15 ms in a typical session, and about 50 ms in a very large one.
 </details>
 
 <details>
 <summary><b>Will it learn the wrong thing?</b></summary>
 
-It creates rules on its own only from proof: a retry that worked with no file changed. You can see every rule with `/reflector list`, undo one with `/reflector remove` or `dismiss`, approve each rule yourself with `mode confirm`, or turn early learning off with `smart off`.
+It writes rules on its own only from proof, as [described above](#how-it-learns). Rules the model writes are its own judgement and can be wrong. You can see every rule with `/reflector list`, undo one with `/reflector remove` or `dismiss` (Reflector does not write it again), approve each rule yourself with `mode confirm`, or turn early learning off with `smart off`.
 </details>
 
 <details>
@@ -322,7 +338,7 @@ No. It recognises common ways of saying something is wrong, and also notices whe
 <details>
 <summary><b>Nothing happens. What now?</b></summary>
 
-Run `/reflector doctor`, then `/reflector selftest`. On Codex, check that the hooks are trusted in `/hooks`. See [troubleshooting](skills/reflector/references/troubleshooting.md).
+Run `/reflector doctor`, which shows whether your tool is running the hooks. `/reflector selftest` checks the program itself, not your tool's setup. On Codex, check that the hooks are trusted in `/hooks`. See [troubleshooting](skills/reflector/references/troubleshooting.md).
 </details>
 
 <details>

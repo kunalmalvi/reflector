@@ -1,8 +1,11 @@
 //! The text Reflector puts into the agent's context, and the reader for what the agent writes back.
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use super::{active_rules, latest_mistake, mistake};
 use crate::rules::{complete_rule, live, parse_rule, validate_rule};
-use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
+use crate::state::{Config, Fix, Mode, Pattern, PatternStatus, Rule, Source, State};
 use crate::text::{strip_quotes, truncate, unique};
 
 pub fn build_warning(state: &State, pattern: &Pattern, identical: bool) -> String {
@@ -52,20 +55,147 @@ fn quote_code(s: &str, max: usize) -> String {
     format!("`{}`", truncate(&s.replace('`', "'"), max))
 }
 
-/// The directory the failing command worked from: `cd DIR && <the same command>`.
-pub fn moved_into(failed: &str, worked: &str) -> Option<String> {
-    let found = re!(r"^cd\s+([\w./~-]+)\s*&&\s*(.+)$").captures(worked.trim())?;
-    (found[2].trim() == failed.trim() && !failed.trim().is_empty()).then(|| found[1].to_owned())
+/// A directory inside the project that a command moved into: `cd DIR && <the same command>`.
+pub fn moved_into(failed: &str, worked: &str, cwd: &str) -> Option<String> {
+    let found = re!(r#"^cd\s+(?:"([^"]+)"|'([^']+)'|([\w./\\:~-]+))\s*&&\s*(.+)$"#).captures(worked.trim())?;
+    if found[4].trim() != failed.trim() || failed.trim().is_empty() {
+        return None;
+    }
+    let given = [found[1], found[2], found[3]].concat().replace('\\', "/");
+    let root = cwd.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    let drive = root.as_bytes().get(1) == Some(&b':');
+    // Git Bash writes `C:/work` as `/c/work`.
+    let given = match given.as_bytes() {
+        [b'/', letter, b'/', ..] if drive && letter.is_ascii_alphabetic() => {
+            format!("{}:{}", *letter as char, &given[2..])
+        }
+        _ => given,
+    };
+    let mut dir = given.as_str();
+    if dir.starts_with('/') || dir.starts_with('~') || dir.as_bytes().get(1) == Some(&b':') {
+        // Inside the project only, and said relative to it. Windows paths ignore case.
+        let head = dir.get(..root.len()).filter(|_| !root.is_empty())?;
+        if !(head == root || drive && head.eq_ignore_ascii_case(root)) {
+            return None;
+        }
+        dir = dir[root.len()..].strip_prefix('/')?;
+    }
+    // A name the rule can hold as it is.
+    if !re!(r"^[\w./-]+$").is_match(dir) {
+        return None;
+    }
+    let dir = dir.trim_start_matches("./").trim_end_matches('/');
+    let elsewhere = dir.is_empty() || dir == "." || dir.starts_with('-') || dir.split('/').any(|part| part == "..");
+    (!elsewhere).then(|| dir.to_owned())
+}
+
+/// Whether the error says something was not where the command looked. A failing test, a lint or a
+/// syntax error says nothing about the directory.
+pub fn location_error(subtype: &str, error: &str) -> bool {
+    if matches!(
+        subtype,
+        "test_failure" | "lint_error" | "type_error" | "syntax" | "runtime" | "missing_command"
+    ) {
+        return false;
+    }
+    matches!(subtype, "wrong_path" | "import_error")
+        || re!(
+            r"(?i)no such file|cannot find|could ?n[o']t (find|locate|open)|not found|does not exist|missing script|no tests? (files )?(found|ran|collected|specified)|no test files|no targets specified|not a git repository|enoent|no [\w.-]+ found"
+        )
+        .is_match(error)
+}
+
+/// Programs that look at things or change files; running one instead of another command is not a fix.
+const NOT_A_REPLACEMENT: &[&str] = &[
+    "cat", "head", "tail", "less", "more", "grep", "rg", "find", "fd", "ls", "tree", "wc", "stat", "file", "which",
+    "type", "echo", "printf", "man", "code", "vim", "vi", "nano", "rm", "mv", "cp", "chmod", "chown", "sed", "awk",
+];
+
+/// Whether the error says that `program` itself is not there.
+fn says_missing(error: &str, program: &str) -> bool {
+    let error = error.to_lowercase();
+    let program = program.to_lowercase();
+    let forms = [
+        format!("{program}: command not found"),
+        format!("command not found: {program}"),
+        format!("{program}: not found"),
+        format!("'{program}' is not recognized"),
+        format!("env: {program}: no such file"),
+        format!("env: '{program}': no such file"),
+    ];
+    forms.iter().any(|form| {
+        error.match_indices(form.as_str()).any(|(at, _)| {
+            // `ipython: command not found` is not about `python`.
+            !error[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+    })
 }
 
 /// A program that does not exist here and the one that took its place, with the same arguments.
-pub fn replaced_program(pattern: &Pattern, failed: &str, worked: &str) -> Option<(String, String)> {
-    if pattern.subtype != "missing_command" {
+pub fn replaced_program(subtype: &str, error: &str, failed: &str, worked: &str) -> Option<(String, String)> {
+    if subtype != "missing_command" {
         return None;
     }
     let (old, arguments) = failed.trim().split_once(' ')?;
     let (new, same) = worked.trim().split_once(' ')?;
-    (old != new && arguments == same).then(|| (old.to_owned(), new.to_owned()))
+    let program = re!(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$");
+    let usable = |name: &str| program.is_match(name) && !NOT_A_REPLACEMENT.contains(&name);
+    (old != new
+        && arguments == same
+        && usable(old)
+        && usable(new)
+        && same_program(old, new)
+        && says_missing(error, old))
+    .then(|| (old.to_owned(), new.to_owned()))
+}
+
+/// Whether two names are one program: a version suffix, or a stand-in that takes the same
+/// arguments. That `node --version` works says nothing about how to run `python --version`.
+fn same_program(old: &str, new: &str) -> bool {
+    fn family(name: &str) -> &str {
+        match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+            "py" => "python",
+            "nodejs" => "node",
+            "podman" => "docker",
+            "fdfind" => "fd",
+            "batcat" => "bat",
+            "gmake" => "make",
+            "clang" => "gcc",
+            "clang++" => "g++",
+            other => other,
+        }
+    }
+    family(old) == family(new)
+}
+
+/// The rule a verified fix speaks for, and whether it is about running from outside a directory.
+/// Its words are the agent's own command and fixed phrases.
+pub fn proven_rule(pattern: &Pattern, fix: &Fix, error: &str) -> Option<(String, bool)> {
+    let head = pattern.command_head.as_str();
+    // The program's name may hold dots, as `test.sh` and `python3.12` do.
+    let plain = re!(r"^[A-Za-z0-9_+.-]*[A-Za-z0-9][A-Za-z0-9_+.-]*( [A-Za-z0-9_:+-]+){0,2}$");
+    if !plain.is_match(head) {
+        return None;
+    }
+    let moved = (!fix.dir.is_empty()).then(|| moved_into(&fix.failed_command, &fix.worked_command, &fix.dir));
+    if let Some(dir) = moved.flatten() {
+        // Looking around says nothing about how to do things here.
+        let program = fix.failed_command.split_whitespace().next().unwrap_or("");
+        let looks = NOT_A_REPLACEMENT.contains(&program) || matches!(program, "test" | "diff" | "pwd" | "cd");
+        return (!looks && location_error(&pattern.subtype, error)).then(|| {
+            let text = format!(
+                "When running `{head}` without a `cd`, always run `cd {dir}` first because it failed outside that directory."
+            );
+            (text, true)
+        });
+    }
+    let (old, new) = replaced_program(&pattern.subtype, error, &fix.failed_command, &fix.worked_command)?;
+    let text = format!("When running `{old}`, always use `{new}` instead because `{old}` is not installed here.");
+    Some((text, false))
 }
 
 /// `NAME=value` settings the working command added in front of the failing one.
@@ -117,14 +247,22 @@ pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
             "When starting {}, always check and stop any process already bound to the port first {because}.",
             quote_code(&head("the dev server"), 30)
         )
-    } else if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command) {
+    } else if let Some(dir) = (!fix.dir.is_empty())
+        .then(|| moved_into(&fix.failed_command, &fix.worked_command, &fix.dir))
+        .flatten()
+    {
         let head = head(fix.failed_command.split_whitespace().next().unwrap_or(""));
         format!(
             "When running {}, always run it from the {} directory {because}.",
             quote_code(&head, 30),
             quote_code(&dir, 60)
         )
-    } else if let Some((old, new)) = replaced_program(pattern, &fix.failed_command, &fix.worked_command) {
+    } else if let Some((old, new)) = replaced_program(
+        &pattern.subtype,
+        latest_mistake(state, pattern).map_or("", |m| m.error.as_str()),
+        &fix.failed_command,
+        &fix.worked_command,
+    ) {
         format!(
             "When running {}, always use {} instead {because}.",
             quote_code(&old, 30),
@@ -272,7 +410,7 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
     lines.push(format!("  {verb} [{}]: \"When …, always … because …\"", pattern.id));
     lines.push(
         if confirm {
-            "The user approves it with /reflector approve. Then apply it."
+            "The user approves it. Then apply it."
         } else {
             "It becomes active immediately. Apply it from now on, starting with the current task."
         }
@@ -343,12 +481,9 @@ impl Reply {
 
     /// Adds the lines of `later` that are not here yet, so a repeated line is read once.
     pub fn merge(&mut self, later: Reply) {
-        fn add<T: PartialEq>(into: &mut Vec<T>, from: Vec<T>) {
-            for item in from {
-                if !into.contains(&item) {
-                    into.push(item);
-                }
-            }
+        fn add<T: Clone + Eq + Hash>(into: &mut Vec<T>, from: Vec<T>) {
+            let mut seen: HashSet<T> = into.iter().cloned().collect();
+            into.extend(from.into_iter().filter(|item| seen.insert(item.clone())));
         }
         add(&mut self.adds, later.adds);
         add(&mut self.revisions, later.revisions);
@@ -375,6 +510,7 @@ fn quoted_rule(captured: &str) -> String {
     let end = body
         .match_indices(close)
         .map(|(i, _)| i)
+        .take_while(|&i| i <= 1000)
         .find(|&i| complete(&body[..i]))
         .or_else(|| body.rfind(close));
     strip_quotes(end.map_or(body, |i| &body[..i]))

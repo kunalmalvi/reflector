@@ -12,7 +12,7 @@ function hook(name, payload) {
   return new Promise((resolve) => {
     let out = ""
     try {
-      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 10000 })
+      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 5000 })
       child.on("error", () => resolve({}))
       child.stdout.on("data", (chunk) => (out += chunk))
       child.on("close", () => {
@@ -158,7 +158,7 @@ function register(api) {
             "post-tool",
             failed
               ? { ...payload, error: textOf(event.result.content) || "tool failed" }
-              : { ...payload, tool_response: { success: true } },
+              : { ...payload, tool_response: code === 0 ? { success: true, exit_code: 0 } : { success: true } },
           ),
         )
       }

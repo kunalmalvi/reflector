@@ -20,8 +20,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
@@ -137,6 +138,12 @@ record!(
         files: Vec<String>,
         summary: String,
         command: String,
+        // The subagent that made the call; empty for the main agent.
+        agent: String,
+        // The directory the call started in.
+        dir: String,
+        // A shell command before this one changed directory.
+        after_cd: bool,
     }
 );
 
@@ -150,6 +157,12 @@ record!(
         turn: i64,
         // No file was changed between the failure and the success.
         clean: bool,
+        verified: bool,
+        call_id: String,
+        // A pipe, `;`, `||` or `&` hid how the command itself ended.
+        masked: bool,
+        // Where both the failed and the working call started, when that was the project's root.
+        dir: String,
     }
 );
 
@@ -175,6 +188,8 @@ record!(pub struct Pattern {
     warned: bool,
     fixes: Vec<Fix>,
     open: Option<OpenFailure>,
+    // The user undid a rule for this pattern, so Reflector no longer writes one by itself.
+    no_auto: bool,
 });
 
 record!(
@@ -185,6 +200,8 @@ record!(
         tools: Vec<String>,
         extensions: Vec<String>,
         paths: Vec<String>,
+        // About a command run without choosing a directory; one that starts with `cd` is left alone.
+        at_root: bool,
     }
 );
 
@@ -250,6 +267,13 @@ record!(
         command: String,
         failed: bool,
         input_hash: String,
+        agent: String,
+        // Its exit status has been looked up (Codex).
+        settled: bool,
+        // The directory it started in.
+        dir: String,
+        // A shell command before this one changed directory.
+        after_cd: bool,
     }
 );
 
@@ -261,6 +285,8 @@ record!(pub struct FailedCall {
     pattern_id: String,
     error: String,
     summary: String,
+    // Preflight has denied a retry of this failure.
+    blocked: bool,
 });
 
 record!(
@@ -297,6 +323,16 @@ record!(
         call: i64,
         summary: String,
         command: String,
+        input_hash: String,
+        // The harness reported that the call ran and did not fail.
+        seen: bool,
+        // It also reported exit status 0, which is what a rule may be learned from.
+        verified: bool,
+        // Same turn, and every call since the failure could only look.
+        clean: bool,
+        // Its exit status may not be its own (see `Fix`).
+        masked: bool,
+        dir: String,
     }
 );
 
@@ -333,6 +369,12 @@ record!(
     thrash_alerts: i64,
     last_thrash_call: i64 = -99,
     last_write_call: i64,
+    // The last call that could have changed something.
+    last_unsafe_call: i64,
+    // The directory the session started in.
+    home: String,
+    // Some command has changed directory, which a shell kept between calls remembers.
+    shell_moved: bool,
     last_prompt: LastPrompt,
     attempts: Vec<Attempt>,
     last_reply: LastReply,
@@ -341,6 +383,8 @@ record!(
     deferred: Vec<String>,
     // Text already given to the model by refusing a call.
     delivered: Vec<String>,
+    // Calls refused and not yet made again (their input hashes).
+    refused_calls: Vec<String>,
     // The turn whose end was last held back.
     continued_turn: i64 = -1,
     // Replies of the turn, from a harness whose Stop hook does not carry them.
@@ -392,6 +436,7 @@ impl State {
         cap(&mut self.mistakes, 500);
         cap(&mut self.recent_calls, 20);
         cap(&mut self.attempts, 20);
+        cap(&mut self.refused_calls, 16);
         cap_oldest(&mut self.failed_calls, 100, |f| f.call);
         cap_oldest(&mut self.files_read, 120, |call| *call);
         cap_oldest(&mut self.edit_failures, 60, |e| e.call);
@@ -611,6 +656,7 @@ pub fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
 
 pub fn write_json_atomic(file: &Path, value: &Value) -> io::Result<()> {
     use std::io::Write;
+    let text = serde_json::to_string_pretty(value)?;
     if let Some(dir) = file.parent() {
         create_private_dir(dir)?;
     }
@@ -622,19 +668,43 @@ pub fn write_json_atomic(file: &Path, value: &Value) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let text = serde_json::to_string_pretty(value)?;
-    let mut out = options.open(&tmp)?;
-    out.write_all(text.as_bytes())?;
-    out.write_all(b"\n")?;
-    drop(out);
+    let written = options.open(&tmp).and_then(|mut out| {
+        out.write_all(text.as_bytes())?;
+        out.write_all(b"\n")
+    });
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
     replace_file(&tmp, file)
 }
 
-pub fn read_json_object(file: &Path) -> Option<Map<String, Value>> {
-    match serde_json::from_slice(&fs::read(file).ok()?) {
+/// The contents of a file, or `None` if there is none. A file that is there but cannot be read is an
+/// error: taking it for empty would replace it, losing what it holds.
+pub fn read_if_present(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(file) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io::Error::new(e.kind(), format!("cannot read {}: {e}", file.display()))),
+    }
+}
+
+fn parse_object(raw: &[u8]) -> Option<Map<String, Value>> {
+    match serde_json::from_slice(raw) {
         Ok(Value::Object(map)) => Some(map),
         _ => None,
     }
+}
+
+/// The JSON object in a file; empty if there is no file or it holds something else.
+fn read_object(file: &Path) -> io::Result<Map<String, Value>> {
+    Ok(read_if_present(file)?
+        .and_then(|raw| parse_object(&raw))
+        .unwrap_or_default())
+}
+
+pub fn read_json_object(file: &Path) -> Option<Map<String, Value>> {
+    parse_object(&fs::read(file).ok()?)
 }
 
 /// Moves an unparsable file aside before it is written again, so its contents can be recovered.
@@ -646,10 +716,53 @@ pub fn quarantine_if_corrupt(file: &Path, is_valid: impl Fn(&Value) -> bool) {
     let _ = fs::rename(file, suffixed(file, &format!(".corrupt-{}", now_ms())));
 }
 
+/// How long a waiter puts up with a lock under which nothing gets written.
+const STALL: Duration = Duration::from_millis(2500);
+/// The longest wait in any case, however busy the queue.
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// Waits for the lock while the holders make progress, which shows as `file` being written. Many
+/// hooks in a queue on a slow machine may take long in all; one stuck holder is given up on soon.
+fn lock_within(lock: fs::File, file: &Path, stall: Duration) -> io::Result<fs::File> {
+    match lock.try_lock() {
+        Ok(()) => return Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => {}
+        Err(fs::TryLockError::Error(e)) => return Err(e),
+    }
+    // A thread does the blocking wait, so that the system wakes it as soon as the lock is free. If
+    // it gets the lock after we stopped waiting, sending fails and drops, and so releases, the lock.
+    let (send, receive) = mpsc::channel();
+    thread::Builder::new().spawn(move || send.send(lock.lock().map(|()| lock)))?;
+    let stamp = || fs::metadata(file).ok().map(|m| (m.modified().ok(), m.len()));
+    let started = Instant::now();
+    let (mut last, mut since) = (stamp(), started);
+    loop {
+        match receive.recv_timeout(Duration::from_millis(50)) {
+            Ok(locked) => return locked,
+            Err(RecvTimeoutError::Disconnected) => return Err(io::Error::other("could not lock")),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let now = stamp();
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        if since.elapsed() >= stall || started.elapsed() >= LONGEST_WAIT {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{} is locked by another process", file.display()),
+            ));
+        }
+    }
+}
+
 /// Hooks for parallel tool calls run concurrently, so every read-modify-write holds an exclusive
 /// operating-system lock on `<file>.flock`. Waiters are woken as soon as it is free, and the system
-/// releases it if the holder dies. The hook timeouts of the agents bound any wait.
+/// releases it if the holder dies. A holder that hangs is not waited for: see [`lock_within`].
 pub fn with_lock<T>(file: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    with_lock_within(file, STALL, work)
+}
+
+fn with_lock_within<T>(file: &Path, stall: Duration, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     if let Some(dir) = file.parent() {
         create_private_dir(dir)?;
     }
@@ -660,9 +773,8 @@ pub fn with_lock<T>(file: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Re
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let lock = options.open(suffixed(file, ".flock"))?;
-    lock.lock()?;
-    work() // `lock` is closed, and so released, on return
+    let _lock = lock_within(options.open(suffixed(file, ".flock"))?, file, stall)?;
+    work() // `_lock` is closed, and so released, on return
 }
 
 // ---------------------------------------------------------------- store
@@ -742,8 +854,33 @@ impl Store {
         self.dir.join("config.json")
     }
 
+    /// The settings in force. An unreadable file reads as the defaults, so whatever writes must use
+    /// [`Store::try_load_config`] or go through [`Store::update_state`], which fail instead.
     pub fn load_config(&self) -> Config {
-        let mut cfg = Config::from_stored(&read_json_object(&self.config_path()).unwrap_or_default());
+        self.settings(read_if_present(&self.config_path()).ok().flatten().as_deref())
+    }
+
+    pub fn try_load_config(&self) -> io::Result<Config> {
+        Ok(self.settings(read_if_present(&self.config_path())?.as_deref()))
+    }
+
+    /// A settings file with a typing mistake must not read as no settings, or `{"mode":"off",}`
+    /// would turn rules on and a longer `ttl_hours` would be forgotten: until it is fixed, no
+    /// rule is written and nothing is pruned.
+    fn settings(&self, raw: Option<&[u8]>) -> Config {
+        let text = raw.map(|raw| raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw));
+        let stored = text.and_then(parse_object);
+        let broken = stored.is_none() && text.is_some_and(|t| !t.iter().all(u8::is_ascii_whitespace));
+        let mut cfg = self.effective(&stored.unwrap_or_default());
+        if broken {
+            cfg.mode = self.mode.unwrap_or(Mode::Off);
+            cfg.ttl_hours = 0;
+        }
+        cfg
+    }
+
+    fn effective(&self, stored: &Map<String, Value>) -> Config {
+        let mut cfg = Config::from_stored(stored);
         cfg.mode = self.mode.unwrap_or(cfg.mode);
         cfg.memory = self.memory.unwrap_or(cfg.memory);
         cfg.threshold = self.threshold.unwrap_or(cfg.threshold);
@@ -757,7 +894,7 @@ impl Store {
         let file = self.config_path();
         with_lock(&file, || {
             quarantine_if_corrupt(&file, Value::is_object);
-            let mut stored = read_json_object(&file).unwrap_or_default();
+            let mut stored = read_object(&file)?;
             for (key, value) in patch {
                 stored.insert(key.to_owned(), value);
             }
@@ -791,25 +928,31 @@ impl Store {
         !session_id.trim().is_empty() && self.session_path(session_id).exists()
     }
 
+    /// The session for reading only: an unreadable file looks like a new session.
     pub fn load_state(&self, session_id: &str, meta: &Meta) -> State {
+        self.try_load_state(session_id, meta)
+            .unwrap_or_else(|_| State::new(session_id, meta))
+    }
+
+    pub fn try_load_state(&self, session_id: &str, meta: &Meta) -> io::Result<State> {
         let file = self.session_path(session_id);
-        let Ok(raw) = fs::read(&file) else {
-            return State::new(session_id, meta);
+        let Some(raw) = read_if_present(&file)? else {
+            return Ok(State::new(session_id, meta));
         };
         let value: Option<Value> = serde_json::from_slice(&raw).ok();
         let valid = value
             .as_ref()
             .is_some_and(|v| v.get("mistakes").is_some_and(Value::is_array));
         let Some(mut state) = value.filter(|_| valid).as_ref().and_then(State::decode) else {
-            // Keep the unreadable file for inspection instead of silently overwriting it.
-            let _ = fs::rename(&file, suffixed(&file, &format!(".corrupt-{}", now_ms())));
-            return State::new(session_id, meta);
+            // Keep the unparsable file for inspection instead of silently overwriting it.
+            fs::rename(&file, suffixed(&file, &format!(".corrupt-{}", now_ms())))?;
+            return Ok(State::new(session_id, meta));
         };
         if state.session_id.is_empty() {
             state.session_id = session_id.to_owned();
         }
         state.version = state.version.max(STATE_VERSION);
-        state
+        Ok(state)
     }
 
     pub fn save_state(&self, state: &mut State) -> io::Result<()> {
@@ -824,9 +967,15 @@ impl Store {
         }
         let file = self.session_path(session_id);
         with_lock(&file, || {
-            let mut state = self.load_state(session_id, meta);
+            // Writing on the strength of the defaults would, for one, activate rules that the
+            // unreadable settings say must wait for approval.
+            read_if_present(&self.config_path())?;
+            let mut state = self.try_load_state(session_id, meta)?;
             if let Some(cwd) = &meta.cwd {
                 state.cwd = cwd.clone();
+                if state.home.is_empty() {
+                    state.home = cwd.clone();
+                }
             }
             if let Some(platform) = meta.platform.as_ref().filter(|p| *p != "unknown") {
                 state.platform = platform.clone();
@@ -837,11 +986,16 @@ impl Store {
         })
     }
 
+    /// Waits for hooks already at work on the session, so that none writes it back afterwards.
     pub fn delete_state(&self, session_id: &str) -> io::Result<()> {
-        match fs::remove_file(self.session_path(session_id)) {
+        let file = self.session_path(session_id);
+        if !file.try_exists()? && !suffixed(&file, ".flock").try_exists()? {
+            return Ok(());
+        }
+        with_lock(&file, || match fs::remove_file(&file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        })
     }
 
     // ------------------------------------------------------------ latest-session pointer
@@ -853,8 +1007,8 @@ impl Store {
     /// The pointer is a convenience, so a failure to update it is ignored.
     pub fn touch_latest(&self, session_id: &str, cwd: &str, platform: &str) {
         let file = self.latest_path();
-        let _ = with_lock(&file, || {
-            let mut data = read_json_object(&file).unwrap_or_default();
+        let _ = with_lock_within(&file, Duration::from_millis(500), || {
+            let mut data = read_object(&file)?;
             let entry = serde_json::json!({ "session_id": session_id, "platform": platform, "at": now_iso() });
             let mut by_cwd = data
                 .get("by_cwd")
@@ -878,6 +1032,11 @@ impl Store {
             data.insert("any".to_owned(), entry);
             write_json_atomic(&file, &Value::Object(data))
         });
+    }
+
+    /// Why `resolve_session` may have found nothing: the latest-session file cannot be read.
+    pub fn check_latest(&self) -> io::Result<()> {
+        read_if_present(&self.latest_path()).map(drop)
     }
 
     /// Session resolution for CLI calls: explicit flag, environment, then the latest session for this
@@ -912,7 +1071,14 @@ impl Store {
         data.get("any").filter(|_| anywhere).and_then(id_of)
     }
 
+    /// Removes sessions not written for `ttl_hours` (0 or less: never), and what they left behind.
+    /// Only files named as Reflector names them go: the data directory may be shared.
     pub fn prune_sessions(&self, ttl_hours: i64) -> usize {
+        let ttl = u64::try_from(ttl_hours).unwrap_or(0).saturating_mul(3600);
+        // Unreadable settings may say to keep sessions longer than the default.
+        if ttl == 0 || read_if_present(&self.config_path()).is_err() {
+            return 0;
+        }
         let Ok(entries) = fs::read_dir(self.sessions_dir()) else {
             return 0;
         };
@@ -921,23 +1087,74 @@ impl Store {
                 .duration_since(time)
                 .is_ok_and(|age| age.as_secs() > secs)
         };
-        let ttl = u64::try_from(ttl_hours).unwrap_or(0).saturating_mul(3600);
         let mut removed = 0;
         for entry in entries.flatten() {
-            let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
-                continue;
-            };
+            let Ok(meta) = entry.metadata() else { continue };
+            let Ok(modified) = meta.modified() else { continue };
             let name = entry.file_name().to_string_lossy().into_owned();
-            // A lock file goes once its session is gone; `.lock` directories are from 0.x.
-            let stale = match name.strip_suffix(".flock") {
-                Some(session) => older_than(modified, 60) && !self.sessions_dir().join(session).exists(),
-                None => older_than(modified, if name.ends_with(".lock") { 60 } else { ttl }),
-            };
+            let Some(kind) = own_file(&name) else { continue };
             let path = entry.path();
-            if stale && fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path)).is_ok() {
-                removed += 1;
-            }
+            // Lock directories are from 0.x; everything else Reflector writes is a plain file.
+            let gone = match kind {
+                OwnFile::LockDir => meta.is_dir() && older_than(modified, 60) && fs::remove_dir_all(&path).is_ok(),
+                _ if !meta.is_file() => false,
+                // A lock file goes once its session is gone.
+                OwnFile::Lock(session) => {
+                    older_than(modified, 60)
+                        && !self.sessions_dir().join(session).exists()
+                        && fs::remove_file(&path).is_ok()
+                }
+                OwnFile::Session => older_than(modified, ttl) && is_state(&path) && fs::remove_file(&path).is_ok(),
+                OwnFile::Leftover => older_than(modified, ttl) && fs::remove_file(&path).is_ok(),
+            };
+            removed += usize::from(gone);
         }
         removed
     }
+}
+
+/// The files Reflector writes to `sessions/`.
+enum OwnFile<'a> {
+    /// `<id>.json`
+    Session,
+    /// `<id>.json.flock`, with the name of its session file.
+    Lock(&'a str),
+    /// `<id>.json.lock/`
+    LockDir,
+    /// `<id>.json.<pid>.<ms>.tmp` and `<id>.json.corrupt-<ms>`
+    Leftover,
+}
+
+fn own_file(name: &str) -> Option<OwnFile<'_>> {
+    // The id is cleaned by `session_path`, so it has no other characters and is not longer.
+    let id =
+        |s: &str| (1..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let at = name.rfind(".json")?;
+    let (stem, rest) = (&name[..at], &name[at + ".json".len()..]);
+    if !id(stem) {
+        return None;
+    }
+    Some(match rest {
+        "" => OwnFile::Session,
+        ".flock" => OwnFile::Lock(&name[..name.len() - rest.len()]),
+        ".lock" => OwnFile::LockDir,
+        _ => {
+            let corrupt = rest.strip_prefix(".corrupt-").is_some_and(number);
+            let temp = rest
+                .strip_prefix('.')
+                .and_then(|r| r.strip_suffix(".tmp"))
+                .and_then(|r| r.split_once('.'))
+                .is_some_and(|(pid, ms)| number(pid) && number(ms));
+            return (corrupt || temp).then_some(OwnFile::Leftover);
+        }
+    })
+}
+
+/// Whether a `.json` file holds a session, as opposed to another program's data.
+fn is_state(file: &Path) -> bool {
+    fs::read(file)
+        .ok()
+        .and_then(|raw| parse_object(&raw))
+        .is_some_and(|map| map.get("mistakes").is_some_and(Value::is_array))
 }

@@ -4,88 +4,94 @@
 //! All matching uses a linear-time engine, so no input can make a hook stall.
 
 use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex_automata::meta::Regex;
 use regex_automata::util::captures::Captures;
 use regex_automata::Input;
 
-/// A compiled pattern. Use the [`re!`] macro to declare one.
-pub struct Re(Regex);
+/// A pattern, compiled when a text first calls for it. Use the [`re!`] macro to declare one.
+pub struct Re {
+    pattern: Box<str>,
+    /// Literals one of which every match holds (see `prefilter`).
+    needs: Option<Vec<String>>,
+    compiled: OnceLock<Regex>,
+}
 
 impl Re {
     pub fn new(pattern: &str) -> Re {
+        Re {
+            pattern: pattern.into(),
+            needs: crate::prefilter::required(pattern),
+            compiled: OnceLock::new(),
+        }
+    }
+
+    /// The compiled pattern, or `None` if it has not been needed yet and `s` cannot match it.
+    fn on(&self, s: &str) -> Option<&Regex> {
+        if self.compiled.get().is_none() {
+            if let Some(needs) = &self.needs {
+                if !crate::prefilter::may_match(needs, s) {
+                    return None;
+                }
+            }
+        }
         // Patterns are literals in this crate and are exercised by the tests.
-        Re(Regex::new(pattern).unwrap_or_else(|e| panic!("invalid pattern {pattern}: {e}")))
+        Some(self.compiled.get_or_init(|| {
+            Regex::new(&self.pattern).unwrap_or_else(|e| panic!("invalid pattern {}: {e}", self.pattern))
+        }))
     }
 
     pub fn is_match(&self, s: &str) -> bool {
-        self.0.is_match(s)
+        self.on(s).is_some_and(|re| re.is_match(s))
     }
 
     pub fn find<'a>(&self, s: &'a str) -> Option<&'a str> {
-        self.0.find(s).map(|m| &s[m.range()])
+        self.on(s)?.find(s).map(|m| &s[m.range()])
     }
 
     pub fn find_all<'a>(&self, s: &'a str) -> Vec<&'a str> {
-        self.0.find_iter(s).map(|m| &s[m.range()]).collect()
+        self.find_iter(s).collect()
+    }
+
+    pub fn find_iter<'r, 'a: 'r>(&'r self, s: &'a str) -> impl Iterator<Item = &'a str> + 'r {
+        self.on(s)
+            .into_iter()
+            .flat_map(move |re| re.find_iter(s))
+            .map(|m| &s[m.range()])
     }
 
     /// Groups of the first match; index 0 is the whole match.
     pub fn captures<'a>(&self, s: &'a str) -> Option<Vec<&'a str>> {
-        let mut caps = self.0.create_captures();
-        self.0.captures(s, &mut caps);
+        let re = self.on(s)?;
+        let mut caps = re.create_captures();
+        re.captures(s, &mut caps);
         caps.is_match().then(|| groups(&caps, s))
     }
 
     pub fn captures_all<'a>(&self, s: &'a str) -> Vec<Vec<&'a str>> {
-        self.0.captures_iter(s).map(|c| groups(&c, s)).collect()
+        let Some(re) = self.on(s) else { return Vec::new() };
+        re.captures_iter(s).map(|c| groups(&c, s)).collect()
     }
 
     pub fn split<'a>(&self, s: &'a str) -> Vec<&'a str> {
-        self.0.split(s).map(|span| &s[span.start..span.end]).collect()
+        let Some(re) = self.on(s) else { return vec![s] };
+        re.split(s).map(|span| &s[span.start..span.end]).collect()
     }
 
     /// Replaces every match; `$1` and `${1}` in `replacement` refer to groups.
     pub fn replace_all(&self, s: &str, replacement: &str) -> String {
+        let Some(re) = self.on(s) else { return s.to_owned() };
         let mut out = String::with_capacity(s.len());
         let mut last = 0;
-        for caps in self.0.captures_iter(s) {
+        for caps in re.captures_iter(s) {
             let Some(m) = caps.get_match() else { continue };
             out.push_str(&s[last..m.start()]);
             out.push_str(&caps.interpolate_string(s, replacement));
             last = m.end();
         }
         out.push_str(&s[last..]);
-        out
-    }
-
-    /// Replaces the matches `decide` accepts. After a rejected match the search resumes behind group 1
-    /// (the name or option before the value), so that a later match overlapping the value is still
-    /// found. Resuming one character later instead would take quadratic time on long names.
-    fn replace_if(&self, s: &str, mut decide: impl FnMut(&[&str], usize) -> Option<String>) -> String {
-        let mut out = String::with_capacity(s.len());
-        let mut caps = self.0.create_captures();
-        let (mut copied, mut from) = (0, 0);
-        while from <= s.len() {
-            self.0.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
-            let Some(m) = caps.get_match() else { break };
-            let value_start = caps.get_group(caps.group_len() - 1).map_or(m.end(), |g| g.start);
-            match decide(&groups(&caps, s), value_start) {
-                Some(replacement) => {
-                    out.push_str(&s[copied..m.start()]);
-                    out.push_str(&replacement);
-                    copied = m.end();
-                    from = m.end().max(m.start() + 1);
-                }
-                None => from = caps.get_group(1).map_or(m.end(), |g| g.end).max(m.start() + 1),
-            }
-            while from < s.len() && !s.is_char_boundary(from) {
-                from += 1;
-            }
-        }
-        out.push_str(&s[copied..]);
         out
     }
 }
@@ -104,6 +110,15 @@ macro_rules! re {
 }
 
 // ---------------------------------------------------------------- basics
+
+/// How the user types a Reflector command. The Codex app rejects unknown `/` commands.
+pub fn command_word(platform: &str) -> &'static str {
+    if platform == "codex" {
+        "$reflector"
+    } else {
+        "/reflector"
+    }
+}
 
 /// Cuts to at most `max` characters, ending with an ellipsis when something was removed.
 pub fn truncate(s: &str, max: usize) -> String {
@@ -157,6 +172,9 @@ pub fn unique<T: Clone + Eq + std::hash::Hash>(items: impl IntoIterator<Item = T
 
 // ---------------------------------------------------------------- redaction
 
+const MARK: &str = "[redacted]";
+const KEY_MARK: &str = "[redacted private key]";
+
 /// Credentials recognised by their own shape.
 static TOKEN_PATTERNS: LazyLock<Vec<Re>> = LazyLock::new(|| {
     [
@@ -172,6 +190,19 @@ static TOKEN_PATTERNS: LazyLock<Vec<Re>> = LazyLock::new(|| {
         r"(?-u:\b)(?:npm_|pypi[_-])[A-Za-z0-9_-]{20,}(?-u:\b)",
         r"(?-u:\b)xox[abprs]-[A-Za-z0-9-]{10,}(?-u:\b)",
         r"(?-u:\b)eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?-u:\b)",
+        r"(?-u:\b)ya29\.[A-Za-z0-9_-]{20,}",
+        r"(?-u:\b)dckr_(?:pat|oat)_[A-Za-z0-9_-]{20,}",
+        r"(?-u:\b)shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}",
+        r"(?-u:\b)(?:gsk_|xai-)[A-Za-z0-9]{20,}",
+        r"(?-u:\b)GOCSPX-[A-Za-z0-9_-]{20,}",
+        r"(?-u:\b)xapp-[A-Za-z0-9-]{10,}",
+        r"(?-u:\b)ATATT3[A-Za-z0-9_=-]{20,}",
+        r"(?-u:\b)(?:glptt-|gldt-|glrt-|lin_api_|NRAK-)[A-Za-z0-9_-]{16,}",
+        r"(?-u:\b)(?:r8_[A-Za-z0-9]{30,}|dop_v1_[0-9a-f]{40,}|hvs\.[A-Za-z0-9_-]{20,})",
+        // Twilio and Mailgun keys.
+        r"(?-u:\b)(?:SK|key-)[0-9a-f]{32}(?-u:\b)",
+        // Telegram bots: the id, a colon and the key, often written straight after `bot` in a URL.
+        r"[0-9]{8,12}:AA[A-Za-z0-9_-]{30,}",
     ]
     .iter()
     .map(|p| Re::new(p))
@@ -183,49 +214,478 @@ fn has_digit(value: &str) -> bool {
     value.chars().take(201).any(|c| c.is_ascii_digit())
 }
 
+/// Looks generated rather than written: a digit, base64 characters or case changes in a long run.
+fn looks_generated(value: &str) -> bool {
+    let value = value.trim_end_matches(['.', '-', '/']);
+    has_digit(value)
+        || value.contains('+')
+        || value.ends_with('=')
+        || (value.len() >= 16 && re!(r"[a-z][A-Z]").is_match(value))
+}
+
+/// Values that name or describe a secret instead of being one, wherever they stand: variables,
+/// placeholders, masks and the words used where an example goes.
+fn stands_in(value: &str) -> bool {
+    if value.len() > 100 {
+        return false;
+    }
+    let v = value.trim_matches(|c: char| "\"'`\\()[]{}.,;:!?&|".contains(c));
+    v.is_empty()
+        || v.starts_with('<')
+        || v.starts_with("[redacted")
+        // Shell, PowerShell, Windows and CI variables, and masks. A variable's name is all one
+        // case or says what it holds; `$uperSecret1` is a password.
+        || re!(r"\A(?:\$\z|\$[({]|\$(?:env:)?(?:[A-Z_]+|[a-z_]+|[A-Za-z_]*(?:[Pp]assword|[Tt]oken|[Kk]ey|[Ss]ecret|[Pp]ass|[Pp]wd))\z|\$[A-Z_][A-Z0-9_]*(?:\z|[:/}])|%[A-Za-z_]+%?\z|\*+\z|[xX]{3,}\z)")
+            .is_match(v)
+        // Types, literals, words used where an example goes and words an error message puts after a
+        // program's name (`mkpasswd: command not found`).
+        || re!(r"(?i)\A(?:str|string|number|int|integer|bool|boolean|bytes|any|object|true|false|yes|no|on|off|null|nil|none|undefined|nan|required|optional|empty|missing|unset|invalid|incorrect|expired|value|example|placeholder|redacted|hidden|secret|password|passwd|token|api[_-]?key|changeme|bearer|basic|oauth2?|jwt|digest|inherit|read|write|header|authentication|authorization|credentials?|command|permission|file|directory|unknown|unrecognized|error|cannot|syntax|line|await|new|(?:your|my)[-_](?:[a-z]+[-_])*(?:token|key|password|secret|pass)(?:[-_]here)?)\z")
+            .is_match(v)
+        || STOPWORDS.contains(v.to_lowercase().as_str())
+        // `{GITHUB_TOKEN}` in a format string.
+        || re!(r#"\A["'`]?\{[A-Za-z_][A-Za-z0-9_.]*\}["'`]?\z"#).is_match(value)
+}
+
+/// A piece of code that yields a value, unquoted: `os.getenv("X")`, `config.token`,
+/// `Option<String>`, `f"user:{id}"`. A password that merely looks a little like code is not.
+fn is_code(value: &str) -> bool {
+    // A call on something (`jwt.sign(`, `Hash::make(`, `$request->input(`) is code however it goes on.
+    if re!(r#"\A\$?[A-Za-z_]\w*(?:(?:\?\.|\.|::|->)[A-Za-z_]\w*)+[(\[](?:[)\]]|[\{\[\$"'A-Za-z_0-9]|\z)"#).is_match(value)
+        // `str(uuid.uuid4())`, and the parameters of a function: `(ctx) => …`.
+        || re!(r"\A[A-Za-z_]\w*\([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\(|\A\([A-Za-z_]*[,)]").is_match(value)
+    {
+        return true;
+    }
+    // A template that fills in names.
+    if re!(r#"\Af["'][^"']*\{[A-Za-z_][\w.]*\}"#).is_match(value) {
+        return true;
+    }
+    if value.len() > 100 {
+        return false;
+    }
+    let value = value.trim_end_matches(['.', ',', ';', ':', '?', '!', '}', '&', '|', ')']);
+    // A call or a lookup of one name, with nothing but names, quoted names and indexes inside.
+    let call = re!(
+        r#"\A[A-Za-z_]\w*(?:\((?:[A-Za-z_][\w.]*|["'][A-Za-z_][\w.-]*["']?)?|\[(?:(?:[A-Za-z_][\w.]*)?(?:[+-]?[0-9]{1,3})?|["'][A-Za-z_][\w.-]*["']?)\]?)\z"#
+    );
+    // A generic type.
+    let generic = re!(r"\A[A-Z][A-Za-z]*<(?:[A-Z&\[]|u8|i32|str|string|number|boolean)[\w.<>\[\], &]*\z");
+    // An attribute of the environment, of the settings, or one that is named for what it holds.
+    let path = re!(r"\A[A-Za-z_]+(?:\??\.[A-Za-z_]+)+\z").is_match(value)
+        && (re!(r"\A(?:process|import|os|ENV|env|config|settings|self|this|options|args|req|request)\??\.")
+            .is_match(value)
+            || value.rsplit('.').next().is_some_and(names_credential));
+    let environment = re!(r"\A(?:process\.env|import\.meta\.env|os\.environ)\.[A-Z][A-Z0-9_]*\z").is_match(value);
+    // `headers["token"]`, `tokens[i+1]`
+    let lookup =
+        re!(r#"\A[A-Za-z_][\w.]*\[(?:[A-Za-z_][\w.]*(?:[+-][0-9]{1,3})?|["'][A-Za-z_][\w.-]*["']?|[0-9]{1,3})\]?\z"#)
+            .is_match(value);
+    path || environment || lookup || call.is_match(value) || generic.is_match(value)
+}
+
 /// Whether an identifier such as `AWS_SECRET_ACCESS_KEY` names a credential.
 /// `author` and `authorization` do not; authorization headers have their own rule.
 fn names_credential(identifier: &str) -> bool {
     let lower = identifier.to_lowercase();
-    if re!(r"password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret")
+    // `auth_mode`, `token_url` and `secret_name` say how or where, not what.
+    if re!(r"[_-](?:mode|type|method|provider|strategy|url|uri|host|endpoint|enabled|disabled|required|scope|flow|field|name|label|prompt|policy|length|expiry|expires_in|ttl|env|var|variable)$")
+        .is_match(&lower)
+    {
+        return false;
+    }
+    // `max_tokens`, `tokenizer` and `token_count` are about counting words.
+    if re!(r"tokeni[sz]|(?:max|min|num|total|input|output|prompt|completion)[_-]?tokens|token[_-]?(?:count|limit|length|budget|usage)")
+        .is_match(&lower)
+    {
+        return false;
+    }
+    if re!(r"password|passwd|pwd|passphrase|(?:[_-]|ssh|smtp|db|mysql|redis|ftp|proxy)pass(?:$|[_-])|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key|client-key-data")
         .is_match(&lower)
     {
         return true;
     }
     lower
         .match_indices("auth")
-        .any(|(i, _)| !re!(r"^(?:ors?|ori[sz]ation)(?:$|[^a-z0-9_])").is_match(&lower[i + 4..]))
+        .any(|(i, _)| !re!(r"^(?:ors?|ori[sz]ation|orit(?:y|ies|ative))(?:$|[^a-z0-9_])").is_match(&lower[i + 4..]))
+}
+
+/// Replaces what follows each name, option or scheme that `head` finds (its group 1) with a marker,
+/// when `hide` accepts the value. `value` must be anchored with `\A`. `hide` judges from a short look,
+/// so a rejected name costs the same however long the text behind it is; the whole value is read only
+/// to be replaced. That keeps the work linear.
+fn redact_after(s: &str, head: &Re, value: &Re, hide: impl Fn(&[&str], &str) -> bool) -> String {
+    const LOOK: usize = 200;
+    let Some(regex) = head.on(s) else { return s.to_owned() };
+    let mut out = String::with_capacity(s.len());
+    let mut caps = regex.create_captures();
+    let (mut copied, mut from) = (0, 0);
+    while from <= s.len() {
+        regex.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
+        let Some(m) = caps.get_match() else { break };
+        let rest = &s[m.end()..];
+        let hidden = value
+            .find(take_chars(rest, LOOK))
+            .filter(|look| !look.starts_with("[redacted") && hide(&groups(&caps, s), look))
+            .and_then(|_| value.find(rest));
+        from = match hidden {
+            Some(v) => {
+                out.push_str(&s[copied..m.end()]);
+                out.push_str(MARK);
+                copied = m.end() + v.len();
+                copied
+            }
+            // Resume behind the name, so that a name inside the value is still found.
+            None => caps.get_group(1).map_or(m.end(), |g| g.end),
+        }
+        .max(m.start() + 1);
+        while from < s.len() && !s.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    out.push_str(&s[copied..]);
+    out
+}
+
+/// The first of `positions`, which ascend, at or after `from`.
+fn first_from(positions: &[usize], from: usize) -> Option<usize> {
+    positions.get(positions.partition_point(|&p| p < from)).copied()
+}
+
+/// `scheme://user:password@host`. A password may hold `/` or `@` itself, so it runs to the last `@`
+/// before any query that does not open a path segment (as in `/@scope/pkg`).
+fn redact_url_passwords(s: &str) -> String {
+    let head = re!(r#"(?i)(?-u:\b)[a-z][a-z0-9+.-]*://[^\s:/@\[\]?#"'<>]*:"#);
+    let Some(regex) = head.on(s) else { return s.to_owned() };
+    let mut out = String::with_capacity(s.len());
+    let mut caps = regex.create_captures();
+    let (mut copied, mut from) = (0, 0);
+    // Where each `@`, each `@` that does not open a path segment, and each `?` or `#` are in the run
+    // of text being read. They are found once per run, however many URLs start in it.
+    let (mut token_end, mut ats, mut ends, mut queries) = (0, Vec::new(), Vec::new(), Vec::new());
+    while from <= s.len() {
+        regex.search_captures(&Input::new(s).span(from..s.len()), &mut caps);
+        let Some(m) = caps.get_match() else { break };
+        from = m.end();
+        let start = m.end();
+        if token_end <= start {
+            let rest = &s[start..];
+            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '`'));
+            token_end = start + end.unwrap_or(rest.len());
+            (ats, ends, queries) = (Vec::new(), Vec::new(), Vec::new());
+            let mut previous = ':';
+            for (i, c) in s[start..token_end].char_indices() {
+                match c {
+                    '@' => {
+                        ats.push(start + i);
+                        if previous != '/' {
+                            ends.push(start + i);
+                        }
+                    }
+                    '?' | '#' => queries.push(start + i),
+                    _ => {}
+                }
+                previous = c;
+            }
+        }
+        let Some(first) = first_from(&ats, start) else {
+            continue;
+        };
+        // `localhost:5173/@vite` holds a port, not a password. `2024#x@host` holds no port.
+        if re!(r#"\A[0-9]{1,5}(?:[/"'<>\s]|\z|[?#](?:/|[\w.%-]+=|\z))"#).is_match(&s[start..token_end]) {
+            continue;
+        }
+        let query = first_from(&queries, first).unwrap_or(token_end);
+        let at = ends
+            .get(..ends.partition_point(|&p| p < query))
+            .and_then(<[usize]>::last)
+            .copied()
+            .filter(|&p| p >= start)
+            .unwrap_or(first);
+        if at == start || stands_in(&s[start..at]) {
+            continue;
+        }
+        out.push_str(&s[copied..start]);
+        out.push_str(MARK);
+        copied = at;
+        from = at;
+    }
+    out.push_str(&s[copied..]);
+    out
+}
+
+/// Passwords given to particular programs and files, where only the place says what they are.
+fn redact_program_passwords(input: &str) -> String {
+    let mut s = input.to_owned();
+    let word = re!(r#"\A[^\s"']+"#);
+    if s.contains("curl") {
+        let head = re!(
+            r#"(?-u:\b)(curl(?:(?:[ \t]|\\\r?\n)+[^\s|;&][^\s|;]*)*?(?:[ \t]|\\\r?\n)+(?:-[a-zA-Z]*[uU]|--user|--proxy-user))(?:[ \t]+|=)?\\*["']?([^\s"':\\]*):"#
+        );
+        s = redact_after(&s, head, word, |g, v| {
+            let ids = |x: &str| x.bytes().all(|b| b.is_ascii_digit());
+            !(stands_in(v) || ids(g[2]) && ids(v))
+        });
+    }
+    if s.contains("mysql") || s.contains("mariadb") {
+        // Only the attached form: `-p 8080` asks for the password and names a database.
+        // The program being run, not a directory of that name.
+        let head = re!(
+            r#"(?:\A|[\s;&|("'`]|bin/)((?:mysql|mariadb)[a-z-]*(?:(?:[ \t]|\\\r?\n)+[^\s|;&]+)*?(?:[ \t]|\\\r?\n)+-p)\\*["']?"#
+        );
+        s = redact_after(&s, head, word, |_, v| {
+            // `find -name mysql -print` passes no password.
+            let option = matches!(v, "rint" | "rint0" | "rintf" | "rune" | "ath" | "erm" | "arallel");
+            !option && !stands_in(v) && !re!(r"\A(?:[\d.]*:)?\d+:\d+").is_match(v)
+        });
+    }
+    if s.contains("sshpass") {
+        let head = re!(r#"(?-u:\b)(sshpass(?:[ \t]+-[a-oq-zA-Z]+)*[ \t]+-p)[ \t]*\\*["']?"#);
+        s = redact_after(&s, head, word, |_, v| !stands_in(v));
+    }
+    let given: &[(&str, &Re)] = &[
+        (
+            "login",
+            re!(
+                r#"(?-u:\b)((?:docker|podman|nerdctl|registry|az)[ \t]+login(?:[ \t]+[^\s|;&]+)*?[ \t]+-p)(?:[ \t]+|=)\\*["']?"#
+            ),
+        ),
+        (
+            "redis-cli",
+            re!(r#"(?-u:\b)(redis-cli(?:[ \t]+[^\s|;&]+)*?[ \t]+-a)[ \t]+\\*["']?"#),
+        ),
+        // `npm config set …:_authToken X`, `aws configure set aws_secret_access_key X`.
+        (
+            "set",
+            re!(
+                r#"(?i)(?-u:\b)(config(?:ure)?[ \t]+set[ \t]+[^\s=]*(?:token|secret|password|_auth|access_key)[^\s=]*)[ \t]+\\*["']?"#
+            ),
+        ),
+        (
+            "openssl",
+            re!(r#"(?-u:\b)(openssl[ \t]+enc(?:[ \t]+[^\s|;&]+)*?[ \t]+-k)[ \t]+\\*["']?"#),
+        ),
+        (
+            "ldap",
+            re!(
+                r#"(?-u:\b)(ldap(?:search|add|modify|delete|whoami|passwd)(?:[ \t]+[^\s|;&]+)*?[ \t]+-w)[ \t]+\\*["']?"#
+            ),
+        ),
+        ("--with-token", re!(r#"(--with-token[ \t]*<<<)[ \t]*\\*["']?"#)),
+        (
+            "http",
+            re!(r#"(?-u:\b)(https?(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:-a|--auth))(?:[ \t]+|=)\\*["']?[^\s"':|;&]+:"#),
+        ),
+        (
+            "curl",
+            re!(r#"(?-u:\b)(curl(?:[ \t]+[^\s|;&][^\s|;]*)*?[ \t]+(?:-b|--cookie))[ \t]+\\*["']?[\w.-]+="#),
+        ),
+        (
+            "secret",
+            re!(r#"(?-u:\b)(gh[ \t]+secret[ \t]+set(?:[ \t]+[^\s|;&]+)*?[ \t]+(?:--body|-b))(?:[ \t]+|=)\\*["']?"#),
+        ),
+    ];
+    for (needs, head) in given {
+        if s.contains(needs) {
+            s = redact_after(&s, head, word, |_, v| !stands_in(v) && !v.starts_with('-'));
+        }
+    }
+    if s.contains("pass") {
+        // `openssl -passin pass:X`.
+        s = re!(r#"(-pass(?:in|out)?[ \t]+["']?pass:)[^\s"'$<\[]+"#).replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("zip") {
+        s = re!(r#"(?-u:\b)((?:un)?zip(?:[ \t]+-[a-zA-Z]+)*[ \t]+-P[ \t]+["']?)[^\s"'$<\[]+"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("smbclient") {
+        // `smbclient -U user%password`.
+        s = re!(r#"(?-u:\b)(smbclient[^\n|;&]*?[ \t]-U[ \t]*["']?[^\s"'%]+%)[^\s"'$<\[]+"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("set") {
+        // `setx NAME value` and fish's `set -x NAME value`.
+        s = re!(r#"(?i)(?-u:\b)((?:setx|set[ \t]+-[a-z]*x)[ \t]+(?-u:\w)*(?:token|secret|password|passwd|api_?key)(?-u:\w)*[ \t]+["']?)[^\s"'$<%\[-][^\s"']*"#)
+            .replace_all(&s, "${1}[redacted]");
+    }
+    if s.contains("</") {
+        s = re!(r"(?i)(<(?:password|secret|token|api[_-]?key)>)[^<>$\[{\n]+(</)").replace_all(&s, "${1}[redacted]${2}");
+    }
+    if s.contains("sudo") || s.contains("-stdin") {
+        // A word piped into `sudo -S` or `--password-stdin` is the password, when it looks like one.
+        s = re!(r#"(?-u:\b)(echo[ \t]+["']?)[^\s"'|$<\[]*[0-9!@#%^&*][^\s"'|]*(["']?[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-[a-zA-Z]+[ \t]+)*-[a-zA-Z]*S|[^|;&\n]*--(?:password|token)-stdin))"#)
+            .replace_all(&s, "${1}[redacted]${2}");
+    }
+    // "the password is X", typed by a person.
+    s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
+        .replace_all(&s, "${1}[redacted]");
+    // SQL: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`.
+    s = re!(r"(?i)(?-u:\b)((?:(?:with|encrypted|unencrypted|(?:user|role)[ \t]+[^ \t\n']+)[ \t]+password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")
+        .replace_all(&s, "${1}'[redacted]'");
+    if s.contains("password") {
+        // netrc: `machine host login me password X`, on one line or several.
+        let entry = re!(
+            r"(?-u:\b)((?:machine[ \t\r\n]+(?:[^\s]*[.:][^\s]*|localhost)[ \t\r\n]+(?:(?:login|account)[ \t\r\n]+[^\s]+[ \t\r\n]+){0,2}|default[ \t\r\n]+login[ \t\r\n]+[^\s]+[ \t\r\n]+)password)[ \t\r\n]+"
+        );
+        s = redact_after(&s, entry, word, |_, v| !stands_in(v));
+        let login = re!(r"(?-u:\b)(login[ \t\r\n]+[^\s]+[ \t\r\n]+password)[ \t\r\n]+");
+        let generated = |v: &str| !stands_in(v) && v.chars().any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c));
+        s = redact_after(&s, login, word, |_, v| generated(v));
+        let own_line = re!(r"(?m)^[ \t]*(password)[ \t]+");
+        s = redact_after(&s, own_line, re!(r"(?m)\A[^\s]{4,}[ \t\r]*$"), |_, v| {
+            generated(v.trim_end())
+        });
+    }
+    s
+}
+
+/// Every value in a `Cookie:` or `Set-Cookie:` header, not only the first.
+fn redact_cookies(s: &str) -> String {
+    let header = re!(r#"(?i)(?-u:\b)(?:set-)?cookie:[^\r\n"']+"#);
+    let pair = re!(r#"([ :;\t])((?-u:[\w.-])+=)[^\s;"'\[]{8,}"#);
+    let (mut out, mut copied) = (String::with_capacity(s.len()), 0);
+    for found in header.find_iter(s) {
+        let at = found.as_ptr() as usize - s.as_ptr() as usize;
+        out.push_str(&s[copied..at]);
+        let mut rest = 0;
+        for g in pair.captures_all(found) {
+            let start = g[0].as_ptr() as usize - found.as_ptr() as usize;
+            // Attributes of the cookie, not its value.
+            let attribute = matches!(
+                g[2].to_ascii_lowercase().as_str(),
+                "path=" | "domain=" | "expires=" | "max-age=" | "samesite=" | "priority="
+            );
+            if !attribute {
+                out.push_str(&found[rest..start]);
+                out.push_str(g[1]);
+                out.push_str(g[2]);
+                out.push_str(MARK);
+                rest = start + g[0].len();
+            }
+        }
+        out.push_str(&found[rest..]);
+        copied = at + found.len();
+    }
+    out.push_str(&s[copied..]);
+    out
 }
 
 /// Removes obvious credentials. Mistake logs quote prompts and error output, so this runs before
-/// anything touches disk.
+/// anything touches disk. Takes time in proportion to the length of the text.
 pub fn redact(input: &str) -> String {
     let mut s = input.to_owned();
     for pattern in TOKEN_PATTERNS.iter() {
-        s = pattern.replace_all(&s, "[redacted]");
+        s = pattern.replace_all(&s, MARK);
     }
-    s = re!(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
-        .replace_all(&s, "[redacted private key]");
-    s = re!(r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[A-Za-z0-9_/-]{10,}")
+    s = re!(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)")
+        .replace_all(&s, KEY_MARK);
+    s = re!(r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/|hooks\.zapier\.com/hooks/catch/|\.office\.com/webhook/)[A-Za-z0-9_/@.-]{10,}")
         .replace_all(&s, "${1}[redacted]");
-    s = re!(r#"(?i)(?-u:\b)((?:set-)?cookie:[ \t]*(?-u:[\w.-])+=)[^\s;"']{8,}"#).replace_all(&s, "${1}[redacted]");
-    s = re!(r#"(?i)(?-u:\b)(authorization["']?[ \t]*[:=][ \t]*["']?(?:(?:bearer|basic|token|apikey|bot)[ \t]+)?)([^\s"',;]{8,})"#)
-        .replace_if(&s, |g, _| has_digit(g[2]).then(|| format!("{}[redacted]", g[1])));
-    s = re!(r"(?i)(?-u:\b)(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}").replace_all(&s, "${1} [redacted]");
-    s = re!(r#"(?i)(--(?:password|passwd|token|secret|api-?key|access-?key|client-secret|auth-token)[ \t]+)("[^"]*"|'[^']*'|[^\s"'$<-][^\s"']{3,})"#)
-        .replace_if(&s, |g, _| {
-            let quoted = g[2].starts_with(['"', '\'']);
-            let secret = quoted || g[2].chars().take(201).any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c));
-            secret.then(|| format!("{}[redacted]", g[1]))
-        });
-    let source = s.clone();
-    s = re!(r#"(?i)(?-u:\b)((?-u:[\w-])*?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth)(?-u:[\w-])*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)"#)
-        .replace_if(&source, |g, value_start| {
-            let already = re!(r"(?i)^(?:(?:bearer|basic|token|apikey|bot)[ \t]+)?\[redacted\]")
-                .is_match(&source[value_start..]);
-            (!already && names_credential(g[1])).then(|| format!("{}{}[redacted]", g[1], g[2]))
-        });
-    re!(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://[^\s:/@]*:)[^\s@/]+@").replace_all(&s, "${1}[redacted]@")
+    // `https://TOKEN@host`: a token where the user name goes.
+    s = re!(r"(?i)(https?://)[0-9a-f]{32,}@").replace_all(&s, "${1}[redacted]@");
+    s = redact_cookies(&s);
+    s = redact_after(
+        &s,
+        re!(r#"(?i)(?-u:\b)(authorization)\\*["']?[ \t]*[:=][ \t]*\\*["']?(?:(bearer|basic|token|apikey|bot)[ \t]+)?"#),
+        re!(r#"\A[^\s"',;\\]{8,}"#),
+        |g, v| !stands_in(v) && (!g[2].is_empty() || has_digit(v) && !is_code(v)),
+    );
+    s = redact_after(
+        &s,
+        re!(r"(?i)(?-u:\b)(bearer|basic)[ \t]+"),
+        re!(r"\A[A-Za-z0-9._~+/=-]{12,}"),
+        |_, v| looks_generated(v),
+    );
+    if s.contains("--") {
+        s = redact_after(
+            &s,
+            re!(
+                r"(?i)(--(?:[a-z0-9]+-)*(?:password|passwd|pass|passphrase|token|secret|api-?key|access-?key|private-key))[ \t]+"
+            ),
+            re!(r#"\A(?:"[^"]*"|'[^']*'|"[^\n]*|'[^\n]*|[^\s"'$<-][^\s"']{3,})"#),
+            |_, v| {
+                let quoted = v.starts_with(['"', '\'']);
+                let secret = quoted || v.chars().any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c));
+                secret && !stands_in(v)
+            },
+        );
+    }
+    s = redact_program_passwords(&s);
+    if s.contains('=') && s.contains(['?', '&']) {
+        // Query parameters end at `&`, and some are credentials only there.
+        s = redact_after(
+            &s,
+            re!(
+                r"(?i)(?:[?&]|&amp;)(key|sig|pass|(?-u:[\w-])*(?:signature|token|secret|password|passwd|api[_-]?key))="
+            ),
+            re!(r#"\A[^&\s#"'`<>\\]+"#),
+            |_, v| !stands_in(v) && (v.len() >= 8 || has_digit(v)),
+        );
+    }
+    if s.contains("://") {
+        s = redact_url_passwords(&s);
+    }
+    // `name = value`, in the spellings of shells, config files, JSON (also escaped) and code.
+    redact_after(
+        &s,
+        re!(
+            r#"(?i)(?-u:\b)((?-u:[\w-])*?(?:password|passwd|pwd|passphrase|pass|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key|client-key-data|auth)(?-u:[\w-])*)\\*["']?\]?\s*(?:(?::[ \t]*|[ \t]+)(?:string|str|&str)[ \t]*=|===|!==|==|!=|:=|=>|=|:)\s*"#
+        ),
+        re!(
+            r#"\A(?:\\+"(?:[^"\\]|\\+[^"\\])*\\+"|\\+'(?:[^'\\]|\\+[^'\\])*\\+'|"[^"]*"|'[^']*'|"[^\n]*|'[^\n]*|\\+["'][^\n]*|[^\s,;]+)"#
+        ),
+        |g, v| {
+            let name = g[1].to_ascii_lowercase();
+            let path = v.trim_start_matches(['"', '\'']);
+            let is_path = path.starts_with('/') || path.starts_with("./") || path.starts_with("~/");
+            // `PWD=/home/x` and `token_file=/run/x` say where, not what.
+            let location =
+                (matches!(name.as_str(), "pwd" | "oldpwd") || re!(r"(?:file|path|dir)$").is_match(&name)) && is_path;
+            // `cached_tokens: 12` and `auth_count = 0` are tallies.
+            let tally = (name.ends_with("tokens") || name.ends_with("count"))
+                && v.trim_end_matches([',', '}', ']', ')'])
+                    .bytes()
+                    .all(|b| b.is_ascii_digit());
+            // A value ending in a colon is the next name, not a secret.
+            let next_name = v.len() < 80 && v.ends_with(':');
+            let password = ["password", "passwd", "pwd", "secret", "passphrase"]
+                .iter()
+                .any(|word| name.contains(word))
+                || re!(r"pass(?:$|[_-])").is_match(&name);
+            let unquoted = !v.starts_with(['"', '\'', '\\']);
+            // `auth::tests`, `npm run auth:check` and `token:user:1` are names, and
+            // `auth: AuthConfig` names a type.
+            let namespace = v.starts_with(':')
+                || (!password
+                    && unquoted
+                    && ((g[0].ends_with(':') && re!(r"\A[A-Za-z][A-Za-z_-]*(?::[A-Za-z0-9_*-]+)*\z").is_match(v))
+                        || (name.ends_with("auth") && re!(r"\A(?:[A-Z][a-z]+){2,}\z").is_match(v))));
+            // `SESSION_KEY = 'cart'` names a place to look; a key itself looks generated.
+            let plain_key = re!(r"(?:master|encryption|signing|session|cookie|jwt|app|hmac|subscription)[_-]?key")
+                .is_match(&name)
+                && !password
+                && !looks_generated(v.trim_matches(['"', '\'', ';', ',']));
+            let code = unquoted && is_code(v);
+            !location
+                && !tally
+                && !next_name
+                && !namespace
+                && !code
+                && !plain_key
+                && !stands_in(v)
+                && names_credential(g[1])
+        },
+    )
+}
+
+/// Redacts the start of a long text, for places that keep only a short excerpt of it. The cut falls
+/// on white space well past `max` characters, so a credential across the excerpt's end is seen whole.
+pub fn redact_start(input: &str, max: usize) -> String {
+    const MARGIN: usize = 4_000;
+    let cut = input
+        .char_indices()
+        .nth(max.saturating_add(MARGIN))
+        .and_then(|(i, _)| input[i..].find(char::is_whitespace).map(|j| i + j));
+    redact(cut.map_or(input, |i| &input[..i]))
 }
 
 // ---------------------------------------------------------------- tokens
@@ -325,9 +785,10 @@ pub fn stem(word: &str) -> String {
 
 /// Content words used to decide whether two corrections are about the same situation.
 pub fn tokenize(input: &str, limit: usize) -> Vec<String> {
-    let lower = input.to_lowercase();
+    // What was redacted says nothing about the situation.
+    let lower = input.to_lowercase().replace(KEY_MARK, " ").replace(MARK, " ");
     let mut out: Vec<String> = Vec::new();
-    for raw in re!(r"[a-z0-9][a-z0-9_./-]*[a-z0-9]|[a-z0-9]").find_all(&lower) {
+    for raw in re!(r"[a-z0-9][a-z0-9_./-]*[a-z0-9]|[a-z0-9]").find_iter(&lower) {
         let tok = raw.trim_matches(['.', '/', '-']);
         let short_ok = matches!(
             tok,
@@ -384,25 +845,121 @@ fn error_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// `==== FAILURES ====`, `____ test_x ____` or a bare rule: decoration of a report, not a reason.
+fn is_banner(line: &str) -> bool {
+    let rule = |c: char| "=_*~!#-─━═⎯".contains(c);
+    let titled =
+        line.chars().take_while(|&c| rule(c)).count() >= 4 && line.chars().rev().take_while(|&c| rule(c)).count() >= 4;
+    // Or nothing but the rule itself, and the carets under a traceback line.
+    titled || (line.chars().count() >= 3 && line.chars().all(|c| rule(c) || c == '^' || c == ' '))
+}
+
+/// Totals and headings that say something failed without saying what.
+fn is_summary(line: &str) -> bool {
+    re!(r"^(?:Tests?:|Test Suites:|Test Files |test result:|collected [0-9]+ items?|error: test failed, to rerun|failures:|FAIL(?:\s+\S+(?:\s+(?:\([0-9.]+ ?m?s\)|[0-9.]+m?s|\[[^\]]*\]))?)?$|[0-9]+ (?:failed|passed|errors?)(?-u:\b)[^:]* in [0-9.]+m?s|● (?:Test suite failed to run|Console)|# )")
+        .is_match(line)
+}
+
 /// The line of an error message that says what went wrong.
 pub fn first_error_line(text: &str) -> String {
-    let lines = error_lines(text);
+    let all = error_lines(text);
+    let lines: Vec<&String> = all.iter().filter(|l| !is_banner(l)).collect();
+    let find = |re: &Re| lines.iter().find(|l| re.is_match(l) && !is_summary(l)).copied();
     let error_line = re!(
-        r"(?i)(error|exception|traceback|fatal|failed|failure|not found|no such|denied|cannot|can't|unable|invalid|unknown|unrecognized|illegal|missing|undefined|refused|timed? ?out|panicked|syntax)"
+        r"(?i)(error|exception|traceback|fatal|failed|failure|not found|no such|denied|cannot|can't|unable|invalid|unknown|unrecognized|illegal|missing|undefined|refused|timed? ?out|panicked|syntax|^\S+\.[a-z]+:[0-9]+:[0-9]+: )"
     );
-    lines
-        .iter()
-        .find(|l| error_line.is_match(l))
-        .or_else(|| lines.first())
+    // A Python traceback ends with the exception.
+    let raised = || {
+        let traced = lines.iter().any(|l| l.starts_with("Traceback (most recent call last)"));
+        traced
+            .then(|| {
+                let cause = re!(r"^[\w.]*(?:Error|Exception|Exit|Interrupt)(?::|$)");
+                lines.iter().rev().find(|l| cause.is_match(l)).copied()
+            })
+            .flatten()
+    };
+    let holds = |marks: &[&str]| marks.iter().any(|m| text.contains(m));
+    // Test runners name what failed on lines of their own: pytest's summary and `E` lines, then
+    // go, cargo, vitest and jest.
+    holds(&["::"])
+        .then(|| find(re!(r"^(?:FAILED|ERROR) \S+::")))
+        .flatten()
+        .or_else(|| {
+            holds(&["E "])
+                .then(|| {
+                    find(re!(
+                        r"^E\s+(?:[A-Za-z0-9_.]*(?:Error|Exception|Exit|Interrupt|Warning)(?-u:\b)|Failed:|fixture )"
+                    ))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            holds(&["FAIL", "●"])
+                .then(|| find(re!(r"^(?:--- FAIL: |test .+ \.\.\. FAILED$|FAIL +\S+ +> |● )")))
+                .flatten()
+        })
+        .or_else(raised)
+        .or_else(|| find(error_line))
+        .or_else(|| lines.iter().find(|l| error_line.is_match(l)).copied())
+        .or_else(|| find(re!(r"^E\s{2,}")))
+        .or_else(|| lines.first().copied())
+        .or_else(|| all.first())
         .cloned()
         .unwrap_or_default()
 }
 
-/// Reduces an error message to a stable fingerprint so the "same" error is recognised across
-/// retries even when paths, line numbers, ids or quoted values differ.
-pub fn fingerprint_error(text: &str) -> String {
-    let line = first_error_line(text);
-    let mut s = take_chars(&line, 600).to_lowercase();
+/// The first failing test a runner names (pytest, go, cargo, vitest, jest).
+fn failing_test(text: &str) -> Option<String> {
+    if !["FAIL", "::", "●", "___", "stdout ----"]
+        .iter()
+        .any(|mark| text.contains(mark))
+    {
+        return None;
+    }
+    let lines = error_lines(text);
+    let first = |re: &Re| lines.iter().find_map(|l| re.captures(l).map(|g| g[1].to_owned()));
+    let named = first(re!(r"^(?:FAILED|ERROR) (\S+::.+?)(?: - .*)?$"))
+        .or_else(|| first(re!(r"^(\S+::\S+) (?:FAILED|ERROR)(?-u:\b)")))
+        .or_else(|| first(re!(r"^test (.+?) \.\.\. FAILED$")))
+        .or_else(|| first(re!(r"^---- (\S+) stdout ----$")))
+        .or_else(|| first(re!(r"^FAIL +(\S+(?: +> +.+?)+)(?: +\d+ ?m?s)?$")));
+    if named.is_some() {
+        return named;
+    }
+    let go = re!(r"^--- FAIL: (\S+)");
+    if let Some(mut test) = first(go) {
+        // A parent is reported before the subtest that failed.
+        for line in &lines {
+            if let Some(g) = go.captures(line) {
+                if g[1].strip_prefix(test.as_str()).is_some_and(|sub| sub.starts_with('/')) {
+                    test = g[1].to_owned();
+                }
+            }
+        }
+        return Some(test);
+    }
+    // Jest names the file and the test on separate lines.
+    let jest = lines
+        .iter()
+        .any(|l| re!(r"^(?:FAIL |Tests: |Test Suites: )").is_match(l));
+    if jest {
+        let other = re!(r"^● (?:Console|Test suite failed to run|Validation|Deprecation)");
+        let test = lines
+            .iter()
+            .filter(|l| !other.is_match(l))
+            .find_map(|l| l.strip_prefix("● "));
+        if let Some(test) = test {
+            let file = first(re!(r"^FAIL +(\S+)")).unwrap_or_default();
+            return Some(format!("{file} {test}"));
+        }
+    }
+    // Pytest without its summary: the heading over the traceback.
+    first(re!(r"^_{3,} ((?:(?-u:\w)+\.)*test(?-u:\w)*(?:\[.*\])?) _{3,}$"))
+}
+
+/// Replaces the parts of an error line that differ between retries.
+pub fn normalize_error(line: &str) -> String {
+    let mut s = take_chars(line, 600).to_lowercase();
     for (pattern, replacement) in [
         (re!(r#""[^"]*"|'[^']*'|`[^`]*`"#), "<v>"),
         (re!(r"(?:[a-z]:)?[~.]?[\\/][^\s:,)]+"), "<path>"),
@@ -422,6 +979,28 @@ pub fn fingerprint_error(text: &str) -> String {
         s = pattern.replace_all(&s, replacement);
     }
     take_chars(s.trim(), 120).to_owned()
+}
+
+/// Reduces an error message to a stable fingerprint so the "same" error is recognised across
+/// retries even when paths, line numbers, ids or quoted values differ.
+pub fn fingerprint_error(text: &str) -> String {
+    let Some(test) = failing_test(text) else {
+        return normalize_error(&first_error_line(text));
+    };
+    // The test is what failed: two tests are two mistakes, whatever their assertions print. One word,
+    // so that two names which share words do not count as similar.
+    let test = re!(r" \(line \d+\)").replace_all(&test, "").to_lowercase();
+    let readable: String = test
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "_./-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("failed::{}_{}", fnv1a_hex(&test), last_chars(&readable, 80))
 }
 
 // ---------------------------------------------------------------- arguments
@@ -479,14 +1058,20 @@ pub fn strip_quotes(s: &str) -> String {
         ("‘", "’"),
     ];
     let mut s = s.trim();
+    // The length of `s` without closing punctuation. It is kept between rounds, because measuring it
+    // in each one takes quadratic time on a long run of quotes and dots.
+    let bare_len = |s: &str| s.trim_end_matches(['.', '!']).len();
+    let mut bare = bare_len(s);
     while let Some((open, close)) = PAIRS.iter().find(|(open, _)| s.starts_with(open)) {
         s = &s[open.len()..];
-        let unpunctuated = s.trim_end_matches(['.', '!']);
-        s = s
-            .strip_suffix(close)
-            .or_else(|| unpunctuated.strip_suffix(close))
-            .unwrap_or(s)
-            .trim();
+        bare = bare.saturating_sub(open.len());
+        if let Some(inner) = s.strip_suffix(close).or_else(|| s[..bare].strip_suffix(close)) {
+            s = inner.trim_end();
+            bare = bare_len(s);
+        }
+        let trimmed = s.trim_start();
+        bare = bare.saturating_sub(s.len() - trimmed.len());
+        s = trimmed;
     }
     s.to_owned()
 }

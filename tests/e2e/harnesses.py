@@ -333,6 +333,9 @@ def test(name, binary):
     }
     if agent.slash:
         checks["/reflector list was run by a hook"] = f"r1  {RULE}" in sent
+    # Reflector writes a rule from a fix only where the harness reports exit status 0.
+    proven = any(f.get("verified") for s in states for p in s.get("patterns", []) for f in p.get("fixes", []))
+    print("note: exit status 0 of the successful call was", "reported" if proven else "not reported")
     uninstalled = subprocess.run([str(binary), "uninstall", target], env=agent.env, capture_output=True, text=True,
                                  timeout=60)
     left = [p for p in agent.home.rglob("*reflector*") if p.suffix in (".json", ".js", ".ts", ".toml", ".md")

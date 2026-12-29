@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::{mistake_type_list, to_int, Command, Output};
 use crate::analytics;
 use crate::json::Field;
-use crate::memory::{forget_rule, load_memory, project_root};
+use crate::memory::{forget_rule, project_root, try_load_memory};
 use crate::packs::{self, detect_repo_stack, RULE_PACKS};
 use crate::selftest::selftest;
 use crate::state::{MemoryMode, MistakeType, Mode, Preflight, Store};
@@ -48,7 +48,7 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
                 "Project memory is off (global). Remembered rules are kept on disk but no longer loaded; delete them with /reflector forget all."
             })
         }
-        "memory" => list_memory(cmd),
+        "memory" => list_memory(cmd)?,
         "forget" => {
             let id = cmd.arg(0);
             if id.is_empty() {
@@ -98,10 +98,10 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
             _ => Output::usage("Usage: stale-guard <on|off>"),
         },
         "thrash" => thrash(cmd)?,
-        "audit" => audit(cmd),
-        "verify" => verify(cmd),
+        "audit" => audit(cmd)?,
+        "verify" => verify(cmd)?,
         "packs" => list_packs(cmd),
-        "analytics" => show_analytics(cmd),
+        "analytics" => show_analytics(cmd)?,
         "pack" if cmd.arg(0) == "install" && cmd.flags.memory => install_to_memory(cmd)?,
         _ => return Ok(None),
     };
@@ -160,16 +160,15 @@ fn doctor(cmd: &Command) -> Output {
     });
     let config = store.config_path();
     let stored = config.exists();
-    if stored
-        && fs::read(&config)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .is_none()
-    {
-        lines.push(format!(
-            "FAIL config is not valid JSON, so defaults are in use: {}",
+    match crate::state::read_if_present(&config) {
+        Err(e) => lines.push(format!(
+            "FAIL {e}. Hooks change nothing until the settings can be read."
+        )),
+        Ok(Some(raw)) if serde_json::from_slice::<Value>(&raw).is_err() => lines.push(format!(
+            "FAIL config is not valid JSON, so no rule is written and nothing is pruned until it is fixed: {}",
             config.display()
-        ));
+        )),
+        Ok(_) => {}
     }
     let cfg = store.load_config();
     let source = if stored {
@@ -248,9 +247,9 @@ fn thrash(cmd: &Command) -> io::Result<Output> {
     )))
 }
 
-fn list_memory(cmd: &Command) -> Output {
+fn list_memory(cmd: &Command) -> io::Result<Output> {
     let cwd = cmd.cwd();
-    let memory = load_memory(cmd.store, &cwd);
+    let memory = try_load_memory(cmd.store, &cwd)?;
     let on = cmd.store.load_config().memory == MemoryMode::Project;
     let mut lines = vec![format!(
         "Project memory: {} · project {} · {} rule{}",
@@ -284,14 +283,16 @@ fn list_memory(cmd: &Command) -> Output {
             .to_owned(),
         );
     }
-    Output::ok(lines.join("\n"))
+    Ok(Output::ok(lines.join("\n")))
 }
 
-fn audit(cmd: &Command) -> Output {
+fn audit(cmd: &Command) -> io::Result<Output> {
     let cwd = cmd.cwd();
     let state = cmd
         .resolve_session(&cwd, true)
-        .map(|id| cmd.store.load_state(&id, &cmd.meta(&id)));
+        .map(|id| cmd.store.try_load_state(&id, &cmd.meta(&id)))
+        .transpose()?;
+    try_load_memory(cmd.store, &cwd)?;
     let report = audit_workspace(cmd.store, &cwd, state.as_ref(), &cmd.store.load_config());
     if cmd.flags.json {
         let docs: serde_json::Map<String, Value> = report
@@ -307,12 +308,12 @@ fn audit(cmd: &Command) -> Output {
             .iter()
             .map(|c| json!({ "name": c.name, "status": if c.ok { "ok" } else { "warn" }, "detail": c.detail }))
             .collect();
-        return Output::ok(pretty(&json!({
+        return Ok(Output::ok(pretty(&json!({
             "root": report.root,
             "docs": docs,
             "memory": { "enabled": report.memory_enabled, "count": report.remembered, "struck": report.struck },
             "checks": checks,
-        })));
+        }))));
     }
     let mut lines = vec![format!("Reflector workspace audit ({}):", report.root)];
     lines.extend(
@@ -330,10 +331,11 @@ fn audit(cmd: &Command) -> Output {
         };
         lines.push(format!("  docs {}: {state}", doc.name));
     }
-    Output::ok(lines.join("\n"))
+    Ok(Output::ok(lines.join("\n")))
 }
 
-fn verify(cmd: &Command) -> Output {
+fn verify(cmd: &Command) -> io::Result<Output> {
+    try_load_memory(cmd.store, &cmd.cwd())?;
     let res = verify_workspace(cmd.store, &cmd.cwd());
     let errors = res.errors();
     let warnings = res.issues.len() - errors;
@@ -362,7 +364,7 @@ fn verify(cmd: &Command) -> Output {
             "warning_count": warnings,
             "issues": issues,
         }));
-        return Output { code, out };
+        return Ok(Output { code, out });
     }
     let mut lines = vec![
         format!(
@@ -388,10 +390,10 @@ fn verify(cmd: &Command) -> Output {
     if res.total == 0 {
         lines.push("  No rules found in CLAUDE.md, AGENTS.md, or Project Memory yet.".to_owned());
     }
-    Output {
+    Ok(Output {
         code,
         out: lines.join("\n"),
-    }
+    })
 }
 
 fn list_packs(cmd: &Command) -> Output {
@@ -476,7 +478,8 @@ pub(super) fn installed_message(selected: &[&packs::RulePack], result: &packs::I
     )
 }
 
-fn show_analytics(cmd: &Command) -> Output {
+fn show_analytics(cmd: &Command) -> io::Result<Output> {
+    try_load_memory(cmd.store, &cmd.cwd())?;
     let data = analytics::compute(cmd.store, &cmd.cwd());
     let t = &data.totals;
     if cmd.flags.json {
@@ -490,7 +493,7 @@ fn show_analytics(cmd: &Command) -> Output {
             .iter()
             .map(|c| json!({ "session_id": c.session_id, "rule_id": c.rule_id, "applied": c.applied, "text": c.text }))
             .collect();
-        return Output::ok(pretty(&json!({
+        return Ok(Output::ok(pretty(&json!({
             "root": data.root,
             "memory_enabled": cmd.store.load_config().memory == MemoryMode::Project,
             "totals": {
@@ -504,7 +507,7 @@ fn show_analytics(cmd: &Command) -> Output {
             "by_type": data.by_type,
             "hotspots": hotspots,
             "promotion_candidates": candidates,
-        })));
+        }))));
     }
     let effectiveness = t
         .effectiveness_rate()
@@ -554,5 +557,5 @@ fn show_analytics(cmd: &Command) -> Output {
                 .map(|c| format!("  [{}/{}] {}", c.session_id, c.rule_id, c.text)),
         );
     }
-    Output::ok(lines.join("\n"))
+    Ok(Output::ok(lines.join("\n")))
 }

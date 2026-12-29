@@ -1,8 +1,9 @@
 //! `reflector install <harness>`: wires Reflector into the harnesses that have no plugin system it
 //! can use. Each gets the hooks in its own configuration format, pointing at a copy of this binary
 //! in `~/.reflector/bin`. Existing settings are kept, and `uninstall` removes only Reflector's.
+//! Every change to a harness is worked out and checked first ([`plan`]), then made together.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,15 +12,27 @@ use serde_json::{json, Map, Value};
 
 use crate::harness;
 
-/// Harnesses that install plugins themselves.
-const NATIVE: &[(&str, &str)] = &[
+mod doc;
+mod edit;
+mod files;
+mod own;
+mod yaml;
+
+use doc::{Node, Style, BOM};
+use files::{Action, Edit, Record};
+use own::Kind;
+
+/// Harnesses that install plugins themselves: the name, how to add Reflector, how to remove it.
+const NATIVE: &[(&str, &str, &str)] = &[
     (
         "claude",
         "In Claude Code, run:\n  /plugin marketplace add kunalmalvi/reflector\n  /plugin install reflector@reflector",
+        "In Claude Code, run:\n  /plugin uninstall reflector@reflector",
     ),
     (
         "codex",
         "In a terminal, run:\n  codex plugin marketplace add kunalmalvi/reflector\n  codex plugin add reflector@reflector",
+        "In a terminal, run:\n  codex plugin remove reflector@reflector",
     ),
 ];
 
@@ -132,20 +145,30 @@ const TARGETS: &[Target] = &[
 
 /// Where things are on this machine. Read once, so tests can point it anywhere.
 pub struct Places {
+    /// Empty if the environment does not say.
     pub home: PathBuf,
     pub path: Vec<PathBuf>,
     pub windows: bool,
-    vars: Vec<(String, String)>,
+    vars: Vec<(String, OsString)>,
+}
+
+/// A relative directory in a configuration would mean another one wherever the harness is started.
+fn absolute(path: &OsStr) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
 impl Places {
     pub fn from_env() -> Places {
-        let vars: Vec<(String, String)> = std::env::vars().filter(|(_, v)| !v.is_empty()).collect();
+        // `vars` would panic on a value that is not UTF-8, wherever it is.
+        let vars: Vec<(String, OsString)> = std::env::vars_os()
+            .filter(|(_, v)| !v.is_empty())
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v)))
+            .collect();
         let home = vars
             .iter()
             .find(|(k, _)| k == if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|(_, v)| PathBuf::from(v))
-            .unwrap_or_else(std::env::temp_dir);
+            .map(|(_, v)| absolute(v))
+            .unwrap_or_default();
         let path = std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).collect())
             .unwrap_or_default();
@@ -167,11 +190,16 @@ impl Places {
     }
 
     fn var(&self, name: &str) -> Option<PathBuf> {
-        self.vars.iter().find(|(k, _)| k == name).map(|(_, v)| PathBuf::from(v))
+        self.vars.iter().find(|(k, _)| k == name).map(|(_, v)| absolute(v))
     }
 
     fn or_home(&self, var: &str, rest: &str) -> PathBuf {
         self.var(var).unwrap_or_else(|| self.home.join(rest))
+    }
+
+    /// Where `install` keeps the program and the record of what it created.
+    fn own_dir(&self) -> PathBuf {
+        self.or_home("REFLECTOR_HOME", ".reflector")
     }
 
     fn config_home(&self) -> PathBuf {
@@ -233,7 +261,6 @@ impl Places {
     }
 
     fn detected(&self, target: &Target) -> bool {
-        let shared = matches!(target.name, "antigravity" | "goose");
         let on_path = self.path.iter().any(|dir| {
             target.programs.iter().any(|program| {
                 dir.join(program).is_file()
@@ -243,13 +270,27 @@ impl Places {
                             .any(|e| dir.join(program).with_extension(e).is_file()))
             })
         });
-        on_path || (!shared && self.config_dir(target.name).is_dir())
+        on_path
+            || match target.name {
+                // Their directories are shared with others.
+                "antigravity" | "goose" => false,
+                // Antigravity's files are in Gemini's directory, so those alone say nothing of Gemini.
+                "gemini" => fs::read_dir(self.config_dir("gemini")).is_ok_and(|entries| {
+                    let names: Vec<OsString> = entries.flatten().map(|e| e.file_name()).collect();
+                    names.is_empty()
+                        || names.iter().any(|name| {
+                            let name = name.to_string_lossy();
+                            name != "config" && !name.starts_with("antigravity")
+                        })
+                }),
+                name => self.config_dir(name).is_dir(),
+            }
     }
 
     /// The copy of the binary that configurations point at.
     pub fn binary(&self) -> PathBuf {
         let name = if self.windows { "reflector.exe" } else { "reflector" };
-        self.or_home("REFLECTOR_HOME", ".reflector").join("bin").join(name)
+        self.own_dir().join("bin").join(name)
     }
 }
 
@@ -309,143 +350,37 @@ fn never_failing(places: &Places, binary: &Path, args: &str) -> io::Result<Strin
     Ok(format!("cmd /c \"{path} {args} & exit /b 0\""))
 }
 
-// ---------------------------------------------------------------- files
+// ---------------------------------------------------------------- what each harness gets
 
 /// What an install or uninstall does to one file.
 enum Change {
     /// A file that is Reflector's alone.
-    Own(PathBuf, String),
-    /// A settings file shared with the user; `edit` adds or removes Reflector's part.
+    Own(PathBuf, String, Kind),
+    /// A settings file shared with the user, and what Reflector adds to it.
     Shared(PathBuf, Value),
 }
 
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".reflector-tmp");
-    fs::write(&temp, text)?;
-    fs::rename(&temp, path)
+/// A command or skill that makes `/reflector` work.
+fn command_file(path: PathBuf, text: &str) -> Change {
+    Change::Own(path, own::marked(text), Kind::Command)
 }
 
-fn read_settings(path: &Path) -> io::Result<Value> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
-        Err(e) => return Err(e),
-    };
-    if text.trim().is_empty() {
-        return Ok(json!({}));
-    }
-    serde_json::from_str(&text)
-        .ok()
-        .filter(Value::is_object)
-        .ok_or_else(|| {
-            io::Error::other(format!(
-                "{} is not plain JSON (comments or a syntax error). It was left unchanged.",
-                path.display()
-            ))
-        })
+/// A file of hooks that holds nothing but Reflector's.
+fn hooks_file(path: PathBuf, hooks: &Value) -> Change {
+    Change::Own(path, pretty(hooks), Kind::Hooks)
 }
 
-fn is_ours(entry: &Value) -> bool {
-    let text = entry.to_string();
-    text.contains("reflector") && text.contains("hook") && text.contains("--platform")
-}
-
-fn settings_are_ours(settings: &Value) -> bool {
-    settings
-        .get("hooks")
-        .and_then(Value::as_object)
-        .is_some_and(|events| events.values().filter_map(Value::as_array).flatten().any(is_ours))
-}
-
-/// Removes Reflector's entries from `{event: [entry, ...]}` and drops what that leaves empty.
-fn strip_hooks(events: &mut Map<String, Value>) {
-    for entries in events.values_mut() {
-        if let Some(list) = entries.as_array_mut() {
-            list.retain(|entry| !is_ours(entry));
-        }
-    }
-    events.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
-}
-
-/// Adds `addition` (`{"hooks": {event: [...]}}`) to the settings, replacing an earlier install.
-/// An empty addition removes it.
-fn merge(settings: &mut Value, addition: &Value) {
-    let Some(root) = settings.as_object_mut() else {
-        return;
-    };
-    let mut events = root
-        .get("hooks")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    strip_hooks(&mut events);
-    for (event, entries) in addition.get("hooks").and_then(Value::as_object).into_iter().flatten() {
-        let list = events.entry(event.clone()).or_insert_with(|| json!([]));
-        if let (Some(list), Some(entries)) = (list.as_array_mut(), entries.as_array()) {
-            list.extend(entries.iter().cloned());
-        }
-    }
-    if events.is_empty() {
-        root.remove("hooks");
-    } else {
-        root.insert("hooks".to_owned(), Value::Object(events));
-    }
+/// A plugin, with the harness name and binary path filled in.
+fn plugin_file(path: PathBuf, source: &str, name: &str, binary: &Path) -> Change {
+    let text = source
+        .replace("__REFLECTOR_BINARY__", &json!(binary.to_string_lossy()).to_string())
+        .replace("__REFLECTOR_PLATFORM__", &json!(name).to_string());
+    Change::Own(path, text, Kind::Plugin)
 }
 
 fn pretty(value: &Value) -> String {
     format!("{}\n", serde_json::to_string_pretty(value).unwrap_or_default())
 }
-
-fn apply(change: &Change, install: bool) -> io::Result<String> {
-    match change {
-        Change::Own(path, text) => {
-            if install {
-                write_atomically(path, text)?;
-            } else if let Err(e) = fs::remove_file(path) {
-                if e.kind() != io::ErrorKind::NotFound {
-                    return Err(e);
-                }
-            } else {
-                // Folders that were only Reflector's go too; `remove_dir` leaves any that hold more.
-                let mine = |dir: &&Path| {
-                    dir.file_name()
-                        .is_some_and(|name| name == "reflector" || name == "hooks")
-                };
-                for dir in path.ancestors().skip(1).take_while(mine) {
-                    if fs::remove_dir(dir).is_err() {
-                        break;
-                    }
-                }
-            }
-            Ok(path.display().to_string())
-        }
-        Change::Shared(path, addition) => {
-            if !install && !path.exists() {
-                return Ok(path.display().to_string());
-            }
-            let mut settings = read_settings(path)?;
-            let before = settings.clone();
-            let empty = json!({});
-            merge(&mut settings, if install { addition } else { &empty });
-            if settings != before {
-                let mut backup = path.as_os_str().to_owned();
-                backup.push(".reflector-backup");
-                // What the user had before Reflector first touched it.
-                if install && path.exists() && !Path::new(&backup).exists() && !settings_are_ours(&before) {
-                    fs::copy(path, backup)?;
-                }
-                write_atomically(path, &pretty(&settings))?;
-            }
-            Ok(path.display().to_string())
-        }
-    }
-}
-
-// ---------------------------------------------------------------- per harness
 
 /// The hooks of a harness that uses the `{event: [{hooks: [{type, command}]}]}` layout.
 fn nested(
@@ -499,9 +434,9 @@ const ABOUT: &str = "Show or manage the rules Reflector learned";
 /// A skill that makes `/reflector` work, whether or not the prompt hook has seen the command.
 fn skill(places: &Places, skills: PathBuf, shell: Shell, binary: &Path) -> io::Result<Change> {
     let program = command(places, shell, binary, "<instruction>")?;
-    Ok(Change::Own(
+    Ok(command_file(
         skills.join("reflector").join("SKILL.md"),
-        format!(
+        &format!(
             "---\nname: reflector\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with your shell tool, with `status` for an empty instruction, and show the output:\n\n{program}\n"
         ),
     ))
@@ -526,9 +461,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                     dir.join("settings.json"),
                     nested(places, Shell::Pwsh, binary, name, &events, 10_000)?,
                 ),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.toml"),
-                    format!("description = \"{ABOUT}\"\nprompt = \"/reflector {{{{args}}}}\"\n"),
+                    &format!("description = \"{ABOUT}\"\nprompt = \"/reflector {{{{args}}}}\"\n"),
                 ),
             ]
         }
@@ -557,17 +492,17 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 });
                 hooks.insert((*event).to_owned(), json!([entry]));
             }
-            vec![Change::Own(
+            vec![hooks_file(
                 dir.join("hooks").join("reflector.json"),
-                pretty(&json!({ "version": 1, "hooks": hooks })),
+                &json!({ "version": 1, "hooks": hooks }),
             )]
         }
         "qwen" => vec![
             // Qwen starts the program itself when given `args`, so Windows quoting cannot get in the way.
             Change::Shared(dir.join("settings.json"), direct(binary, name, CLAUDE_EVENTS, 10)),
-            Change::Own(
+            command_file(
                 dir.join("commands").join("reflector.md"),
-                format!("---\ndescription: {ABOUT}\n---\n/reflector {{{{args}}}}\n"),
+                &format!("---\ndescription: {ABOUT}\n---\n/reflector {{{{args}}}}\n"),
             ),
         ],
         "junie" => {
@@ -581,9 +516,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                     dir.join("config.json"),
                     nested(places, Shell::Cmd, binary, name, &events, 10)?,
                 ),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("---\ndescription: {ABOUT}\n---\n/reflector $ARGUMENTS\n"),
+                    &format!("---\ndescription: {ABOUT}\n---\n/reflector $ARGUMENTS\n"),
                 ),
             ]
         }
@@ -598,10 +533,11 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 Change::Own(
                     plugin.join("plugin.json"),
                     pretty(&json!({ "name": "reflector", "version": crate::VERSION, "description": ABOUT })),
+                    Kind::Manifest,
                 ),
-                Change::Own(
+                hooks_file(
                     plugin.join("hooks").join("hooks.json"),
-                    pretty(&nested(places, Shell::Posix, binary, name, &events, 10)?),
+                    &nested(places, Shell::Posix, binary, name, &events, 10)?,
                 ),
             ]
         }
@@ -624,9 +560,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             let cli = command(places, Shell::Posix, binary, "$ARGS")?;
             vec![
                 Change::Shared(dir.join("crush.json"), json!({ "hooks": hooks })),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("Run this with the bash tool and show its output exactly, with no other commentary. Replace an empty argument with `status`:\n\n{cli}\n"),
+                    &format!("Run this with the bash tool and show its output exactly, with no other commentary. Replace an empty argument with `status`:\n\n{cli}\n"),
                 ),
             ]
         }
@@ -639,14 +575,14 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 .collect();
             // Grok runs hooks in PowerShell on Windows, unless GROK_SHELL says otherwise.
             vec![
-                Change::Own(
+                hooks_file(
                     dir.join("hooks").join("reflector.json"),
-                    pretty(&nested(places, Shell::Pwsh, binary, name, &events, 10)?),
+                    &nested(places, Shell::Pwsh, binary, name, &events, 10)?,
                 ),
                 // Grok rejects a slash command it does not know.
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("---\ndescription: {ABOUT}\n---\n/reflector $ARGUMENTS\n"),
+                    &format!("---\ndescription: {ABOUT}\n---\n/reflector $ARGUMENTS\n"),
                 ),
             ]
         }
@@ -667,41 +603,36 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             vec![Change::Shared(dir.join("hooks.json"), json!({ "hooks": hooks }))]
         }
         "hermes" => {
-            let mut block = String::from("hooks:\n");
-            for (event, hook) in [
-                ("on_session_start", "session-start"),
-                ("pre_llm_call", "user-prompt"),
-                ("pre_tool_call", "pre-tool"),
-                ("post_tool_call", "post-tool"),
-                ("pre_verify", "stop"),
-                ("post_llm_call", "stop"),
-            ] {
-                // Hermes splits the command itself and starts it without a shell. A JSON string is
-                // also a YAML one.
-                let command = json!(run(Shell::Cmd, hook)?);
-                block.push_str(&format!("  {event}:\n    - command: {command}\n      timeout: 10\n"));
-            }
+            let block = yaml::hermes_block(|hook| run(Shell::Cmd, hook))?;
             let program = command(places, Shell::Cmd, binary, "<instruction>")?;
             vec![
                 // Hermes rejects a slash command it does not know; a skill makes one.
-                Change::Own(
+                command_file(
                     dir.join("skills").join("reflector").join("SKILL.md"),
-                    format!(
+                    &format!(
                         "---\nname: reflector\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with the terminal tool, with `status` for an empty instruction, and show the output:\n\n{program}\n"
                     ),
-                ),Change::Shared(dir.join("config.yaml"), Value::String(block))]
+                ),
+                Change::Shared(dir.join("config.yaml"), Value::String(block)),
+            ]
         }
-        "opencode" => vec![Change::Own(
+        "opencode" => vec![plugin_file(
             dir.join("plugins").join("reflector.js"),
-            plugin(include_str!("../plugins/opencode.js"), name, binary),
+            include_str!("../plugins/opencode.js"),
+            name,
+            binary,
         )],
-        "kilo" => vec![Change::Own(
+        "kilo" => vec![plugin_file(
             dir.join("plugin").join("reflector.js"),
-            plugin(include_str!("../plugins/opencode.js"), name, binary),
+            include_str!("../plugins/opencode.js"),
+            name,
+            binary,
         )],
-        "pi" => vec![Change::Own(
+        "pi" => vec![plugin_file(
             dir.join("extensions").join("reflector.js"),
-            plugin(include_str!("../plugins/pi.js"), name, binary),
+            include_str!("../plugins/pi.js"),
+            name,
+            binary,
         )],
         "openclaw" => {
             let plugin_dir = dir.join("extensions").join("reflector");
@@ -709,17 +640,21 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 .var("OPENCLAW_CONFIG_PATH")
                 .unwrap_or_else(|| dir.join("openclaw.json"));
             vec![
-                Change::Own(
+                plugin_file(
                     plugin_dir.join("index.js"),
-                    plugin(include_str!("../plugins/openclaw/index.js"), name, binary),
+                    include_str!("../plugins/openclaw/index.js"),
+                    name,
+                    binary,
                 ),
                 Change::Own(
                     plugin_dir.join("openclaw.plugin.json"),
                     include_str!("../plugins/openclaw/openclaw.plugin.json").to_owned(),
+                    Kind::Manifest,
                 ),
                 Change::Own(
                     plugin_dir.join("package.json"),
                     include_str!("../plugins/openclaw/package.json").to_owned(),
+                    Kind::Manifest,
                 ),
                 Change::Shared(
                     config,
@@ -727,17 +662,17 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                 ),
             ]
         }
-        "cline" => vec![Change::Own(
+        "cline" => vec![plugin_file(
             dir.join("plugins").join("reflector.js"),
-            plugin(include_str!("../plugins/cline.js"), name, binary),
+            include_str!("../plugins/cline.js"),
+            name,
+            binary,
         )],
         "deepseek" => {
             let file = dir.join("plugins").join("reflector.mjs");
-            // A YAML single-quoted string takes every character but the quote, which is doubled.
-            let quoted = file.to_string_lossy().replace('\'', "''");
-            let patch = format!("- insert:\n    - id: reflector\n      name: '{quoted}'\n");
+            let patch = yaml::deepseek_block(&file.to_string_lossy());
             vec![
-                Change::Own(file, plugin(include_str!("../plugins/deepseek.mjs"), name, binary)),
+                plugin_file(file, include_str!("../plugins/deepseek.mjs"), name, binary),
                 Change::Shared(dir.join("cordis.patch.yml"), Value::String(patch)),
             ]
         }
@@ -761,9 +696,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             let cli = command(places, Shell::Pwsh, binary, "<arguments>")?;
             vec![
                 Change::Shared(dir.join("hooks.json"), json!({ "version": 1, "hooks": hooks })),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("Run this with your terminal tool and show its output in a code block, with no other commentary. The words after `/reflector` are the arguments; use `status` when there are none.\n\n{cli}\n"),
+                    &format!("Run this with your terminal tool and show its output in a code block, with no other commentary. The words after `/reflector` are the arguments; use `status` when there are none.\n\n{cli}\n"),
                 ),
             ]
         }
@@ -803,9 +738,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             })
             .collect::<io::Result<Vec<Value>>>()?;
             vec![
-                Change::Own(
+                hooks_file(
                     dir.join("hooks").join("reflector.json"),
-                    pretty(&json!({ "version": "v1", "hooks": hooks })),
+                    &json!({ "version": "v1", "hooks": hooks }),
                 ),
                 skill(places, dir.join("skills"), Shell::Pwsh, binary)?,
             ]
@@ -826,16 +761,18 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
             let cli = command(places, Shell::Pwsh, binary, "$ARGUMENTS")?;
             vec![
                 Change::Shared(dir.join("settings.json"), settings),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("---\ndescription: {ABOUT}\n---\nRun this with your shell tool and show its output in a code block, with no other commentary. Use `status` when there are no arguments.\n\n{cli}\n"),
+                    &format!("---\ndescription: {ABOUT}\n---\nRun this with your shell tool and show its output in a code block, with no other commentary. Use `status` when there are no arguments.\n\n{cli}\n"),
                 ),
             ]
         }
         "amp" => vec![
-            Change::Own(
+            plugin_file(
                 dir.join("plugins").join("reflector.ts"),
-                plugin(include_str!("../plugins/amp.ts"), name, binary),
+                include_str!("../plugins/amp.ts"),
+                name,
+                binary,
             ),
             // Where Amp reads a user's skills.
             skill(
@@ -857,9 +794,9 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
                     dir.join("settings.json"),
                     nested(places, Shell::Cmd, binary, name, &events, 10)?,
                 ),
-                Change::Own(
+                command_file(
                     dir.join("commands").join("reflector.md"),
-                    format!("---\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with your shell tool, with `status` when there are no arguments, and show the output:\n\n{cli}\n"),
+                    &format!("---\ndescription: {ABOUT}\n---\nReflector's hook has normally run the command already. If your context has a `[Reflector]` message with its output, show that output in a code block and stop. Otherwise run this with your shell tool, with `status` when there are no arguments, and show the output:\n\n{cli}\n"),
                 ),
             ]
         }
@@ -867,287 +804,273 @@ fn changes(places: &Places, name: &str, binary: &Path) -> io::Result<Vec<Change>
     })
 }
 
-/// A plugin's source with the harness name and binary path filled in.
-fn plugin(source: &str, name: &str, binary: &Path) -> String {
-    source
-        .replace("__REFLECTOR_BINARY__", &json!(binary.to_string_lossy()).to_string())
-        .replace("__REFLECTOR_PLATFORM__", &json!(name).to_string())
-}
+// ---------------------------------------------------------------- planning
 
-/// OpenHands reads either `{"hooks": {...}}` or the events at the top level. A wrapper added to a
-/// file of the second kind would hide the user's own hooks, so that kind is edited in place.
-fn apply_openhands(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, addition) = change else {
-        return apply(change, install);
-    };
-    let before = read_settings(path)?;
-    let flat = before
-        .as_object()
-        .is_some_and(|root| !root.is_empty() && !root.contains_key("hooks"));
-    if !flat {
-        return apply(change, install);
-    }
-    edit_flat(path, addition, install, "openhands")
-}
-
-/// Adds or removes Reflector's entries in a file that has the events at its top level.
-fn edit_flat(path: &Path, addition: &Value, install: bool, name: &str) -> io::Result<String> {
-    let before = read_settings(path)?;
-    let mut settings = before.clone();
-    if let Some(events) = settings.as_object_mut() {
-        strip_hooks(events);
-        let added = addition.get("hooks").and_then(Value::as_object);
-        for (event, entries) in added.into_iter().flatten().filter(|_| install) {
-            // The file may spell an event `pre_tool_use`; having both spellings is an error.
-            let snake = snake_case(event);
-            let key = if events.contains_key(&snake) {
-                snake
-            } else {
-                event.clone()
-            };
-            let list = events.entry(key).or_insert_with(|| json!([]));
-            if let (Some(list), Some(entries)) = (list.as_array_mut(), entries.as_array()) {
-                list.extend(entries.iter().cloned());
-            }
-        }
-    }
-    if settings != before {
-        let mut backup = path.as_os_str().to_owned();
-        backup.push(".reflector-backup");
-        if install && !Path::new(&backup).exists() && !before.to_string().contains(&format!("--platform {name}")) {
-            fs::copy(path, backup)?;
-        }
-        write_atomically(path, &pretty(&settings))?;
-    }
-    Ok(path.display().to_string())
-}
-
-fn snake_case(event: &str) -> String {
-    let mut snake = String::new();
-    for c in event.chars() {
-        if c.is_ascii_uppercase() && !snake.is_empty() {
-            snake.push('_');
-        }
-        snake.push(c.to_ascii_lowercase());
-    }
-    snake
-}
-
-/// Cursor's file also states a version. An empty list of hooks is kept rather than none.
-fn apply_cursor(change: &Change, install: bool) -> io::Result<String> {
-    let done = apply(change, install)?;
-    let Change::Shared(path, _) = change else {
-        return Ok(done);
-    };
-    if path.exists() {
-        let mut settings = read_settings(path)?;
-        let before = settings.clone();
-        if let Some(root) = settings.as_object_mut() {
-            root.entry("version").or_insert_with(|| json!(1));
-            root.entry("hooks").or_insert_with(|| json!({}));
-        }
-        if settings != before {
-            write_atomically(path, &pretty(&settings))?;
-        }
-    }
-    Ok(done)
-}
-
-/// Droid ignores the hooks in `settings.json` once there is a `hooks.json`. Reflector never creates
-/// that file, so as not to hide the user's hooks, and joins it where it exists.
-fn apply_droid(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, addition) = change else {
-        return apply(change, install);
-    };
-    let hooks_file = path.with_file_name("hooks.json");
-    if !hooks_file.exists() {
-        return apply(change, install);
-    }
-    // An earlier install may be in `settings.json`.
-    if fs::read_to_string(path).is_ok_and(|text| text.contains("--platform droid")) {
-        apply(change, false)?;
-    }
-    if read_settings(&hooks_file)?.get("hooks").is_some() {
-        apply(&Change::Shared(hooks_file, addition.clone()), install)
+/// Adds or removes Reflector's part of the JSON in `text`. Returns the new text, and a remark for the
+/// user.
+fn edit_json(
+    text: &str,
+    install: bool,
+    name: &str,
+    change: impl FnOnce(&mut Node) -> Result<Option<String>, String>,
+) -> Result<(String, Option<String>), String> {
+    let body = text.strip_prefix(BOM).unwrap_or(text);
+    let parsed = if body.trim().is_empty() {
+        Some(Node::Object(Vec::new()))
     } else {
-        edit_flat(&hooks_file, addition, install, "droid")
+        Node::parse(body).filter(|doc| doc.members().is_some())
+    };
+    let Some(mut doc) = parsed else {
+        if install {
+            return Err("It is not plain JSON (comments or a syntax error)".to_owned());
+        }
+        // There is nothing to remove from a file that does not mention Reflector. OpenClaw's entry
+        // is a name; everywhere else it is a command.
+        if !text.contains("reflector") || (name != "openclaw" && !text.contains("--platform")) {
+            return Ok((text.to_owned(), None));
+        }
+        return Err(
+            "It is not plain JSON (comments or a syntax error). Remove Reflector's entries by hand and run this again"
+                .to_owned(),
+        );
+    };
+    let before = doc.clone();
+    let mut remark = change(&mut doc)?;
+    let after = if doc == before {
+        text.to_owned()
+    } else {
+        Style::of(text).render(&doc)
+    };
+    if !install && runs_reflector(&after, name) {
+        remark = Some("it still runs Reflector in a way `install` did not write; remove that by hand".to_owned());
     }
+    Ok((after, remark))
 }
 
-const YAML_BEGIN: &str = "# >>> reflector: added by `reflector install hermes`";
-const YAML_END: &str = "# <<< reflector";
-
-/// Hermes keeps its hooks in `config.yaml`. Reflector adds a marked block and never rewrites the
-/// rest; a file that already has hooks is left alone.
-fn apply_hermes(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, Value::String(block)) = change else {
-        return apply(change, install);
-    };
-    let before = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e),
-    };
-    let mut kept = String::new();
-    let mut inside = false;
-    for line in before.split_inclusive('\n') {
-        match line.trim_end() {
-            YAML_BEGIN => inside = true,
-            YAML_END if inside => inside = false,
-            // `hooks: {}` is the empty default; a second `hooks:` key would break the file.
-            "hooks: {}" if install && !inside => {}
-            _ if !inside => kept.push_str(line),
-            _ => {}
-        }
-    }
-    let ours_left = kept.contains("--platform hermes");
-    let other_hooks = kept.lines().any(|line| line.starts_with("hooks:"));
-    if inside || (install && other_hooks) || (!install && ours_left) {
-        return Err(io::Error::other(format!(
-            "{} was left unchanged. {}:\n\n{block}",
-            path.display(),
-            if install {
-                "It already has a `hooks:` section; add these events to it"
-            } else {
-                "Remove Reflector's commands from its `hooks:` section; they are"
+/// The new content of the shared file at `path`.
+fn edited(
+    name: &str,
+    path: &Path,
+    text: &str,
+    addition: &Value,
+    install: bool,
+) -> Result<(String, Option<String>), String> {
+    let block = addition.as_str().unwrap_or_default();
+    match name {
+        "hermes" => yaml::edit(yaml::Kind::Hermes, text, block, install).map(|after| (after, None)),
+        "deepseek" => yaml::edit(yaml::Kind::DeepSeek, text, block, install).map(|after| (after, None)),
+        _ => edit_json(text, install, name, |root| {
+            // OpenHands, and Droid in `hooks.json`, read the events at the top level too. A wrapper
+            // added to such a file would hide the user's own hooks.
+            let flat = root.get("hooks").is_none()
+                && match name {
+                    "openhands" => root.members().is_some_and(|m| !m.is_empty()),
+                    "droid" => path.file_name().is_some_and(|file| file == "hooks.json"),
+                    _ => false,
+                };
+            match name {
+                "openclaw" => return edit::openclaw(root, addition, install),
+                "antigravity" => edit::antigravity(root, addition, install),
+                "cursor" => edit::cursor(root, addition, install),
+                _ if flat => edit::flat_hooks(root, addition, install, name),
+                _ => edit::hooks(root, addition, install, name),
             }
-        )));
+            .map(|()| None)
+        }),
     }
-    if install {
-        if !kept.is_empty() && !kept.ends_with('\n') {
-            kept.push('\n');
-        }
-        kept.push_str(&format!("{YAML_BEGIN}\n{block}{YAML_END}\n"));
-    }
-    if kept != before && (install || path.exists()) {
-        write_atomically(path, &kept)?;
-    }
-    Ok(path.display().to_string())
 }
 
-/// OpenClaw's settings name the plugins that may run. Reflector adds its own entry, and joins the
-/// allow list only if the user already keeps one, since creating it would restrict other plugins.
-fn apply_openclaw(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, entry) = change else {
-        return apply(change, install);
-    };
-    if !install && !path.exists() {
-        return Ok(path.display().to_string());
+/// Whether a shared file with this content holds nothing.
+fn blank(name: &str, text: &str) -> bool {
+    if yaml::blank(text) {
+        return true;
     }
-    let before = read_settings(path)?;
-    let mut settings = before.clone();
-    let Some(root) = settings.as_object_mut() else {
-        return Ok(path.display().to_string());
-    };
-    let plugins = root.entry("plugins").or_insert_with(|| json!({}));
-    let Some(plugins) = plugins.as_object_mut() else {
-        return Err(io::Error::other(format!(
-            "{}: `plugins` is not an object",
-            path.display()
-        )));
-    };
-    if let Some(entries) = plugins.entry("entries").or_insert_with(|| json!({})).as_object_mut() {
+    Node::parse(text.trim_start_matches(BOM)).is_some_and(|doc| {
+        doc.members().is_some_and(|members| {
+            members.iter().all(|m| {
+                name == "cursor"
+                    && (m.key == "version" || (m.key == "hooks" && m.value.members().is_some_and(Vec::is_empty)))
+            })
+        })
+    })
+}
+
+/// Whether a file that is not as `install` left it still runs Reflector.
+fn runs_reflector(text: &str, name: &str) -> bool {
+    Node::parse(text.trim_start_matches(BOM)).is_some_and(|doc| own::contains_hook(&doc, name))
+        || text.contains(&format!("const PLATFORM = \"{name}\""))
+        // The program itself being run, not a path that has the word in it.
+        || text.lines().any(|line| {
+            let marker = format!("--platform {name}");
+            line.split_once(&marker).is_some_and(|(before, _)| {
+                re!(r#"(?i)(?:^|[/\\"' \t])reflector(?:\.exe)?\\*["']?[ \t]+hook[ \t]+[a-z-]+[ \t]+$"#).is_match(before)
+            })
+        })
+}
+
+/// Whether a shared file already has something of Reflector's.
+fn holds_reflector(name: &str, text: &str) -> bool {
+    match name {
+        "hermes" => yaml::mentions(yaml::Kind::Hermes, text),
+        "deepseek" => yaml::marked(yaml::Kind::DeepSeek, text),
+        "openclaw" => Node::parse(text.trim_start_matches(BOM)).is_some_and(|doc| edit::openclaw_entry(&doc)),
+        _ => runs_reflector(text, name),
+    }
+}
+
+/// What installing or uninstalling one harness will do.
+#[derive(Default)]
+struct Plan {
+    actions: Vec<Action>,
+    /// The files that get, or hold, something of Reflector's.
+    files: Vec<PathBuf>,
+    /// Every file looked at, to tidy the directories above them.
+    seen: Vec<PathBuf>,
+    notes: Vec<String>,
+}
+
+impl Plan {
+    /// A file that is Reflector's alone. Returns whether a file the harness needs is the user's.
+    fn own(&mut self, path: &Path, expected: &str, kind: Kind, name: &str, install: bool) -> io::Result<bool> {
+        self.seen.push(path.to_path_buf());
+        let found = match fs::read(path) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        };
+        let ours = found.as_deref().map(|found| own::owns(found, expected, kind, name));
+        if ours == Some(false) {
+            let shown = path.display();
+            if kind.essential() && install {
+                return Err(io::Error::other(format!(
+                    "{shown} is not Reflector's, or was changed since Reflector wrote it. It was left unchanged and nothing was installed. Move it elsewhere and run this again."
+                )));
+            }
+            if kind.essential() && found.is_some_and(|found| runs_reflector(&found, name)) {
+                return Err(io::Error::other(format!(
+                    "{shown} was changed since Reflector wrote it and still runs it. Nothing was removed. Move your changes elsewhere, delete the file and run this again."
+                )));
+            }
+            self.notes.push(format!("left {shown} alone: it is not Reflector's"));
+            return Ok(kind.essential());
+        }
         if install {
-            entries.insert("reflector".to_owned(), entry.clone());
+            self.files.push(path.to_path_buf());
+            if found.as_deref() != Some(expected) {
+                self.actions.push(Action {
+                    path: path.to_path_buf(),
+                    shared: false,
+                    edit: Edit::Write {
+                        text: expected.to_owned(),
+                        backup: false,
+                    },
+                });
+            }
+        } else if found.is_some() {
+            self.files.push(path.to_path_buf());
+            self.actions.push(Action {
+                path: path.to_path_buf(),
+                shared: false,
+                edit: Edit::Remove,
+            });
+        }
+        Ok(false)
+    }
+
+    /// A settings file shared with the user.
+    fn shared(&mut self, name: &str, path: &Path, addition: &Value, install: bool, record: &Record) -> io::Result<()> {
+        self.seen.push(path.to_path_buf());
+        let before = files::read(path)?;
+        if !install && before.is_none() {
+            return Ok(());
+        }
+        let text = before.as_deref().unwrap_or_default();
+        let (after, remark) = edited(name, path, text, addition, install)
+            .map_err(|why| io::Error::other(format!("{} was left unchanged. {why}", path.display())))?;
+        if let Some(remark) = remark {
+            self.notes.push(format!("{}: {remark}", path.display()));
+        }
+        if before.is_some() && after == text {
+            if install {
+                self.files.push(path.to_path_buf());
+            }
+            return Ok(());
+        }
+        // A link is the user's doing, so the file behind it stays.
+        let link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+        // DeepSeek Harness would read an empty file as no list at all, so none is left behind.
+        let remove = !install && !link && blank(name, &after) && (name == "deepseek" || record.has_file(path));
+        let edit = if remove {
+            Edit::Remove
         } else {
-            entries.remove("reflector");
-        }
+            // Worth keeping a copy of, unless all there is in it is Reflector's.
+            let backup = !holds_reflector(name, text)
+                || edited(name, path, text, addition, false).map_or(true, |(rest, _)| !blank(name, &rest));
+            Edit::Write { text: after, backup }
+        };
+        self.files.push(path.to_path_buf());
+        self.actions.push(Action {
+            path: path.to_path_buf(),
+            shared: true,
+            edit,
+        });
+        Ok(())
     }
-    if let Some(allow) = plugins.get_mut("allow").and_then(Value::as_array_mut) {
-        let restricted = !allow.is_empty();
-        allow.retain(|name| name != "reflector");
-        if install && restricted {
-            allow.push(json!("reflector"));
-        }
-    }
-    if plugins
-        .get("entries")
-        .and_then(Value::as_object)
-        .is_some_and(Map::is_empty)
-    {
-        plugins.remove("entries");
-    }
-    if plugins.is_empty() {
-        root.remove("plugins");
-    }
-    if settings != before {
-        let mut backup = path.as_os_str().to_owned();
-        backup.push(".reflector-backup");
-        if install && path.exists() && !Path::new(&backup).exists() {
-            fs::copy(path, backup)?;
-        }
-        write_atomically(path, &pretty(&settings))?;
-    }
-    Ok(path.display().to_string())
 }
 
-/// DeepSeek Harness reads a YAML list of changes to its setup. Reflector appends a marked item, only
-/// to a file whose top level is such a list: a broken file would stop the harness from starting.
-fn apply_patch_list(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, Value::String(block)) = change else {
-        return apply(change, install);
+/// Works out every change for one harness and checks that it can be made. Nothing is written.
+fn plan(places: &Places, name: &str, install: bool, record: &Record) -> io::Result<Plan> {
+    // Removing needs no command, so a path that a shell would rewrite is no obstacle.
+    let binary = if install {
+        places.binary()
+    } else {
+        PathBuf::from("reflector")
     };
-    let before = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e),
-    };
-    let mut kept = String::new();
-    let mut inside = false;
-    for line in before.split_inclusive('\n') {
-        match line.trim_end() {
-            YAML_BEGIN => inside = true,
-            YAML_END if inside => inside = false,
-            _ if !inside => kept.push_str(line),
-            _ => {}
-        }
-    }
-    let list = kept
-        .lines()
-        .all(|line| line.trim().is_empty() || line.starts_with(['-', ' ', '\t', '#']));
-    if inside || (install && !list) {
+    if install && binary.to_str().is_none() {
         return Err(io::Error::other(format!(
-            "{} was left unchanged because it is not a plain list. Add this item to it:\n\n{block}",
-            path.display()
+            "{} is not UTF-8, which a configuration cannot hold. Set REFLECTOR_HOME to another directory.",
+            binary.display()
         )));
     }
-    if install {
-        if !kept.is_empty() && !kept.ends_with('\n') {
-            kept.push('\n');
-        }
-        kept.push_str(&format!("{YAML_BEGIN}\n{block}{YAML_END}\n"));
-    }
-    if kept != before && (install || path.exists()) {
-        // An empty file would be read as no list at all.
-        if kept.trim().is_empty() {
-            fs::remove_file(path)?;
-        } else {
-            write_atomically(path, &kept)?;
+    let changes = changes(places, name, &binary)?;
+    let mut plan = Plan::default();
+    let mut theirs = false;
+    for change in &changes {
+        if let Change::Own(path, text, kind) = change {
+            theirs |= plan.own(path, text, *kind, name, install)?;
         }
     }
-    Ok(path.display().to_string())
-}
-
-/// Antigravity's file is keyed by hook name, not by event.
-fn apply_named(change: &Change, install: bool) -> io::Result<String> {
-    let Change::Shared(path, addition) = change else {
-        return apply(change, install);
-    };
-    if !install && !path.exists() {
-        return Ok(path.display().to_string());
-    }
-    let mut settings = read_settings(path)?;
-    let before = settings.clone();
-    if let Some(root) = settings.as_object_mut() {
-        root.remove("reflector");
-        if install {
-            root.insert("reflector".to_owned(), addition["reflector"].clone());
+    for change in &changes {
+        let Change::Shared(path, addition) = change else {
+            continue;
+        };
+        match name {
+            // These settings may then be for a plugin of the user's, of the same name.
+            "openclaw" | "deepseek" if !install && theirs => {}
+            // With the plugin's files gone, only an entry that reads as `install` wrote it.
+            "openclaw"
+                if !install
+                    && plan.files.is_empty()
+                    && !files::read(path)?.is_some_and(|text| holds_reflector(name, &text)) => {}
+            // Droid ignores the hooks in `settings.json` once there is a `hooks.json`. Reflector never
+            // creates that file, so as not to hide the user's hooks, and joins it where it exists.
+            "droid" => {
+                let hooks = path.with_file_name("hooks.json");
+                let moved = hooks.exists();
+                plan.shared(name, path, addition, install && !moved, record)?;
+                if moved {
+                    plan.shared(name, &hooks, addition, install, record)?;
+                }
+            }
+            _ => plan.shared(name, path, addition, install, record)?,
         }
     }
-    if settings != before {
-        write_atomically(path, &pretty(&settings))?;
+    for action in &plan.actions {
+        files::check(action)?;
     }
-    Ok(path.display().to_string())
+    // Install: a plugin before the settings that name it. Uninstall: the settings first.
+    plan.actions.sort_by_key(|action| action.shared == install);
+    Ok(plan)
 }
 
 fn copy_binary(places: &Places, source: &Path) -> io::Result<PathBuf> {
@@ -1174,22 +1097,110 @@ fn copy_binary(places: &Places, source: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
+fn check_home(places: &Places) -> io::Result<()> {
+    if places.home.as_os_str().is_empty() {
+        let name = if places.windows { "USERPROFILE" } else { "HOME" };
+        return Err(io::Error::other(format!(
+            "{name} is not set, so there is no telling where the harnesses keep their settings. Nothing was changed."
+        )));
+    }
+    Ok(())
+}
+
+/// Carries out a plan, and keeps the record of what was created.
+fn apply(places: &Places, source: &Path, install: bool, plan: &Plan) -> io::Result<()> {
+    let record_path = places.own_dir().join("install.json");
+    let mut record = Record::load(&record_path);
+    let created: Vec<&Path> = plan
+        .actions
+        .iter()
+        .filter(|a| a.shared && !a.path.exists())
+        .map(|a| a.path.as_path())
+        .collect();
+    if install {
+        copy_binary(places, source).map_err(|e| io::Error::new(e.kind(), format!("copying the program: {e}")))?;
+    }
+    let made = files::execute(&plan.actions)?;
+    let text = |path: &Path| path.to_str().map(str::to_owned);
+    if install {
+        record.files.extend(created.into_iter().filter_map(text));
+        record.dirs.extend(made.iter().filter_map(|dir| text(dir)));
+    } else {
+        // Folders named after Reflector that held its files were its own, also from before there
+        // was a record; `remove_dir` leaves any that hold more.
+        let named = |dir: &Path| dir.file_name().is_some_and(|n| n == "reflector");
+        for action in plan.actions.iter().filter(|a| !a.shared) {
+            for dir in action.path.ancestors().skip(1) {
+                let ours = named(dir) || (dir.ends_with("hooks") && dir.parent().is_some_and(named));
+                if !ours || fs::remove_dir(dir).is_err() {
+                    break;
+                }
+            }
+        }
+        for path in &plan.seen {
+            if let Some(path) = text(path) {
+                record.files.remove(&path);
+            }
+            record.prune(path);
+        }
+    }
+    // Without the record an uninstall only leaves more behind, so failing to keep it is no failure.
+    let _ = record.save(&record_path);
+    Ok(())
+}
+
+/// Wires Reflector into one harness, or removes it: the files concerned, and remarks for the user.
+/// With `dry_run`, the files are described and left as they are.
+fn run(
+    places: &Places,
+    name: &str,
+    source: &Path,
+    install: bool,
+    dry_run: bool,
+) -> io::Result<(Vec<String>, Vec<String>)> {
+    check_home(places)?;
+    let record = Record::load(&places.own_dir().join("install.json"));
+    let plan = plan(places, name, install, &record)?;
+    let files = if dry_run {
+        let copy = install.then(|| format!("copy    this program to {}", places.binary().display()));
+        let changes = plan
+            .actions
+            .iter()
+            .map(|a| format!("{:<7} {}", a.verb(), a.path.display()));
+        copy.into_iter().chain(changes).collect()
+    } else {
+        apply(places, source, install, &plan)?;
+        plan.files.iter().map(|f| f.display().to_string()).collect()
+    };
+    Ok((files, plan.notes))
+}
+
+/// Wires Reflector into one harness, or removes it. `source` is the binary to copy.
+pub fn set_up(places: &Places, name: &str, source: &Path, install: bool) -> io::Result<Vec<String>> {
+    run(places, name, source, install, false).map(|(files, _)| files)
+}
+
 fn target(name: &str) -> Option<&'static Target> {
     TARGETS.iter().find(|t| t.name == name)
 }
 
+/// Whether anything of Reflector's is in the harness's files.
 fn installed(places: &Places, name: &str) -> bool {
-    changes(places, name, &places.binary()).is_ok_and(|changes| {
-        changes.iter().any(|change| match change {
-            Change::Own(path, _) => path.exists(),
-            // The flag and name are one string in a shell command, two in a list of arguments.
-            Change::Shared(path, _) => fs::read_to_string(path).is_ok_and(|text| {
-                let squeezed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-                text.contains("reflector")
-                    && (squeezed.contains(&format!("--platform{name}"))
-                        || squeezed.contains(&format!("--platform\",\"{name}\"")))
-            }),
-        })
+    let Ok(changes) = changes(places, name, Path::new("reflector")) else {
+        return false;
+    };
+    let read = |path: &Path| {
+        fs::read(path)
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    };
+    // For OpenClaw the plugin's files tell: the entry may be for a plugin of the user's.
+    let wired = |path: &Path| name != "openclaw" && read(path).is_some_and(|text| holds_reflector(name, &text));
+    changes.iter().any(|change| match change {
+        Change::Own(path, expected, kind) => read(path).is_some_and(|found| {
+            own::owns(&found, expected, *kind, name) || (kind.essential() && runs_reflector(&found, name))
+        }),
+        Change::Shared(path, _) => wired(path) || (name == "droid" && wired(&path.with_file_name("hooks.json"))),
     })
 }
 
@@ -1202,31 +1213,10 @@ pub fn hooks_installed(places: &Places, name: &str) -> bool {
         _ => &["hooks.json"],
     };
     let flag = format!("--platform {name}");
-    files
-        .iter()
-        .any(|file| fs::read_to_string(places.config_dir(name).join(file)).is_ok_and(|text| text.contains(&flag)))
-}
-
-/// Wires Reflector into one harness, or removes it. `source` is the binary to copy.
-pub fn set_up(places: &Places, name: &str, source: &Path, install: bool) -> io::Result<Vec<String>> {
-    let binary = if install {
-        copy_binary(places, source)?
-    } else {
-        places.binary()
-    };
-    changes(places, name, &binary)?
-        .iter()
-        .map(|change| match name {
-            "antigravity" => apply_named(change, install),
-            "openclaw" => apply_openclaw(change, install),
-            "deepseek" => apply_patch_list(change, install),
-            "openhands" => apply_openhands(change, install),
-            "hermes" => apply_hermes(change, install),
-            "cursor" => apply_cursor(change, install),
-            "droid" => apply_droid(change, install),
-            _ => apply(change, install),
-        })
-        .collect()
+    check_home(places).is_ok()
+        && files
+            .iter()
+            .any(|file| fs::read_to_string(places.config_dir(name).join(file)).is_ok_and(|text| text.contains(&flag)))
 }
 
 fn list(places: &Places) -> String {
@@ -1241,7 +1231,7 @@ fn list(places: &Places) -> String {
         };
         lines.push(format!("{:<13} {state:<14} {}", t.name, harness::get(t.name).title));
     }
-    for (name, _) in NATIVE {
+    for (name, ..) in NATIVE {
         lines.push(format!("{name:<13} {:<14} {}", "own plugins", harness::get(name).title));
     }
     lines.push("\nAdd Reflector with \"reflector install <harness>\", or to every harness found with \"reflector install all\".".to_owned());
@@ -1249,7 +1239,14 @@ fn list(places: &Places) -> String {
 }
 
 /// The `harnesses`, `install` and `uninstall` commands: (succeeded, what to print).
-pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]) -> (bool, String) {
+pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String], dry_run: bool) -> (bool, String) {
+    // A mistyped `--dry-run` must not turn a look into a change.
+    if let Some(option) = names.iter().find(|name| name.starts_with('-')) {
+        return (false, format!("Unknown option \"{option}\". Nothing was changed."));
+    }
+    if let Err(e) = check_home(places) {
+        return (false, e.to_string());
+    }
     if verb == "harnesses" || names.is_empty() {
         return (verb == "harnesses", list(places));
     }
@@ -1280,23 +1277,33 @@ pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]
     let mut lines = Vec::new();
     for name in wanted {
         let title = harness::get(name).title;
-        if let Some((_, how)) = NATIVE.iter().find(|(n, _)| *n == name) {
-            lines.push((*how).to_owned());
+        if let Some((_, add, remove)) = NATIVE.iter().find(|(n, ..)| *n == name) {
+            lines.push((*if install { add } else { remove }).to_owned());
         } else if target(name).is_none() {
             ok = false;
             lines.push(format!(
                 "Unknown harness \"{name}\". Run \"reflector harnesses\" for the list."
             ));
         } else {
-            match set_up(places, name, source, install) {
-                Ok(files) => {
-                    let done = if install { "Added to" } else { "Removed from" };
-                    lines.push(format!("{done} {title}:"));
-                    lines.extend(files.iter().map(|f| format!("  {f}")));
-                    if install && name == "hermes" {
+            match run(places, name, source, install, dry_run) {
+                Ok((files, notes)) => {
+                    let done = match (install, dry_run) {
+                        (true, false) => "Added to",
+                        (false, false) => "Removed from",
+                        (true, true) => "Would add to",
+                        (false, true) => "Would remove from",
+                    };
+                    if files.is_empty() {
+                        lines.push(format!("{title}: nothing of Reflector's to remove."));
+                    } else {
+                        lines.push(format!("{done} {title}:"));
+                        lines.extend(files.iter().map(|f| format!("  {f}")));
+                    }
+                    lines.extend(notes.iter().map(|note| format!("  Note: {note}")));
+                    if install && !dry_run && name == "hermes" {
                         lines.push("Hermes asks you to approve each command once. A run with no terminal needs --accept-hooks.".to_owned());
                     }
-                    if install && name == "kiro" {
+                    if install && !dry_run && name == "kiro" {
                         lines.push("Kiro CLI reads these hooks in V3 (--v3). Kiro IDE reads hooks only from a project: copy the .json file into its .kiro/hooks folder, unless you also run the CLI there.".to_owned());
                     }
                 }
@@ -1307,7 +1314,9 @@ pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]
             }
         }
     }
-    if ok && install {
+    if dry_run {
+        lines.push("Dry run: nothing was changed.".to_owned());
+    } else if ok && install {
         lines.push("Restart the harness to load Reflector.".to_owned());
     }
     (ok, lines.join("\n"))

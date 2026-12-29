@@ -3,12 +3,14 @@
 
 use std::sync::LazyLock;
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::state::{MistakeType, Source};
 use crate::text::{
-    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, one_line, redact, take_chars, tokenize, truncate,
-    unique, Re,
+    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_start,
+    take_chars, tokenize, truncate, unique, Re,
 };
 
 /// One detected mistake, before it is grouped into a pattern.
@@ -113,12 +115,189 @@ const WRAPPERS: &[&str] = &[
     "sudo", "env", "time", "timeout", "nice", "command", "exec", "xargs", "nohup", "stdbuf",
 ];
 
+/// How much of a command is read for its head and excerpts.
+const COMMAND_WINDOW: usize = 4_000;
+
+/// Whether a command head only looks at things, so that a non-zero status is an answer.
+pub fn only_reads(head: &str) -> bool {
+    let program = head.split(' ').next().unwrap_or("");
+    READ_ONLY.contains(&program) || re!(r"^git (log|diff|show|blame|grep)").is_match(head)
+}
+
 fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+fn is_shell_tool(tool: &str) -> bool {
+    re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool)
+}
+
+/// `command` as the shell reads its structure: each quoted or escaped part is a plain `q`, and
+/// comments are gone. `None` if a quote is left open.
+fn shell_skeleton(command: &str) -> Option<String> {
+    let mut out = String::with_capacity(command.len());
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // In `$'…'` a backslash escapes, the closing quote included.
+            '$' if chars.as_str().starts_with('\'') => {
+                chars.next();
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        '\\' => {
+                            chars.next();
+                        }
+                        _ => {}
+                    }
+                }
+                out.push('q');
+            }
+            '\\' => {
+                chars.next();
+                out.push('q');
+            }
+            '\'' => {
+                chars.by_ref().find(|&c| c == '\'')?;
+                out.push('q');
+            }
+            '"' => loop {
+                match chars.next()? {
+                    '"' => {
+                        out.push('q');
+                        break;
+                    }
+                    '\\' => {
+                        chars.next();
+                    }
+                    // Bash reads a quote inside `"${…}"` in ways not worth following.
+                    '$' if chars.as_str().starts_with('{') => {
+                        if chars.as_str().split('}').next()?.contains(['\'', '"']) {
+                            return None;
+                        }
+                    }
+                    _ => {}
+                }
+            },
+            // A comment starts a word; `${#name}` and `a#b` do not.
+            '#' if out.chars().next_back().is_none_or(|p| " \t\n;&|(".contains(p)) => {
+                if chars.by_ref().any(|c| c == '\n') {
+                    out.push('\n');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// Whether the exit status of `command` is that of everything it ran. A pipe, `;`, `||`, `&` or a
+/// new line lets an earlier failure pass unseen; `&&` does not.
+pub fn own_status(command: &str) -> bool {
+    let Some(bare) = shell_skeleton(command.trim()) else {
+        return false;
+    };
+    let bare = re!(r"[0-9]*>&[0-9]*-?|&>>?").replace_all(bare.trim(), " ");
+    !bare.replace("&&", " ").contains(['|', ';', '&', '\n'])
+}
+
+/// Whether a command may move a shell that is kept from one call to the next.
+pub fn changes_directory(command: &str) -> bool {
+    re!(r"(?i)(?:^|[;&|({\n])[ \t]*(?:cd|pushd|popd|set-location|sl)(?:[ \t;&|\n]|$)").is_match(command)
+}
+
+/// Whether a call can only look, so that it cannot be why a later retry worked. What is not known
+/// to be harmless counts as a change.
+pub fn only_looks(tool: &str, command: &str) -> bool {
+    if command.is_empty() {
+        return re!(r"(?i)^(read|notebookread|grep|glob|ls|list_dir|list_directory|list_files|read_many_files|search|search_files|search_file_content|grep_search|find_by_name|codebase_search|webfetch|websearch|web_fetch|web_search|fetch|todowrite|todoread|update_plan|think|taskcreate|taskupdate|tasklist|taskget|toolsearch)$")
+            .is_match(tool);
+    }
+    if !is_shell_tool(tool) || command.contains("$(") || command.contains('`') || command.contains("<(") {
+        return false;
+    }
+    let Some(bare) = shell_skeleton(command) else {
+        return false;
+    };
+    // Redirections that write nothing.
+    let bare = re!(r"[0-9]*>&[0-9]+|(?:&|[0-9]*)>>?[ \t]*/dev/null").replace_all(&bare, " ");
+    if bare.contains('>') {
+        return false;
+    }
+    re!(r"&&|\|\||[;|&\n]").split(&bare).iter().all(|part| looks_only(part))
+}
+
+fn looks_only(part: &str) -> bool {
+    let all: Vec<&str> = part.split_whitespace().collect();
+    let words: Vec<&str> = all
+        .iter()
+        .copied()
+        .skip_while(|w| re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(w))
+        .collect();
+    let Some((&program, mut rest)) = words.split_first() else {
+        // `NAME=value` on its own changes the shell.
+        return all.is_empty();
+    };
+    // `git -C dir status`
+    while program == "git" && matches!(rest.first(), Some(&("-C" | "--no-pager"))) {
+        let skip = if rest[0] == "-C" { 2 } else { 1 };
+        rest = rest.get(skip..).unwrap_or(&[]);
+    }
+    let has = |flags: &[&str]| rest.iter().any(|w| flags.iter().any(|f| w.starts_with(f)));
+    // A one-letter flag, also among others: `-ni`.
+    let short = |letter: char| {
+        rest.iter()
+            .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letter))
+    };
+    let first = rest.first().copied().unwrap_or("");
+    // `python --version` asks a program about itself.
+    if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "--help" | "-V")) {
+        return true;
+    }
+    match program.to_ascii_lowercase().as_str() {
+        "ls" | "dir" | "cat" | "head" | "tail" | "grep" | "wc" | "stat" | "file" | "which" | "type" | "pwd"
+        | "echo" | "printf" | "cd" | "test" | "[" | "du" | "df" | "basename" | "dirname" | "realpath" | "readlink"
+        | "uname" | "whoami" | "date" | "printenv" | "true" | "get-childitem" | "get-content" | "get-location"
+        | "select-string" | "test-path" => true,
+        "rg" | "ag" => !has(&["--pre"]),
+        "tree" => !short('o'),
+        "sort" => !short('o') && !has(&["--output"]),
+        "find" => !has(&["-delete", "-exec", "-ok", "-fprint", "-fls"]),
+        "fd" => !short('x') && !short('X') && !has(&["--exec"]),
+        "command" => first == "-v",
+        "sed" => short('n') && !short('i') && !has(&["--in-place"]),
+        "git" => match first {
+            "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "blame" | "grep" => !has(&["--output"]),
+            "branch" | "remote" => rest[1..]
+                .iter()
+                .all(|w| matches!(*w, "-a" | "-r" | "-v" | "-vv" | "--all")),
+            _ => false,
+        },
+        "npm" | "pnpm" | "yarn" => matches!(first, "ls" | "list") || rest == ["run"],
+        "pip" | "pip3" => matches!(first, "list" | "show" | "freeze"),
+        _ => false,
+    }
+}
+
+/// The directory a call starts in: the hook's, moved by a working directory among the arguments.
+pub fn start_dir(cwd: &str, input: &Value) -> String {
+    // Antigravity says `Cwd`.
+    let given = ["workdir", "dir_path", "directory", "cwd", "Cwd", "working_dir"]
+        .iter()
+        .find_map(|key| input.get(*key).and_then(Value::as_str))
+        .filter(|d| !d.is_empty() && *d != ".");
+    let joined = match given {
+        Some(dir) => Path::new(cwd).join(dir).to_string_lossy().into_owned(),
+        None => cwd.to_owned(),
+    };
+    let trimmed = joined.trim_end_matches(['/', '\\']);
+    trimmed.strip_suffix("/.").unwrap_or(trimmed).to_owned()
+}
+
 /// First meaningful words of a shell command: `cd app && npm run test -- -x` -> `npm run test`.
 pub fn command_head(command: &str) -> String {
+    // Before anything is cut or lowercased: a token may be the second word (`npm token …`).
+    let command = redact_start(command, COMMAND_WINDOW);
     let segments: Vec<&str> = re!(r"&&|\|\||;|\n")
         .split(command.trim())
         .into_iter()
@@ -146,7 +325,7 @@ pub fn command_head(command: &str) -> String {
             words = &words[1..];
         }
     }
-    let Some(first) = words.first() else {
+    let Some(first) = words.first().filter(|w| !w.contains("[redacted")) else {
         return String::new();
     };
     let exe = re!(r"(?i)\.(exe|cmd|bat)$").replace_all(base_name(first), "");
@@ -159,6 +338,7 @@ pub fn command_head(command: &str) -> String {
     for word in &words[1..] {
         if word.starts_with(['-', '<', '>', '|', '&'])
             || word.contains(['\\', '/', '.', '=', ':'])
+            || word.contains("[redacted")
             || parts.len() > depth
         {
             break;
@@ -237,7 +417,8 @@ pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
 pub fn summarize_call(tool: &str, input: &Value) -> String {
     let t = call_targets(tool, input);
     if !t.command.is_empty() {
-        return truncate(&format!("{}: {}", t.tool, one_line(&redact(&t.command))), 160);
+        let command = redact_start(&t.command, COMMAND_WINDOW);
+        return truncate(&format!("{}: {}", t.tool, one_line(&command)), 160);
     }
     if !t.files.is_empty() {
         let short: Vec<String> = t
@@ -248,17 +429,31 @@ pub fn summarize_call(tool: &str, input: &Value) -> String {
                 parts[parts.len().saturating_sub(2)..].join("/")
             })
             .collect();
-        return truncate(&format!("{} {}", t.tool, short.join(", ")), 160);
+        return truncate(&format!("{} {}", t.tool, redact(&short.join(", "))), 160);
     }
     let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
     match text("url").or_else(|| text("query")) {
-        Some(url) => truncate(&format!("{} {}", t.tool, one_line(&redact(url))), 160),
+        Some(url) => truncate(
+            &format!("{} {}", t.tool, one_line(&redact_start(url, COMMAND_WINDOW))),
+            160,
+        ),
         None => truncate(&t.tool, 160),
     }
 }
 
+/// Identifies a call: the same tool with the same input. What an agent writes to describe a command
+/// changes from one try to the next and changes nothing about what runs, so it is left out.
 pub fn hash_input(tool: &str, input: &Value) -> String {
-    fnv1a_hex(&format!("{tool}\0{input}"))
+    let runs = input.get("command").or_else(|| input.get("cmd")).is_some();
+    match input.as_object().filter(|_| runs) {
+        Some(fields) => {
+            let mut fields = fields.clone();
+            fields.remove("description");
+            fields.remove("justification");
+            fnv1a_hex(&format!("{tool}\0{}", Value::Object(fields)))
+        }
+        None => fnv1a_hex(&format!("{tool}\0{input}")),
+    }
 }
 
 // ---------------------------------------------------------------- tool failures
@@ -419,7 +614,10 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
     }
     if re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$").is_match(tool) {
         let shell_rules: [(&Re, &'static str); 6] = [
-            (re!(r"command not found|is not recognized as"), "missing_command"),
+            (
+                re!(r"(?m)command not found|is not recognized as|^(?:/bin/)?(?:ba|da)?sh: [0-9]+: [^ \n:]+: not found"),
+                "missing_command",
+            ),
             (
                 re!(
                     r"unknown (option|flag|command|argument|switch|subcommand)|unrecognized (option|argument|arguments|flag|subcommand)|invalid (option|argument|flag|switch|value for)|illegal option|usage:|requires an argument|no such (option|subcommand)|unexpected argument|missing (required )?argument"
@@ -509,7 +707,8 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
 /// Reads a `PostToolUse` or `PostToolUseFailure` payload. Interrupts and user denials are not
 /// mistakes.
 pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
-    let text = redact(&clip(&extract_failure(input)?));
+    // Redacted before clipping, which could cut a credential in two and hide its shape.
+    let text = clip(&redact(&extract_failure(input)?));
     let denial = re!(
         r"(?i)user (doesn't|does not) want|was (rejected|denied) by the user|user (rejected|denied|declined)|permission to use .* (was )?denied|operation (was )?cancell?ed by (the )?user|interrupted by user"
     );
@@ -528,10 +727,11 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     let (kind, subtype) = classify(&tool, &head, &text);
     let fingerprint = fingerprint_error(&text);
     let error = truncate(&one_line(&first_error_line(&text)), 180);
+    // Redacted whole: the file tag below keeps only a piece, too short to be recognised later.
     let target = ["file_path", "path", "url"]
         .iter()
         .find_map(|k| tool_input.get(*k).and_then(Value::as_str))
-        .unwrap_or("");
+        .map_or_else(String::new, |t| redact_start(t, COMMAND_WINDOW));
     let at = if head.is_empty() {
         String::new()
     } else {
@@ -540,22 +740,21 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     let file = if target.is_empty() {
         String::new()
     } else {
-        format!(" [{}]", truncate(base_name(target), 50))
+        format!(" [{}]", truncate(base_name(&target), 50))
     };
     let words = subtype.replace('_', " ");
-    let command = if targets.command.is_empty() {
-        String::new()
-    } else {
-        truncate(&one_line(&redact(&targets.command)), 200)
-    };
-    let evidence = [targets.command.as_str(), target, error.as_str()]
+    let shown = redact_start(&targets.command, COMMAND_WINDOW);
+    let command = truncate(&one_line(&shown), 200);
+    let evidence = [shown.as_str(), target.as_str(), error.as_str()]
         .iter()
         .filter(|s| !s.is_empty())
         .copied()
         .collect::<Vec<_>>()
         .join(" | ");
+    // A test failure's fingerprint is only its name; the error line supplies the words.
+    let line = normalize_error(&first_error_line(&text));
     let keywords = tokenize(
-        &format!("{head} {words} {}", re!(r"<(?-u:\w)+>").replace_all(&fingerprint, " ")),
+        &format!("{head} {words} {}", re!(r"<(?-u:\w)+>").replace_all(&line, " ")),
         10,
     );
     Some(Detection {
@@ -573,7 +772,7 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
         input_hash: hash_input(&tool, tool_input),
         key: format!("{}|{head}|{subtype}|{fingerprint}", tool.to_lowercase()),
         description: truncate(&format!("{tool} {words}{at}: {error}{file}"), 220),
-        evidence: truncate(&one_line(&redact(&evidence)), 300),
+        evidence: truncate(&one_line(&evidence), 300),
         command_head: head,
         fingerprint,
         keywords,
@@ -837,7 +1036,12 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
     all.push(signal(
         Recall,
         2.0,
-        r"(?:^|[.!?;:]\s*)from now on\b|^\s*(?:use|run|do|put|write|commit|name|keep)\b.{0,60}\bfrom now on\b|^\s*(?:(?:ok|okay|and|also)[,. ]+)?(?:please (?:always|never) |we (?:always|never) (?:use|run|write|put|commit|push|name|keep) |remember to )",
+        r"(?:^|[.!?;:]\s*)from now on\b|^\s*(?:use|run|do|put|write|commit|name|keep)\b.{0,60}\bfrom now on\b|^\s*(?:(?:ok|okay|and|also)[,. ]+)?(?:please (?:always|never) |we (?:always|never) (?:use|run|write|put|commit|push|name|keep) |remember to |(?:you should )?(?:never|always) (?:use|run|commit|push|edit|touch) )",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"^\s*(?:please )?(?:do not|don't) use [\w./-]+ here\b",
     ));
     all.push(Signal {
         raw: true,
@@ -863,7 +1067,7 @@ fn is_command(prompt: &str) -> bool {
 }
 
 fn correction(prompt: &str) -> Detection {
-    let shown = one_line(&redact(&clip(prompt)));
+    let shown = one_line(&redact_start(prompt, 300));
     Detection {
         source: Source::Prompt,
         description: truncate(&shown, 200),
@@ -877,7 +1081,10 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     if prompt.trim().is_empty() || is_command(prompt) {
         return None; // slash or skill commands are instructions, not feedback
     }
-    let lower = prompt.to_lowercase().replace(['’', '‘'], "'");
+    // Redacted before lowercasing and tokenising, which would disguise a credential. Only the start
+    // of a long prompt is read.
+    let clean = redact_start(prompt, 20_000);
+    let lower = clean.to_lowercase().replace(['’', '‘'], "'");
     let head = take_chars(&lower, 700);
     let neutral = re!(
         r"^\s*(no (worries|problem|prob|rush|pressure|deadline|preference|complaints|need to (apologi[sz]e|worry))|no,? (thanks|thank you|that's (fine|great|good|perfect|ok|okay|all)|not yet|nothing|we (don't|do not) have)|not bad|(nope|nah),? (no |nothing|not yet|(that's|looks) (fine|good|great)))"
@@ -901,7 +1108,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         MistakeType::Reasoning => 1,
         _ => 2,
     };
-    let raw = take_chars(prompt, 20_000);
+    let raw = take_chars(&clean, 20_000);
     // Phrases that contain a correction's words without being one.
     let harmless = re!(
         r"(?-u:\b)(?:i (?:just )?wanted to (?:ask|say|know|check|thank|see|let)|the one i (?:meant|mentioned|asked for|wanted)|(?:yes|yep|yeah)[,! ]+(?:that|this)(?: [a-z]+){0,4} i (?:meant|mentioned|asked for|wanted)|still not sure|that's not (?:a )?(?:problem|bad|urgent|necessary|needed|an issue))(?-u:\b)"
@@ -976,7 +1183,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         signals,
         repeat,
         instruction: has(re!(
-            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never|only) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
+            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
         )),
         ordinal,
         keywords: tokenize(&stripped, 12),

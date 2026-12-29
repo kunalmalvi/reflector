@@ -5,7 +5,8 @@
 model exactly the text they add to its context, and counts the replies that end up as a saved rule.
 
 `real_model.py claude MODEL` and `real_model.py codex MODEL` run the real CLI with the plugin and
-the prompts a user would type.
+the prompts a user would type. A small model sometimes writes made-up command output instead of
+calling its shell. Nothing can fail then, so such a run is reported as inconclusive, not as a pass.
 
 Ollama must be serving on `OLLAMA_URL` (default http://127.0.0.1:11434) with MODEL pulled and a
 context length of at least 32k.
@@ -13,6 +14,7 @@ context length of at least 32k.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +42,48 @@ def texts(value):
     elif isinstance(value, list):
         for item in value:
             yield from texts(item)
+
+
+def called(requests):
+    """Which `ls /missing-N` the agent really ran: a tool result in what it sent to the model holds what
+    `ls` printed. A call the model got wrong, or only wrote out in its reply, leaves none."""
+    found = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            if value.get("type") in ("tool_result", "function_call_output", "custom_tool_call_output",
+                                     "local_shell_call_output"):
+                for text in texts(value):
+                    found.update(int(n) for n in re.findall(r"cannot access '/missing-([123])'", text))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(requests)
+    return found
+
+
+def tool_traffic(requests):
+    """Each tool call and result in what the agent sent, once: what to read when a check fails."""
+    seen = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            kind = str(value.get("type", ""))
+            if kind.startswith(("tool_", "function_call", "custom_tool_call", "local_shell_call")):
+                line = json.dumps(value)[:400]
+                if line not in seen:
+                    seen.append(line)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(requests)
+    return seen
 
 
 def saved_state(data):
@@ -274,10 +318,18 @@ def agent(name, model):
         command = "/reflector list"
 
     say("Run these one at a time: ls /missing-1, then ls /missing-2, then ls /missing-3", first=True)
-    for number in (1, 2, 3):  # a small model may stop early
-        if saved_state(data)[0] >= 3:
-            break
-        say(f"Run this command exactly: ls /missing-{number}")
+    for number in (1, 2, 3):  # a small model may stop early, or answer without calling its shell
+        if number not in called(SENT):
+            say(f"Use your shell tool to run this exact command now: ls /missing-{number}")
+    ran = called(SENT)
+    if len(ran) < 3:
+        if saved_state(data)[0] < len(ran):
+            print(*tool_traffic(SENT), sep="\n")
+            sys.exit(f"FAIL {name} with {model}: a command failed and Reflector did not record it")
+        why = f"the model ran {len(ran)} of the 3 commands"
+        print(f"::warning::{name} with {model} is inconclusive: {why}")
+        report(f"| {model} | {name} | inconclusive: {why} |")
+        return
     say(command)
     say("Now run: ls .")
     mistakes, rules = saved_state(data)
@@ -305,6 +357,7 @@ def agent(name, model):
     report(f"| {model} | {name} | {passed}/{len(checks)} checks, {len(rules)} rule(s): "
            f"{'; '.join(r['text'] for r in rules)} |")
     if passed != len(checks):
+        print(*tool_traffic(SENT), sep="\n")
         for state in (json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")):
             print(json.dumps({k: state.get(k) for k in ("recent_calls", "patterns", "rules")})[:4000])
         sys.exit(f"FAIL {name} with {model}")

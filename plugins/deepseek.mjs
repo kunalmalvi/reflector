@@ -12,7 +12,7 @@ function hook(name, payload) {
   return new Promise((resolve) => {
     let out = ""
     try {
-      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 10000 })
+      const child = spawn(BINARY, ["hook", name, "--platform", PLATFORM], { stdio: ["pipe", "pipe", "ignore"], timeout: 5000 })
       child.on("error", () => resolve({}))
       child.stdout.on("data", (chunk) => (out += chunk))
       child.on("close", () => {
@@ -66,6 +66,9 @@ function failureOf(tool, result) {
   if (printed && printed !== "(no output)") return printed
   return `exit code ${value?.exitCode ?? marker?.[1] ?? "unknown"}`
 }
+
+/** Whether the shell tool states exit status 0; a rule is only learned from such a command. */
+const exitedWithZero = (result) => result.value?.kind === "foreground" && result.value.exitCode === 0
 
 /** Cancelled or unapproved calls are someone's decision, not the agent's mistake. */
 const notAMistake = (result) => /^(ABORTED|APPROVAL_)/.test(result.error?.info?.code ?? "")
@@ -160,7 +163,12 @@ export function apply(ctx) {
         }
         const error = failureOf(exec.name, result)
         after = context(
-          await hook("post-tool", error === undefined ? { ...payload, tool_response: { success: true } } : { ...payload, error }),
+          await hook(
+            "post-tool",
+            error === undefined
+              ? { ...payload, tool_response: exitedWithZero(result) ? { success: true, exit_code: 0 } : { success: true } }
+              : { ...payload, error },
+          ),
         )
       }
     } catch {

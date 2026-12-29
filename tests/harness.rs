@@ -307,6 +307,29 @@ fn a_rule_is_saved_from_each_harness_and_reaches_the_next_call() {
 }
 
 #[test]
+fn copilot_stop_waits_for_a_transcript_that_does_not_exist_yet() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    run(&env, "copilot", "user-prompt", prompt("copilot", "go", &cwd));
+    for number in 1..=3 {
+        run(&env, "copilot", "post-tool", failed_call("copilot", number, &cwd));
+    }
+    // On the first turn of a session Copilot creates the file only after it has started the Stop hook.
+    let transcript = env.repo.join("events.jsonl");
+    let said = json!({ "type": "assistant.message", "data": { "content": format!("Adding rule [p1]: \"{RULE}\"") } });
+    let ended = json!({ "type": "hook.start", "data": { "hookType": "agentStop" } });
+    let path = transcript.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        fs::write(path, format!("{said}\n{ended}\n")).unwrap();
+    });
+    let stop = json!({ "session_id": "s", "cwd": cwd, "transcript_path": transcript.to_str().unwrap() });
+    run(&env, "copilot", "stop", stop);
+    writer.join().unwrap();
+    assert_eq!(env.session("s").state().rules[0].text, RULE);
+}
+
+#[test]
 fn goose_refuses_a_call_once_to_remind_of_a_rule() {
     let env = Env::new();
     let cwd = env.repo.str();
