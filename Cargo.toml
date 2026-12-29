@@ -16,3 +16,8 @@ serde_json = "1.0.150"
 lto = true
 codegen-units = 1
 strip = true
+
+# Tests time how long hooks take on hostile text. An unoptimized regex engine is many times slower than
+# the one users run, which made those limits fail on slow machines.
+[profile.dev.package."*"]
+opt-level = 2
