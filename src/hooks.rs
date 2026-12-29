@@ -1135,13 +1135,28 @@ pub fn run_hook(store: &Store, name: &str, input: &Value, platform: &str) -> io:
     if session_id.trim().is_empty() {
         return Ok(None);
     }
-    handler(&Hook {
+    let out = handler(&Hook {
         store,
         input,
         session_id,
         cwd: input.get("cwd").and_then(Value::as_str).unwrap_or("").to_owned(),
         platform,
-    })
+    })?;
+    Ok(if platform == "codex" { out.map(codex_words) } else { out })
+}
+
+/// The Codex app rejects `/reflector`, so what Codex is told names `$reflector`. Paths such as
+/// `dist/reflector` are left alone.
+fn codex_words(value: Value) -> Value {
+    match value {
+        Value::String(s) => {
+            let named = re!(r"(^|[\s(`])/reflector([\s).,;:`]|$)");
+            Value::String(named.replace_all(&s, "${1}$$reflector${2}"))
+        }
+        Value::Object(map) => Value::Object(map.into_iter().map(|(k, v)| (k, codex_words(v))).collect()),
+        Value::Array(items) => Value::Array(items.into_iter().map(codex_words).collect()),
+        other => other,
+    }
 }
 
 pub fn detect_platform(flag: Option<&str>) -> String {

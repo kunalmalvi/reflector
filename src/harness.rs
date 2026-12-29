@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -975,12 +975,12 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
     Some((hook, Value::Object(input)))
 }
 
-/// Copilot writes its transcript a moment after the turn ends. On the first turn of a session the file
-/// may not exist yet when Stop runs.
+/// Copilot writes its transcript a moment after the turn ends. On the first turn of a session the
+/// session folder exists when Stop runs, and the file may not yet.
 fn wait_for_transcript(path: &str) {
     const LONGEST: Duration = Duration::from_millis(1500);
     const TAIL: u64 = 64 * 1024;
-    if path.is_empty() {
+    if !Path::new(path).parent().is_some_and(Path::is_dir) {
         return;
     }
     let started = Instant::now();

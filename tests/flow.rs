@@ -190,6 +190,22 @@ fn confirm_mode_proposes_and_approve_activates() {
 }
 
 #[test]
+fn codex_is_told_to_type_dollar_reflector() {
+    // The Codex app rejects `/reflector`.
+    let env = Env::new();
+    let s = env.codex("s1");
+    s.prompt("go");
+    env.cli(&["mode", "confirm", "--session", "s1"]);
+    s.prompt(
+        "$reflector add 'When running `dist/reflector selftest`, always read its output because it lists each step.'",
+    );
+    let shown = s.prompt("$reflector remove r9");
+    assert!(shown.contains("See $reflector list."), "{shown}");
+    let listed = s.prompt("$reflector list");
+    assert!(listed.contains("`dist/reflector selftest`"), "{listed}");
+}
+
+#[test]
 fn mode_off_tracks_and_a_tool_call_is_counted_once() {
     let env = Env::new();
     let s = env.session("s1");

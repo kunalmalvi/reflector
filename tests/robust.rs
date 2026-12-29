@@ -584,6 +584,6 @@ fn copilot_stop_waits_only_where_there_is_something_to_wait_for() {
     };
     assert!(stop("nobody", &transcript) < Duration::from_secs(1));
     env.session("s").prompt("go");
-    assert!(stop("s", &env.data.join("missing.jsonl")) < Duration::from_secs(1));
+    assert!(stop("s", &env.data.join("no-such-session/events.jsonl")) < Duration::from_secs(1));
     assert!(stop("s", &transcript) < Duration::from_secs(10));
 }
