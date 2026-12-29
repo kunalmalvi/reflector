@@ -158,7 +158,7 @@ function register(api) {
             "post-tool",
             failed
               ? { ...payload, error: textOf(event.result.content) || "tool failed" }
-              : { ...payload, tool_response: { success: true } },
+              : { ...payload, tool_response: code === 0 ? { success: true, exit_code: 0 } : { success: true } },
           ),
         )
       }

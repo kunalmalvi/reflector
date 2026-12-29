@@ -2,6 +2,7 @@
 //! JSON object to print, or nothing. A broken Reflector must never block the agent, so the binary
 //! swallows errors from here.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -9,11 +10,12 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, summarize_call,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, only_reads,
+    summarize_call, Detection,
 };
 use crate::engine::guard::{
-    check_thrash, confirm_attempts, drop_call, mark_call_failed, note_call, note_file_read, note_shell_read,
-    preflight_check, stale_edit_guard,
+    check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
+    note_file_read, note_shell_read, preflight_check, stale_edit_guard,
 };
 use crate::engine::messages::{
     build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
@@ -253,8 +255,10 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
 /// The text for the model, and the rules learned because the last turn's retries held.
 fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<String>) {
     let cfg = hook.settings(state);
-    // A new prompt means the previous turn's retries did not fail.
-    let fixed = confirm_attempts(state, |_, _| true);
+    if hook.platform == "codex" {
+        settle_codex(hook, state);
+    }
+    let fixed = end_turn(state);
     let learned = learn_from_fixes(state, &fixed, &cfg);
     let reply_before = if state.last_reply.turn == state.clock.turn {
         state.last_reply.excerpt.clone()
@@ -373,7 +377,12 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
     let tool = hook.text("tool_name");
     let tool_input = hook.input.get("tool_input").unwrap_or(&Value::Null);
     let id = hook.text("tool_use_id");
-    let (text, blocked, learned) = hook.update(|state| {
+    let (text, blocked) = hook.update(|state| {
+        let missed = if hook.platform == "codex" {
+            settle_codex(hook, state)
+        } else {
+            String::new()
+        };
         state.clock.tool_calls += 1;
         let targets = call_targets(tool, tool_input);
         let command = if targets.command.is_empty() {
@@ -382,15 +391,23 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             truncate(&one_line(&redact(&targets.command)), 200)
         };
         let hash = hash_input(tool, tool_input);
-        let fixed = note_call(state, id, &targets, &summarize_call(tool, tool_input), &command, &hash);
+        note_call(
+            state,
+            id,
+            hook.text("agent_id"),
+            &targets,
+            &summarize_call(tool, tool_input),
+            &command,
+            &hash,
+        );
         if targets.reads {
             note_file_read(state, &targets.files);
         } else {
             note_shell_read(state, &targets.command);
         }
         let cfg = hook.settings(state);
-        let learned = learn_from_fixes(state, &fixed, &cfg);
         let mut parts = Vec::new();
+        parts.extend((!missed.is_empty()).then_some(missed));
         let mut blocked = false;
         let guard = preflight_check(state, &hash_input(tool, tool_input), &cfg)
             .or_else(|| stale_edit_guard(state, tool, tool_input, &cfg));
@@ -419,7 +436,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 ));
             }
         }
-        (parts.join("\n\n"), blocked, learned)
+        (parts.join("\n\n"), blocked)
     })?;
     if blocked {
         let reason = format!(
@@ -433,84 +450,249 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             }
         })));
     }
-    Ok(context("PreToolUse", &text, announce(&learned)))
+    Ok(context("PreToolUse", &text, Map::new()))
 }
 
 // ---------------------------------------------------------------- PostToolUse / PostToolUseFailure
 
+/// What a result event says about a call.
+enum Ran {
+    Failed(Box<Detection>),
+    /// `verified`: the harness reported exit status 0.
+    Worked {
+        verified: bool,
+    },
+    /// Refused, cancelled or still running.
+    Unknown,
+}
+
+fn ran(hook: &Hook) -> Ran {
+    let event = hook.text("hook_event_name");
+    let null = Value::Null;
+    let response = hook.input.get("tool_response").unwrap_or(&null);
+    let tool_input = hook.input.get("tool_input").unwrap_or(&null);
+    // Claude Code reports failures with their own event, so the text of a success is not searched.
+    let success_event = hook.platform == "claude" && event == "PostToolUse";
+    if !success_event {
+        if let Some(det) = detect_tool_failure(hook.input) {
+            return Ran::Failed(Box::new(det));
+        }
+    }
+    let set = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
+    let unfinished = set(tool_input, "run_in_background")
+        || set(tool_input, "is_background")
+        || set(hook.input, "is_interrupt")
+        || set(response, "interrupted")
+        || response.get("backgroundTaskId").is_some();
+    if event == "PostToolUseFailure" || unfinished {
+        return Ran::Unknown;
+    }
+    let shell = re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$");
+    let verified = shell.is_match(hook.text("tool_name"))
+        && match hook.platform {
+            // Some commands may exit with 1 and still count as a success.
+            "claude" => response.get("returnCodeInterpretation").is_none(),
+            // Not told to hooks; read from the transcript when the turn ends.
+            "codex" => false,
+            _ => response.get("exit_code").and_then(Value::as_i64) == Some(0),
+        };
+    Ran::Worked { verified }
+}
+
+/// What Codex showed the model for each call in `ids`: exit status and output. Hooks are told
+/// neither.
+fn codex_results(transcript: &str, ids: &[String]) -> HashMap<String, (i64, String)> {
+    let mut results = HashMap::new();
+    if transcript.is_empty() || ids.is_empty() {
+        return results;
+    }
+    let Ok(text) = read_tail(Path::new(transcript)) else {
+        return results;
+    };
+    let wanted = |line: &&str| line.contains("function_call_output") && ids.iter().any(|id| line.contains(id.as_str()));
+    for line in text.lines().filter(wanted) {
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let payload = entry.get("payload").unwrap_or(&entry);
+        let Some(id) = payload.get("call_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(output) = payload.get("output") else {
+            continue;
+        };
+        let output = output.as_str().map_or_else(|| output.to_string(), str::to_owned);
+        // The status heads the report, ahead of anything the command printed.
+        let (head, body) = output.split_once("Output:\n").unwrap_or((output.as_str(), ""));
+        let status = re!(r#"(?:Process exited with code |"exit_code":\s*)(\d+)"#);
+        if let Some(code) = status.captures(head).and_then(|found| found[1].parse().ok()) {
+            results.insert(id.to_owned(), (code, take_chars(body, 8000).to_owned()));
+        }
+    }
+    results
+}
+
+/// A Codex failure whose text matches no known error goes unseen when it happens. The transcript has
+/// its status once the model has read the result; this records what was missed and returns what to
+/// tell the model about it.
+fn settle_codex(hook: &Hook, state: &mut State) -> String {
+    let turn = state.clock.turn;
+    let shell = re!(r"(?i)^(bash|shell|powershell|exec_command|local_shell|unified_exec)$");
+    let open: Vec<String> = state
+        .recent_calls
+        .iter()
+        .filter(|c| !c.settled && !c.failed && c.turn == turn && !c.id.is_empty() && shell.is_match(&c.tool))
+        .map(|c| c.id.clone())
+        .collect();
+    let results = codex_results(hook.text("transcript_path"), &open);
+    let mut parts = Vec::new();
+    for id in open {
+        let Some((code, output)) = results.get(&id) else {
+            continue;
+        };
+        let Some(call) = state.recent_calls.iter_mut().find(|c| c.id == id) else {
+            continue;
+        };
+        call.settled = true;
+        let call = call.clone();
+        // A search that found nothing answered; a signal means someone stopped the command.
+        if matches!(code, 0 | 130 | 137 | 143) || only_reads(&call.head) {
+            continue;
+        }
+        let failed = json!({
+            "tool_name": call.tool, "tool_use_id": id, "tool_input": { "command": call.command },
+            "hook_event_name": "PostToolUseFailure", "error": format!("Exit code {code}\n{output}"),
+        });
+        if let Some(mut det) = detect_tool_failure(&failed) {
+            det.input_hash = call.input_hash;
+            parts.push(on_failure(hook, state, &det, &id, &call.tool));
+        }
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
+/// Settles this turn's Codex fixes now that their exit statuses can be read: status 0 proves one,
+/// anything else shows it was not a fix. Returns the patterns with a proven one.
+fn verify_codex_fixes(state: &mut State, transcript: &str) -> Vec<String> {
+    let turn = state.clock.turn;
+    let ids: Vec<String> = state
+        .patterns
+        .iter()
+        .flat_map(|p| &p.fixes)
+        .filter(|f| f.turn == turn && !f.call_id.is_empty())
+        .map(|f| f.call_id.clone())
+        .collect();
+    let results = codex_results(transcript, &ids);
+    let code_of = |id: &str| results.get(id).map(|r| r.0);
+    let mut proven = Vec::new();
+    for p in &mut state.patterns {
+        p.fixes
+            .retain(|f| f.turn != turn || code_of(&f.call_id).is_none_or(|code| code == 0));
+        let mut found = false;
+        for fix in p.fixes.iter_mut().filter(|f| f.turn == turn && !f.verified) {
+            fix.verified = code_of(&fix.call_id) == Some(0);
+            found |= fix.verified;
+        }
+        if found {
+            proven.push(p.id.clone());
+        }
+    }
+    proven
+}
+
+/// Records a failed call and returns what to tell the model about it.
+fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &str) -> String {
+    if !id.is_empty() {
+        if state.seen_tool_use_ids.iter().any(|seen| seen == id) {
+            return String::new();
+        }
+        state.seen_tool_use_ids.push(id.to_owned());
+    }
+    mark_call_failed(state, id, tool, &det.input_hash);
+    let cfg = hook.settings(state);
+    let outcome = record_mistake(state, det, &cfg);
+    // Preflight already told the agent before the call ran; don't repeat it after.
+    let identical = outcome.identical && (id.is_empty() || state.preflight_warned.as_deref() != Some(id));
+    let mut parts = Vec::new();
+    if let Some(p) = outcome.pattern {
+        let rule = state.patterns[p].rule_id.as_deref().and_then(|r| rule_index(state, r));
+        match (outcome.event, rule) {
+            (Event::Counted, _) if outcome.warn || identical => {
+                parts.push(build_warning(state, &state.patterns[p], identical));
+            }
+            (Event::Threshold, _) => {
+                let mut request = build_rule_request(state, &state.patterns[p], &cfg);
+                if identical {
+                    let unwarned = Pattern {
+                        warned: false,
+                        status: PatternStatus::Pending,
+                        ..state.patterns[p].clone()
+                    };
+                    request = format!("{}\n\n{request}", build_warning(state, &unwarned, true));
+                }
+                parts.push(request);
+            }
+            (Event::Revise, Some(r)) => {
+                parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
+            }
+            (Event::Recurrence, Some(r)) => {
+                note_applied(state, r, true);
+                parts.push(format!(
+                    "[Reflector] This failure repeats pattern {}, which rule {} is meant to prevent:\n  \"{}\"\nApply the rule before retrying.",
+                    state.patterns[p].id, state.rules[r].id, state.rules[r].text
+                ));
+            }
+            _ => {}
+        }
+    }
+    // No thrash message on top of a rule or revision request for this call.
+    if !matches!(outcome.event, Event::Threshold | Event::Revise) {
+        parts.extend(check_thrash(state, &cfg, id));
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
 fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
     let id = hook.text("tool_use_id");
-    let Some(det) = detect_tool_failure(hook.input) else {
-        // Codex also reports successes: confirm a retry as the fix right away.
-        if hook.exists() {
+    let hash = hash_input(
+        hook.text("tool_name"),
+        hook.input.get("tool_input").unwrap_or(&Value::Null),
+    );
+    let det = match ran(hook) {
+        Ran::Failed(det) => det,
+        outcome => {
+            if !hook.exists() {
+                return Ok(None);
+            }
             let state = hook.load();
-            let hash = hash_input(
-                hook.text("tool_name"),
-                hook.input.get("tool_input").unwrap_or(&Value::Null),
-            );
-            if state.failed_calls.contains_key(&hash) || state.attempts.iter().any(|a| !id.is_empty() && a.id == id) {
-                let learned = hook.update(|state| {
-                    let fixed = confirm_attempts(state, |_, a| !id.is_empty() && a.id == id);
-                    let cfg = hook.settings(state);
-                    state.failed_calls.remove(&hash);
-                    learn_from_fixes(state, &fixed, &cfg)
-                })?;
-                return Ok(context("PostToolUse", "", announce(&learned)));
+            let retried = state.attempts.iter().any(|a| is_about(a, id, &hash));
+            let worked = matches!(outcome, Ran::Worked { .. });
+            if !(retried || worked && state.failed_calls.contains_key(&hash)) {
+                return Ok(None);
             }
+            let learned = hook.update(|state| {
+                let Ran::Worked { verified } = outcome else {
+                    state.attempts.retain(|a| !is_about(a, id, &hash));
+                    return Vec::new();
+                };
+                for attempt in state.attempts.iter_mut().filter(|a| is_about(a, id, &hash)) {
+                    attempt.seen = true;
+                    attempt.verified = verified;
+                }
+                for attempt in state.attempts.clone().iter().filter(|a| a.seen) {
+                    forget_failures(state, attempt);
+                }
+                state.failed_calls.remove(&hash);
+                let fixed = confirm_attempts(state, |_, a| a.seen);
+                let cfg = hook.settings(state);
+                learn_from_fixes(state, &fixed, &cfg)
+            })?;
+            return Ok(context("PostToolUse", "", announce(&learned)));
         }
-        return Ok(None);
     };
-    let text = hook.update(|state| {
-        if !id.is_empty() {
-            if state.seen_tool_use_ids.iter().any(|seen| seen == id) {
-                return String::new();
-            }
-            state.seen_tool_use_ids.push(id.to_owned());
-        }
-        mark_call_failed(state, id, hook.text("tool_name"));
-        let cfg = hook.settings(state);
-        let outcome = record_mistake(state, &det, &cfg);
-        // Preflight already told the agent before the call ran; don't repeat it after.
-        let identical = outcome.identical && (id.is_empty() || state.preflight_warned.as_deref() != Some(id));
-        let mut parts = Vec::new();
-        if let Some(p) = outcome.pattern {
-            let rule = state.patterns[p].rule_id.as_deref().and_then(|r| rule_index(state, r));
-            match (outcome.event, rule) {
-                (Event::Counted, _) if outcome.warn || identical => {
-                    parts.push(build_warning(state, &state.patterns[p], identical));
-                }
-                (Event::Threshold, _) => {
-                    let mut request = build_rule_request(state, &state.patterns[p], &cfg);
-                    if identical {
-                        let unwarned = Pattern {
-                            warned: false,
-                            status: PatternStatus::Pending,
-                            ..state.patterns[p].clone()
-                        };
-                        request = format!("{}\n\n{request}", build_warning(state, &unwarned, true));
-                    }
-                    parts.push(request);
-                }
-                (Event::Revise, Some(r)) => {
-                    parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
-                }
-                (Event::Recurrence, Some(r)) => {
-                    note_applied(state, r, true);
-                    parts.push(format!(
-                        "[Reflector] This failure repeats pattern {}, which rule {} is meant to prevent:\n  \"{}\"\nApply the rule before retrying.",
-                        state.patterns[p].id, state.rules[r].id, state.rules[r].text
-                    ));
-                }
-                _ => {}
-            }
-        }
-        // No thrash message on top of a rule or revision request for this call.
-        if !matches!(outcome.event, Event::Threshold | Event::Revise) {
-            parts.extend(check_thrash(state, &cfg, id));
-        }
-        parts.retain(|p| !p.is_empty());
-        parts.join("\n\n")
-    })?;
+    let text = hook.update(|state| on_failure(hook, state, &det, id, hook.text("tool_name")))?;
     let event = match hook.text("hook_event_name") {
         "" => "PostToolUse",
         name => name,
@@ -646,6 +828,10 @@ fn turn_reply(state: &State, said: &[String]) -> Reply {
         .retain(|(id, _)| rule_index(state, id).is_some_and(|i| state.rules[i].needs_revision));
     reply.dismissals.retain(|id| pending(id));
     reply.merge(parse_agent_reply(last));
+    // A line without a pattern id answers a request; with none open it is only a quotation.
+    if pending_patterns(state).next().is_none() {
+        reply.adds.retain(|(id, _)| id.is_some());
+    }
     reply
 }
 
@@ -759,13 +945,28 @@ fn stop(hook: &Hook) -> io::Result<Option<Value>> {
         None => said_in_turn(hook.text("transcript_path"), hook.text("last_assistant_message"), false),
     };
     let already_continued = hook.input.get("stop_hook_active") == Some(&Value::Bool(true));
-    hook.update(|state| on_stop(hook, state, &said, already_continued))
+    hook.update(|state| {
+        if hook.platform == "codex" {
+            // Requests raised here are made when the turn is held.
+            settle_codex(hook, state);
+        }
+        let mut fixed = end_turn(state);
+        if hook.platform == "codex" {
+            fixed.extend(verify_codex_fixes(state, hook.text("transcript_path")));
+        }
+        on_stop(hook, state, &said, &fixed, already_continued)
+    })
 }
 
-fn on_stop(hook: &Hook, state: &mut State, said: &[String], already_continued: bool) -> Option<Value> {
+fn on_stop(
+    hook: &Hook,
+    state: &mut State,
+    said: &[String],
+    fixed: &[String],
+    already_continued: bool,
+) -> Option<Value> {
     let cfg = hook.settings(state);
     let turn = state.clock.turn;
-    let fixed = confirm_attempts(state, |_, _| true);
     let reply = turn_reply(state, said);
     let opening = said.first().map_or("", String::as_str);
     let message = said.last().map_or("", String::as_str);
@@ -779,7 +980,7 @@ fn on_stop(hook: &Hook, state: &mut State, said: &[String], already_continued: b
     state.last_reply.excerpt = truncate(&one_line(&redact(&plain)), 200);
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
     // After the reply, so that a rule the model wrote itself wins over one drawn from the fix.
-    saved.extend(learn_from_fixes(state, &fixed, &cfg));
+    saved.extend(learn_from_fixes(state, fixed, &cfg));
 
     // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
     if !already_continued && state.last_prompt.turn == turn && !state.last_prompt.detected {

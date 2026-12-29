@@ -143,7 +143,8 @@ export default function reflector(amp) {
     const reported = typeof event.error === "string" ? event.error : event.error?.message
     const error = [printed, reported].filter(Boolean).join("\n") || (code ? `Command failed with status ${code}` : "tool failed")
     const payload = { ...base(event), tool_use_id: event.toolUseID, tool_name: event.tool, tool_input: event.input }
-    const out = await hook("post-tool", failed ? { ...payload, error } : { ...payload, tool_response: { success: true } })
+    const response = code === 0 ? { success: true, exit_code: 0 } : { success: true }
+    const out = await hook("post-tool", failed ? { ...payload, error } : { ...payload, tool_response: response })
     const state = stateOf(event.thread.id)
     if (context(out)) state.waiting.push(context(out))
     if (!state.waiting.length) return

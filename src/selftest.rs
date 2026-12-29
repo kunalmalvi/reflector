@@ -184,11 +184,35 @@ fn script<'a>(platform: &str, store: &Store, cwd: &str, results: &mut Vec<(&'a s
     other("pre-tool", call("x", "npm test"))?;
     other("post-tool", failed)?;
     other("pre-tool", call("y", "cd web && npm test"))?;
-    let learned = other("stop", json!({ "last_assistant_message": "All tests pass." }))?;
-    check(
-        "a fix that worked becomes a rule after one failure",
-        learned.is_some_and(|o| o.to_string().contains("learned r1")),
-    );
+    let mut passed = call("y", "cd web && npm test");
+    passed["hook_event_name"] = json!("PostToolUse");
+    passed["tool_response"] = if codex {
+        json!("12 passed")
+    } else {
+        json!({ "stdout": "12 passed" })
+    };
+    let at_once = other("post-tool", passed)?;
+    // Codex tells hooks no exit status; Reflector reads it from the transcript.
+    let transcript = std::path::Path::new(cwd).join("rollout.jsonl");
+    let shown = json!({ "payload": { "type": "function_call_output", "call_id": "y",
+                                     "output": "Process exited with code 0\nOutput:\n" } });
+    fs::write(&transcript, shown.to_string())?;
+    let done = if codex {
+        json!({ "last_assistant_message": "All tests pass.", "transcript_path": transcript.to_string_lossy() })
+    } else {
+        json!({ "last_assistant_message": "All tests pass." })
+    };
+    let learned = other("stop", done)?;
+    // Said when the success arrives, or when the turn ends on Codex.
+    let announced = [at_once, learned]
+        .iter()
+        .any(|out| out.as_ref().is_some_and(|o| o.to_string().contains("learned r1")));
+    let saved = store
+        .load_state("selftest-fix", &Default::default())
+        .rules
+        .iter()
+        .any(|r| r.text.contains("run `cd web` first"));
+    check("a fix that worked becomes a rule after one failure", announced && saved);
 
     let mut remembering = store.clone();
     remembering.memory = Some(MemoryMode::Project);

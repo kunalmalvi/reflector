@@ -138,6 +138,8 @@ record!(
         files: Vec<String>,
         summary: String,
         command: String,
+        // The subagent that made the call; empty for the main agent.
+        agent: String,
     }
 );
 
@@ -151,6 +153,8 @@ record!(
         turn: i64,
         // No file was changed between the failure and the success.
         clean: bool,
+        verified: bool,
+        call_id: String,
     }
 );
 
@@ -176,6 +180,8 @@ record!(pub struct Pattern {
     warned: bool,
     fixes: Vec<Fix>,
     open: Option<OpenFailure>,
+    // The user undid a rule for this pattern, so Reflector no longer writes one by itself.
+    no_auto: bool,
 });
 
 record!(
@@ -186,6 +192,8 @@ record!(
         tools: Vec<String>,
         extensions: Vec<String>,
         paths: Vec<String>,
+        // About a command run without choosing a directory; one that starts with `cd` is left alone.
+        at_root: bool,
     }
 );
 
@@ -251,6 +259,9 @@ record!(
         command: String,
         failed: bool,
         input_hash: String,
+        agent: String,
+        // Its exit status has been looked up (Codex).
+        settled: bool,
     }
 );
 
@@ -300,6 +311,13 @@ record!(
         call: i64,
         summary: String,
         command: String,
+        input_hash: String,
+        // The harness reported that the call ran and did not fail.
+        seen: bool,
+        // It also reported exit status 0, which is what a rule may be learned from.
+        verified: bool,
+        // Same turn, and no file was changed since the failure.
+        clean: bool,
     }
 );
 

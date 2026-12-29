@@ -203,7 +203,10 @@ const hooks = {
     for (const [index, call] of failedFirst) {
       const error = errors[index]
       const payload = { ...base(snapshot), ...call }
-      const out = await hook("post-tool", error === undefined ? { ...payload, tool_response: { success: true } } : { ...payload, error }, until)
+      // Cline marks each command: true means it exited with 0.
+      const exited = call.tool_name === "Bash" && [result?.output].flat()[index]?.success === true
+      const response = exited ? { success: true, exit_code: 0 } : { success: true }
+      const out = await hook("post-tool", error === undefined ? { ...payload, tool_response: response } : { ...payload, error }, until)
       if (context(out)) notes.push(context(out))
     }
     if (notes.length) return { appendContext: notes.join("\n\n") }

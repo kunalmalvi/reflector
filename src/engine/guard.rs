@@ -208,18 +208,30 @@ fn same_target(open: &OpenFailure, call: &CallTargets, files: &HashSet<&String>)
     true
 }
 
+/// Whether a result event with `id` and `hash` is about the call recorded as `attempt`. Some
+/// harnesses give no id, or give it only with the result.
+pub fn is_about(attempt: &Attempt, id: &str, hash: &str) -> bool {
+    if !id.is_empty() && !attempt.id.is_empty() {
+        attempt.id == id
+    } else {
+        !hash.is_empty() && attempt.input_hash == hash
+    }
+}
+
 /// Remembers a call about to run and, if it retries an open failure, tracks it as a candidate fix.
 pub fn note_call(
     state: &mut State,
     id: &str,
+    agent: &str,
     targets: &CallTargets,
     summary: &str,
     command: &str,
     input_hash: &str,
-) -> Vec<String> {
+) {
     let call = Call {
         input_hash: input_hash.to_owned(),
         id: id.to_owned(),
+        agent: agent.to_owned(),
         call: state.clock.tool_calls,
         turn: state.clock.turn,
         tool: targets.tool.clone(),
@@ -236,7 +248,10 @@ pub fn note_call(
         let replaced = p.subtype == "missing_command"
             && open.command.split_once(' ').map(|c| c.1) == command.split_once(' ').map(|c| c.1)
             && !command.is_empty();
-        if p.status == PatternStatus::Dismissed || !(same_target(open, targets, &files) || replaced) {
+        if p.status == PatternStatus::Dismissed
+            || open.agent != agent
+            || !(same_target(open, targets, &files) || replaced)
+        {
             continue;
         }
         state.attempts.retain(|a| a.pattern_id != p.id);
@@ -246,11 +261,12 @@ pub fn note_call(
             call: call.call,
             summary: call.summary.clone(),
             command: call.command.clone(),
+            input_hash: call.input_hash.clone(),
+            clean: open.turn == call.turn && state.last_write_call <= open.call,
             ..Attempt::default()
         });
     }
     state.recent_calls.push(call);
-    confirm_attempts(state, |state, a| state.clock.tool_calls - a.call >= 4)
 }
 
 /// A call Reflector denied never runs, so it must not count as a success or become a learned fix.
@@ -261,35 +277,29 @@ pub fn drop_call(state: &mut State) {
 }
 
 /// A failure arrived for this call, so it was not a fix.
-pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str) {
-    let logged = if tool_use_id.is_empty() {
-        state
-            .recent_calls
-            .iter_mut()
-            .rev()
-            .find(|c| c.tool == tool && !c.failed)
-    } else {
-        state.recent_calls.iter_mut().find(|c| c.id == tool_use_id)
-    };
-    if let Some(c) = logged {
-        c.failed = true;
+pub fn mark_call_failed(state: &mut State, tool_use_id: &str, tool: &str, input_hash: &str) {
+    let calls = &mut state.recent_calls;
+    let found = calls
+        .iter()
+        .rposition(|c| !tool_use_id.is_empty() && c.id == tool_use_id)
+        .or_else(|| {
+            calls
+                .iter()
+                .rposition(|c| !c.failed && !input_hash.is_empty() && c.input_hash == input_hash)
+        })
+        .or_else(|| {
+            calls
+                .iter()
+                .rposition(|c| !c.failed && tool_use_id.is_empty() && c.tool == tool)
+        });
+    if let Some(i) = found {
+        calls[i].failed = true;
     }
-    if !tool_use_id.is_empty() {
-        state.attempts.retain(|a| a.id != tool_use_id);
-    } else if !tool.is_empty() {
-        let tool = tool.to_lowercase();
-        if let Some(i) = state
-            .attempts
-            .iter()
-            .rposition(|a| a.summary.to_lowercase().starts_with(&tool))
-        {
-            state.attempts.remove(i);
-        }
-    }
+    state.attempts.retain(|a| !is_about(a, tool_use_id, input_hash));
 }
 
 /// A call that worked no longer counts as failed, and an edit that worked clears its file.
-fn forget_failures(state: &mut State, attempt: &Attempt) {
+pub fn forget_failures(state: &mut State, attempt: &Attempt) {
     let Some(call) = state.recent_calls.iter().find(|c| c.call == attempt.call) else {
         return;
     };
@@ -307,7 +317,15 @@ fn is_edit_tool(tool: &str) -> bool {
     re!(r"(?i)^(edit|multiedit|str_replace|notebookedit|apply_patch)$").is_match(tool)
 }
 
-/// Records as fixes the attempts `succeeded` accepts: they did not fail.
+/// Ends a turn: attempts seen to work become fixes, and the rest are forgotten. Silence is not
+/// success, since a call that was refused, cancelled or is still running reports nothing.
+pub fn end_turn(state: &mut State) -> Vec<String> {
+    let fixed = confirm_attempts(state, |_, a| a.seen);
+    state.attempts.clear();
+    fixed
+}
+
+/// Records as fixes the attempts `succeeded` accepts.
 /// Returns the patterns that got a fix.
 pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) -> bool) -> Vec<String> {
     let (confirmed, waiting): (Vec<Attempt>, Vec<Attempt>) = std::mem::take(&mut state.attempts)
@@ -316,7 +334,6 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
     state.attempts = waiting;
     let turn = state.clock.turn;
     let mut fixed = Vec::new();
-    let written = state.last_write_call;
     for a in confirmed {
         forget_failures(state, &a);
         let Some(p) = state.patterns.iter_mut().find(|p| p.id == a.pattern_id) else {
@@ -331,7 +348,9 @@ pub fn confirm_attempts(state: &mut State, succeeded: impl Fn(&State, &Attempt) 
             .collect();
         fixed.push(p.id.clone());
         p.fixes.push(Fix {
-            clean: !(written > open.call && written < a.call),
+            call_id: a.id.clone(),
+            clean: a.clean,
+            verified: a.verified,
             failed: open.summary,
             worked: a.summary,
             failed_command: open.command,

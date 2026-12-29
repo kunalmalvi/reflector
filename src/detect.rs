@@ -116,6 +116,12 @@ const WRAPPERS: &[&str] = &[
 /// How much of a command is read for its head and excerpts.
 const COMMAND_WINDOW: usize = 4_000;
 
+/// Whether a command head only looks at things, so that a non-zero status is an answer.
+pub fn only_reads(head: &str) -> bool {
+    let program = head.split(' ').next().unwrap_or("");
+    READ_ONLY.contains(&program) || re!(r"^git (log|diff|show|blame|grep)").is_match(head)
+}
+
 fn base_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
@@ -848,7 +854,12 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
     all.push(signal(
         Recall,
         2.0,
-        r"(?:^|[.!?;:]\s*)from now on\b|^\s*(?:use|run|do|put|write|commit|name|keep)\b.{0,60}\bfrom now on\b|^\s*(?:(?:ok|okay|and|also)[,. ]+)?(?:please (?:always|never) |we (?:always|never) (?:use|run|write|put|commit|push|name|keep) |remember to )",
+        r"(?:^|[.!?;:]\s*)from now on\b|^\s*(?:use|run|do|put|write|commit|name|keep)\b.{0,60}\bfrom now on\b|^\s*(?:(?:ok|okay|and|also)[,. ]+)?(?:please (?:always|never) |we (?:always|never) (?:use|run|write|put|commit|push|name|keep) |remember to |(?:you should )?(?:never|always) (?:use|run|commit|push|edit|touch) )",
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"^\s*(?:please )?(?:do not|don't) use [\w./-]+ here\b",
     ));
     all.push(Signal {
         raw: true,
@@ -990,7 +1001,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         signals,
         repeat,
         instruction: has(re!(
-            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never|only) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
+            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
         )),
         ordinal,
         keywords: tokenize(&stripped, 12),

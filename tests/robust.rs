@@ -543,10 +543,10 @@ fn matching_two_large_patches_is_fast() {
         ..CallTargets::default()
     };
     let started = Instant::now();
-    note_call(&mut state, "t1", &targets, "", "", "");
+    note_call(&mut state, "t1", "", &targets, "", "", "");
     assert!(state.attempts.is_empty());
     targets.files.push("aaaaaaaaaaaaaaaa/file59999.py".to_owned());
-    note_call(&mut state, "t2", &targets, "", "", "");
+    note_call(&mut state, "t2", "", &targets, "", "", "");
     assert_eq!(state.attempts.len(), 1);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }

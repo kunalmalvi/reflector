@@ -543,6 +543,21 @@ fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
     (reported.map_or(output, str::to_owned), failed)
 }
 
+/// Whether a structured result states exit status 0 somewhere in it.
+fn exit_zero(value: &Value, depth: u8) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, v)| {
+            let status = matches!(key.as_str(), "exit_code" | "exitCode" | "returncode" | "exit");
+            (status && v.as_i64() == Some(0)) || (depth < 4 && exit_zero(v, depth + 1))
+        }),
+        Value::Array(items) => depth < 4 && items.iter().any(|v| exit_zero(v, depth + 1)),
+        Value::String(s) if depth < 4 && s.starts_with('{') => {
+            serde_json::from_str::<Value>(s).is_ok_and(|v| exit_zero(&v, depth + 1))
+        }
+        _ => false,
+    }
+}
+
 /// Fills in `error` or a successful `tool_response`, the two shapes the post-tool hook reads.
 fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
     let (output, marked) = result_of(harness, payload);
@@ -558,7 +573,18 @@ fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
         input.insert("error".to_owned(), json!(error));
     } else {
         input.insert("hook_event_name".to_owned(), json!("PostToolUse"));
-        input.insert("tool_response".to_owned(), json!({ "success": true }));
+        let zero = exit_code(harness, &output) == Some(0)
+            || ["tool_response", "tool_result", "tool_output", "result"]
+                .iter()
+                .filter_map(|key| payload.get(*key))
+                .chain(payload.pointer("/extra/result"))
+                .any(|result| exit_zero(result, 0));
+        let response = if zero {
+            json!({ "success": true, "exit_code": 0 })
+        } else {
+            json!({ "success": true })
+        };
+        input.insert("tool_response".to_owned(), response);
         input.remove("error");
     }
 }

@@ -111,6 +111,15 @@ macro_rules! re {
 
 // ---------------------------------------------------------------- basics
 
+/// How the user types a Reflector command. The Codex app rejects unknown `/` commands.
+pub fn command_word(platform: &str) -> &'static str {
+    if platform == "codex" {
+        "$reflector"
+    } else {
+        "/reflector"
+    }
+}
+
 /// Cuts to at most `max` characters, ending with an ellipsis when something was removed.
 pub fn truncate(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {

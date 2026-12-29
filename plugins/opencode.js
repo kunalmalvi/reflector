@@ -41,6 +41,9 @@ const denial = (out) =>
   out?.hookSpecificOutput?.permissionDecision === "deny" ? out.hookSpecificOutput.permissionDecisionReason : undefined
 
 /** What the shell tool printed and whether it failed, from either plugin API's result. */
+/** A rule is only ever learned from a command known to have exited with 0. */
+const succeeded = (code) => (code === 0 ? { success: true, exit_code: 0 } : { success: true })
+
 function failure(status, output, exitCode, message) {
   if (status === "error") return String(message || output || "tool failed")
   if (typeof exitCode === "number" && exitCode !== 0) return String(output || `exit code ${exitCode}`)
@@ -105,14 +108,14 @@ function reflector(directory) {
       }
       return reason
     },
-    async after(id, call, tool, input, error) {
+    async after(id, call, tool, input, error, code) {
       // The harness reports the call Reflector refused as failed; that is not the agent's mistake.
       if (refused.has(call)) return
       const payload = { ...base(id), tool_use_id: call, tool_name: tool, tool_input: input }
       keep(
         id,
         context(
-          await hook("post-tool", error === undefined ? { ...payload, tool_response: { success: true } } : { ...payload, error }),
+          await hook("post-tool", error === undefined ? { ...payload, tool_response: succeeded(code) } : { ...payload, error }),
         ),
       )
     },
@@ -161,7 +164,7 @@ async function setup(ctx) {
     quietly(async () => {
       const output = event.result?.output
       const error = failure(event.status, output?.output, output?.exitCode, event.error?.message)
-      await core.after(event.sessionID, event.id, event.tool, event.input, error)
+      await core.after(event.sessionID, event.id, event.tool, event.input, error, output?.exitCode)
     }),
   )
   await ctx.session.hook("experimental.idle", (event) =>
@@ -204,7 +207,7 @@ async function server({ directory, client }) {
     },
     "tool.execute.after": async ({ tool, sessionID, callID, args }, result) => {
       const error = failure("completed", result?.output, result?.metadata?.exit)
-      await core.after(sessionID, callID, tool, args, error)
+      await core.after(sessionID, callID, tool, args, error, result?.metadata?.exit)
     },
     event: async ({ event }) => {
       const properties = event.properties || {}

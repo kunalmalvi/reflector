@@ -146,7 +146,9 @@ fn learns_what_fixed_a_failure_and_drafts_a_rule() {
     s.prompt("run tests");
     s.fail_call("Bash", json!({ "command": "pytest -q" }), MISSING_MODULE);
     s.pre("Read", json!({ "file_path": "backend/conftest.py" }));
-    s.pre("Bash", json!({ "command": "cd backend && pytest -q" }));
+    let fix = json!({ "command": "cd backend && pytest -q" });
+    let (id, _) = s.pre("Bash", fix.clone());
+    s.succeed("Bash", fix, "ok", &id);
     s.stop("Tests pass.");
     s.prompt("add a test");
     let call = json!({ "command": "pytest -q tests/test_new.py" });

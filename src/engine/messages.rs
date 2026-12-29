@@ -5,7 +5,7 @@ use std::hash::Hash;
 
 use super::{active_rules, latest_mistake, mistake};
 use crate::rules::{complete_rule, live, parse_rule, validate_rule};
-use crate::state::{Config, Mode, Pattern, PatternStatus, Rule, Source, State};
+use crate::state::{Config, Fix, Mode, Pattern, PatternStatus, Rule, Source, State};
 use crate::text::{strip_quotes, truncate, unique};
 
 pub fn build_warning(state: &State, pattern: &Pattern, identical: bool) -> String {
@@ -55,20 +55,102 @@ fn quote_code(s: &str, max: usize) -> String {
     format!("`{}`", truncate(&s.replace('`', "'"), max))
 }
 
-/// The directory the failing command worked from: `cd DIR && <the same command>`.
-pub fn moved_into(failed: &str, worked: &str) -> Option<String> {
-    let found = re!(r"^cd\s+([\w./~-]+)\s*&&\s*(.+)$").captures(worked.trim())?;
-    (found[2].trim() == failed.trim() && !failed.trim().is_empty()).then(|| found[1].to_owned())
+/// A directory inside the project that a command moved into: `cd DIR && <the same command>`.
+pub fn moved_into(failed: &str, worked: &str, cwd: &str) -> Option<String> {
+    let found = re!(r"^cd\s+([\w./-]+)\s*&&\s*(.+)$").captures(worked.trim())?;
+    if found[2].trim() != failed.trim() || failed.trim().is_empty() {
+        return None;
+    }
+    let mut dir = found[1];
+    let root = cwd.trim_end_matches('/');
+    if dir.starts_with('/') {
+        // Inside the project only, and said relative to it.
+        dir = dir.strip_prefix(root).filter(|_| !root.is_empty())?.strip_prefix('/')?;
+    }
+    let dir = dir.trim_start_matches("./").trim_end_matches('/');
+    let elsewhere = dir.is_empty() || dir == "." || dir.starts_with('-') || dir.split('/').any(|part| part == "..");
+    (!elsewhere).then(|| dir.to_owned())
+}
+
+/// Whether the error says something was not where the command looked. A failing test, a lint or a
+/// syntax error says nothing about the directory.
+pub fn location_error(subtype: &str, error: &str) -> bool {
+    if matches!(
+        subtype,
+        "test_failure" | "lint_error" | "type_error" | "syntax" | "runtime" | "missing_command"
+    ) {
+        return false;
+    }
+    matches!(subtype, "wrong_path" | "import_error")
+        || re!(
+            r"(?i)no such file|cannot find|could ?n[o']t (find|locate|open)|not found|does not exist|missing script|no tests? (files )?(found|ran|collected|specified)|no test files|no targets specified|not a git repository|enoent|no [\w.-]+ found"
+        )
+        .is_match(error)
+}
+
+/// Programs that look at things or change files; running one instead of another command is not a fix.
+const NOT_A_REPLACEMENT: &[&str] = &[
+    "cat", "head", "tail", "less", "more", "grep", "rg", "find", "fd", "ls", "tree", "wc", "stat", "file", "which",
+    "type", "echo", "printf", "man", "code", "vim", "vi", "nano", "rm", "mv", "cp", "chmod", "chown", "sed", "awk",
+];
+
+/// Whether the error says that `program` itself is not there.
+fn says_missing(error: &str, program: &str) -> bool {
+    let error = error.to_lowercase();
+    let program = program.to_lowercase();
+    let forms = [
+        format!("{program}: command not found"),
+        format!("command not found: {program}"),
+        format!("{program}: not found"),
+        format!("'{program}' is not recognized"),
+        format!("env: {program}: no such file"),
+        format!("env: '{program}': no such file"),
+    ];
+    forms.iter().any(|form| {
+        error.match_indices(form.as_str()).any(|(at, _)| {
+            // `ipython: command not found` is not about `python`.
+            !error[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+    })
 }
 
 /// A program that does not exist here and the one that took its place, with the same arguments.
-pub fn replaced_program(pattern: &Pattern, failed: &str, worked: &str) -> Option<(String, String)> {
-    if pattern.subtype != "missing_command" {
+pub fn replaced_program(subtype: &str, error: &str, failed: &str, worked: &str) -> Option<(String, String)> {
+    if subtype != "missing_command" {
         return None;
     }
     let (old, arguments) = failed.trim().split_once(' ')?;
     let (new, same) = worked.trim().split_once(' ')?;
-    (old != new && arguments == same).then(|| (old.to_owned(), new.to_owned()))
+    let program = re!(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$");
+    let usable = |name: &str| program.is_match(name) && !NOT_A_REPLACEMENT.contains(&name);
+    (old != new && arguments == same && usable(old) && usable(new) && says_missing(error, old))
+        .then(|| (old.to_owned(), new.to_owned()))
+}
+
+/// The rule a verified fix speaks for, and whether it is about running from outside a directory.
+/// Its words are the agent's own command and fixed phrases.
+pub fn proven_rule(pattern: &Pattern, fix: &Fix, error: &str, cwd: &str) -> Option<(String, bool)> {
+    let head = pattern.command_head.as_str();
+    if !re!(r"^[A-Za-z0-9_+-]+( [A-Za-z0-9_:+-]+){0,2}$").is_match(head) {
+        return None;
+    }
+    if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command, cwd) {
+        // Looking around says nothing about how to do things here.
+        let program = fix.failed_command.split_whitespace().next().unwrap_or("");
+        let looks = NOT_A_REPLACEMENT.contains(&program) || matches!(program, "test" | "diff" | "pwd" | "cd");
+        return (!looks && location_error(&pattern.subtype, error)).then(|| {
+            let text = format!(
+                "When running `{head}` without a `cd`, always run `cd {dir}` first because it failed outside that directory."
+            );
+            (text, true)
+        });
+    }
+    let (old, new) = replaced_program(&pattern.subtype, error, &fix.failed_command, &fix.worked_command)?;
+    let text = format!("When running `{old}`, always use `{new}` instead because `{old}` is not installed here.");
+    Some((text, false))
 }
 
 /// `NAME=value` settings the working command added in front of the failing one.
@@ -120,14 +202,19 @@ pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
             "When starting {}, always check and stop any process already bound to the port first {because}.",
             quote_code(&head("the dev server"), 30)
         )
-    } else if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command) {
+    } else if let Some(dir) = moved_into(&fix.failed_command, &fix.worked_command, &state.cwd) {
         let head = head(fix.failed_command.split_whitespace().next().unwrap_or(""));
         format!(
             "When running {}, always run it from the {} directory {because}.",
             quote_code(&head, 30),
             quote_code(&dir, 60)
         )
-    } else if let Some((old, new)) = replaced_program(pattern, &fix.failed_command, &fix.worked_command) {
+    } else if let Some((old, new)) = replaced_program(
+        &pattern.subtype,
+        latest_mistake(state, pattern).map_or("", |m| m.error.as_str()),
+        &fix.failed_command,
+        &fix.worked_command,
+    ) {
         format!(
             "When running {}, always use {} instead {because}.",
             quote_code(&old, 30),
@@ -275,7 +362,7 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
     lines.push(format!("  {verb} [{}]: \"When …, always … because …\"", pattern.id));
     lines.push(
         if confirm {
-            "The user approves it with /reflector approve. Then apply it."
+            "The user approves it. Then apply it."
         } else {
             "It becomes active immediately. Apply it from now on, starting with the current task."
         }
@@ -375,6 +462,7 @@ fn quoted_rule(captured: &str) -> String {
     let end = body
         .match_indices(close)
         .map(|(i, _)| i)
+        .take_while(|&i| i <= 1000)
         .find(|&i| complete(&body[..i]))
         .or_else(|| body.rfind(close));
     strip_quotes(end.map_or(body, |i| &body[..i]))

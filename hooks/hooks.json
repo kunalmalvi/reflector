@@ -52,6 +52,23 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/dist/reflector",
+            "args": [
+              "hook",
+              "post-tool",
+              "--platform",
+              "claude"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "hooks": [

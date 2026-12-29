@@ -543,12 +543,18 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
             extensions.extend(exts.iter().map(|e| (*e).to_owned()));
         }
     }
+    // A rule about running a command without choosing a directory is not about `cd` itself.
+    let at_root = lower.contains("without a `cd`");
+    if at_root {
+        heads.retain(|h| h != "cd");
+    }
     Triggers {
         keywords: tokenize(&parsed.situation, 12),
         command_heads: unique(heads),
         tools: unique(tools),
         extensions: unique(extensions),
         paths: unique(paths),
+        at_root,
         ..Triggers::default()
     }
 }

@@ -77,7 +77,9 @@ export default function reflector(pi) {
     const failed = event.isError || (typeof code === "number" && code !== 0)
     const out = await hook(
       "post-tool",
-      failed ? { ...payload, error: textOf(event.content) || "tool failed" } : { ...payload, tool_response: { success: true } },
+      failed
+        ? { ...payload, error: textOf(event.content) || "tool failed" }
+        : { ...payload, tool_response: code === 0 ? { success: true, exit_code: 0 } : { success: true } },
     )
     const notes = [...waiting.splice(0), context(out)].filter(Boolean).join("\n\n")
     if (notes) return { content: [...event.content, { type: "text", text: notes }] }
