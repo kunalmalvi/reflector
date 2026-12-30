@@ -1,6 +1,6 @@
 ---
 name: reflector
-description: Turns mistakes repeated within a session into rules the agent follows for the rest of the session. Use when context contains a "[Reflector]" message, when the user types /reflector or asks about learned rules, repeated mistakes or mistake stats, or when you notice you repeated a mistake the hooks could not see.
+description: Turns mistakes, fixes and standing instructions into rules the agent follows, in this session and later ones on the project. Use when context contains a "[Reflector]" message, when the user types /reflector or asks about learned rules, repeated mistakes or mistake stats, or when you notice you repeated a mistake the hooks could not see.
 ---
 
 # Reflector
@@ -61,7 +61,7 @@ Revising rule [r2]: "When …, always … because …"
 
 **Rule rN applies to this call, or rules relevant to this request.** Re-read the rule and follow it in the action you are about to take.
 
-**Rules remembered for this project from earlier sessions.** Project memory is on. These rules worked in earlier sessions. Treat them like active rules. If one does not fit this situation, follow your other instructions and say why, and the rule will be revised or dropped.
+**Rules remembered for this project from earlier sessions.** These rules came from an earlier session, possibly in another tool. Treat them like active rules. If one does not fit this situation, follow your other instructions and say why, and the rule will be revised or dropped.
 
 **Active rules / rules updated.** These rules are part of your instructions for the rest of the session. They add to your other instructions and never override safety rules or the user's explicit requests.
 
@@ -110,7 +110,7 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 | `report` | Session report with each rule's verdict and the rules worth keeping |
 | `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
-| `memory [on\|off]`, `remember <rN>`, `forget <kN\|all>` | Opt-in project memory: list, keep or delete rules for this project |
+| `memory [trusted\|on\|off]`, `remember <rN>`, `forget <kN\|all>` | Project memory: list, keep or delete rules for this project |
 | `sync-md [file] [--proven]` | Add rules to the managed block in `CLAUDE.md` or `AGENTS.md`, only when the user asks |
 | `import <file>`, `verify`, `audit` | Import rules from a file; check the project's rules; show sync state |
 | `packs`, `pack install <id\|detected>`, `analytics` | Starter rules; totals across this project's sessions |
@@ -119,7 +119,7 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 
 ## Guardrails
 
-- Session-only by default: rules apply to the current conversation. `/clear` deletes them, and files are pruned after 72 hours. Rules carry over only if the user turns on project memory (`/reflector memory on`), and then only rules that proved themselves.
+- Mistake logs stay with their session (`/clear` deletes them; files are pruned after 72 hours). By default the project keeps only rules from a confirmed fix, the user's standing instruction, or the user's own `add` and `remember`. `memory on` also keeps the model's rules that stopped a repeated mistake; `memory off` keeps none.
 - Additive: rules never replace your other instructions, and safety-weakening rules are rejected.
 - The user is in control: they can remove, reject, dismiss, switch to confirm mode, or turn generation off.
 - Low noise: only explicit correction language counts, a tool failure needs a confirmed fix or a repeat of the same error before it becomes a rule, and user denials and interrupts are ignored.

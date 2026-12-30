@@ -203,8 +203,8 @@ Settings (session only unless --global)
   config                      Show the global config file and values
   clear                       Delete this session's mistakes and rules
 
-Project memory (opt-in; rules that worked are kept for the project and loaded into new sessions)
-  memory [on|off]             Show remembered rules for this project, or turn memory on/off (global)
+Project memory (rules kept for the project and loaded into new sessions, in any harness)
+  memory [trusted|on|off]     Show remembered rules, or set what is kept: trusted (default), every proven rule, none (global)
   remember <rN>               Keep a session rule for this project now, without waiting for it to prove itself
   forget <kN|all>             Delete remembered rules for this project
   audit                       Inspect project CLAUDE.md/AGENTS.md sync state, guardrails, and rule health
