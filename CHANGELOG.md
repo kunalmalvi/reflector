@@ -12,6 +12,10 @@
 - The model is told how to record a correction on your first message and every 20 messages after (about 130 tokens). `smart off`, `mode off` and Goose leave it out.
 - Rules naming a bare web address, `ssh`, `iwr` and the like are no longer kept for the project without `remember`.
 
+### Fixed
+
+- "Ask first" was refused as too thin, and "when fixing a bug" as too broad.
+
 ## 1.3.1
 
 Reflector speaks up much less when nothing is wrong. In 15 scripted coding sessions it added 27 messages instead of 65 and asked for no rules instead of 12, and in 240 simulated chats without any correction it asked for none instead of 63.

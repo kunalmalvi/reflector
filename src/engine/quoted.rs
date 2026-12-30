@@ -227,7 +227,9 @@ pub fn save_quoted(
             .mistakes
             .iter()
             .any(|m| m.turn == turn && m.source == Source::Tool);
-    let keep = mostly && !failed && !sends_elsewhere(&parsed.text);
+    // A question is rarely a standing instruction.
+    let asked = state.last_prompt.text.trim_end().ends_with(['?', '？', '؟']);
+    let keep = mostly && !failed && !asked && !sends_elsewhere(&parsed.text);
 
     // The same instruction, already written this turn: the user's words now stand behind it. Two
     // lines quoting the user are one only when both the situation and the action agree.

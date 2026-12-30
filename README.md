@@ -68,7 +68,16 @@ Agent: Reflector rule from "このプロジェクトでは必ず pnpm を使っ�
 Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks or backticks in your message, and a message over 300 characters or 3 lines counts as a paste. A short paste without quotation marks looks like typing.
+Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks or backticks in your message, and a message over 300 characters or 3 lines counts as a paste. A short paste without quotation marks looks like typing. A rule from a message that ends in a question mark stays in its session.
+
+How well this works depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
+
+| Who noticed | Corrections saved | Ordinary messages saved as rules |
+|---|---|---|
+| Phrase lists alone (they only ask for a rule, or count towards one) | 29 noticed | |
+| A strong model, two runs | 96 and 97 of 105, all 35 non-English ones | 0 of 177 |
+
+The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. Small local models do much worse: in CI, Qwen 2.5 7B saved 1 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests, depending on the wording it was given. With a small model, use `mode confirm`.
 
 The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 
@@ -281,7 +290,7 @@ By default Reflector keeps only rules that a failing tool's output could not hav
 |---|---|
 | A rule written from a fix the harness confirmed | Built from the agent's command and fixed phrases |
 | A rule for something you told it to do from now on | Your own instruction: a short message you typed, about what the rule says |
-| A rule your model wrote by quoting you | The words are in what you typed, they are at least half of that message, and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
+| A rule your model wrote by quoting you | The words are in what you typed, they are at least half of that message, the message is not a question and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
 | A rule you added yourself, once it has been applied | You wrote it |
 | A rule you keep with `/reflector remember rN` | You asked |
 
@@ -363,7 +372,7 @@ It writes rules on its own only from proof, as [described above](#how-it-learns)
 <details>
 <summary><b>Does it catch every correction?</b></summary>
 
-No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only as good as the model: a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
+No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only [as good as the model](#corrections-in-any-language): a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
 </details>
 
 <details>

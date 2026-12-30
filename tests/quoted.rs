@@ -722,16 +722,14 @@ fn everyday_instructions_are_not_too_broad_or_too_thin() {
 }
 
 #[test]
-fn the_example_in_the_note_saves_nothing_by_itself() {
+fn a_rule_from_a_question_stays_in_the_session() {
     let env = Env::new();
     let s = env.session("a");
-    let told = s.prompt("add a login page");
-    let example = told
-        .lines()
-        .find(|l| l.trim_start().starts_with("Reflector rule from \"usa"))
-        .unwrap();
-    s.stop(example);
-    assert!(rules(&s).is_empty());
+    let asked = "このプロジェクトで pnpm を使ってもらえますか？";
+    s.prompt(asked);
+    let out = s.stop(&line(asked, PNPM));
+    assert!(system_message(&out).contains("this session only"), "{out:?}");
+    assert_eq!(env.session("b").start("startup"), None);
 }
 
 #[test]
