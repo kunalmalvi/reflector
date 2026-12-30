@@ -22,7 +22,7 @@ use crate::state::{
     quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, MemoryMode, Rule,
     RuleStatus, State, Store,
 };
-use crate::text::{ms_from_iso, now_iso, now_ms, redact, sha256_hex};
+use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
 record!(
     pub struct MemoryRule {
@@ -53,13 +53,14 @@ pub fn project_root(cwd: &str) -> PathBuf {
     let start = resolve(if cwd.is_empty() { "." } else { cwd });
     // A home directory under git (dotfiles) is not a project: it would share one memory among all
     // the folders below it.
+    let real = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let home = ["HOME", "USERPROFILE"]
         .iter()
         .find_map(std::env::var_os)
-        .map(PathBuf::from);
+        .map(|home| real(Path::new(&home)));
     start
         .ancestors()
-        .find(|dir| dir.join(".git").exists() && home.as_deref() != Some(dir))
+        .find(|dir| dir.join(".git").exists() && home.as_ref() != Some(&real(dir)))
         .map_or_else(|| start.clone(), PathBuf::from)
 }
 
@@ -207,12 +208,13 @@ pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Conf
     let root = project_root(cwd);
     update_memory(store, cwd, |data| {
         prune(data, cfg);
-        // The project has been rearranged since: the rule would now send commands nowhere.
-        data.rules
-            .retain(|k| named_folder(&k.text).is_none_or(|folder| root.join(folder).is_dir()));
         let mut added = 0;
         for k in &mut data.rules {
             if state.rules.iter().any(|r| r.memory_id.as_deref() == Some(&k.id)) {
+                continue;
+            }
+            // Not on this branch, or gone: do not send commands nowhere, and let the TTL expire it.
+            if named_folder(&k.text).is_some_and(|folder| !root.join(folder).is_dir()) {
                 continue;
             }
             let Some(parsed) = parse_rule(&k.text) else { continue };
@@ -260,7 +262,7 @@ fn true_elsewhere(state: &State, rule: &Rule, root: &Path) -> bool {
 
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
-    if rule.model_revised && !rule.remember && mode != MemoryMode::Project {
+    if rule.model_revised && mode != MemoryMode::Project {
         return false;
     }
     let verdict = verdict(state, rule);
@@ -269,7 +271,11 @@ fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
     let instructed = rule
         .pattern_id
         .as_deref()
-        .is_some_and(|id| state.patterns.iter().any(|p| p.id == id && p.instructed));
+        .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
+        .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.keywords).shared > 0)
+        // A line pasted into a prompt can read like an order. One that sends work somewhere else
+        // is for the user to keep, with `remember`.
+        && !re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(&rule.text);
     let certain = (rule.proven || instructed) && matches!(verdict, Verdict::Worked | Verdict::Unproven);
     certain
         || worked && (rule.remember || rule.source == "user" && rule.applied > 0)

@@ -134,8 +134,11 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
     }
     hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
     // Nothing to load is nothing to write: no session or memory file is made for it.
+    let home = Some(hook.load().home)
+        .filter(|h| hook.exists() && !h.is_empty())
+        .unwrap_or_else(|| hook.cwd.clone());
     let use_memory =
-        cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off && !load_memory(hook.store, &hook.cwd).rules.is_empty();
+        cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off && !load_memory(hook.store, &home).rules.is_empty();
     if !hook.exists() && !use_memory {
         return Ok(None);
     }
@@ -146,7 +149,7 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
         let settings = cfg.for_session(state);
         // Memory is best effort: a failure here must not lose the session's own rules.
         let loaded = if use_memory {
-            load_into_session(hook.store, state, &hook.cwd, &cfg).unwrap_or(0)
+            load_into_session(hook.store, state, &home, &cfg).unwrap_or(0)
         } else {
             0
         };
@@ -230,8 +233,9 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
             let mut args = command_args(g[1]);
             // First, where nothing typed can take it for its own value.
             args.splice(0..0, ["--session".to_owned(), hook.session_id.clone()]);
+            let started = hook.exists().then(|| hook.load().home).filter(|home| !home.is_empty());
             let ctx = cli::Context {
-                cwd: hook.cwd.clone(),
+                cwd: started.unwrap_or_else(|| hook.cwd.clone()),
                 platform: hook.platform.to_owned(),
                 session_id: None,
             };
@@ -290,6 +294,14 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 (Event::Threshold, _) => parts.push(build_rule_request(state, &state.patterns[p], &cfg)),
                 (Event::Revise, Some(r)) => {
                     parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
+                }
+                (Event::Recurrence, Some(r)) if det.instruction && det.typed => {
+                    state.rules[r].reinstructed_turn = Some(turn);
+                    let rule = &state.rules[r];
+                    parts.push(format!(
+                        "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"",
+                        rule.id, rule.text, rule.id
+                    ));
                 }
                 (Event::Recurrence, Some(r)) => {
                     parts.push(format!(
@@ -896,7 +908,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
-                .max_by_key(|&i| state.patterns[i].requested_turn)
+                .max_by_key(|&i| (!state.patterns[i].instructed, state.patterns[i].requested_turn))
                 .map(|i| state.patterns[i].id.clone())
         });
         let known = pid.as_deref().and_then(|id| pattern_index(state, id));
@@ -944,7 +956,8 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         } else {
             let result = revise_rule(state, id, text);
             if let Some(r) = rule_index(state, id).filter(|_| result.is_ok()) {
-                state.rules[r].model_revised = true;
+                state.rules[r].model_revised = state.rules[r].reinstructed_turn != Some(state.clock.turn);
+                state.rules[r].remember = false;
             }
             result
         };
@@ -1029,7 +1042,12 @@ fn on_stop(
     }
     if cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off {
         // Best effort: memory must not break the end of a turn.
-        saved.extend(sync_session(hook.store, state, &hook.cwd, &cfg).unwrap_or_default());
+        let home = if state.home.is_empty() {
+            hook.cwd.clone()
+        } else {
+            state.home.clone()
+        };
+        saved.extend(sync_session(hook.store, state, &home, &cfg).unwrap_or_default());
     }
 
     let mut out = Map::new();

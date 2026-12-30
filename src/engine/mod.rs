@@ -299,7 +299,7 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
     // "I already told you" says this is at least the second time, whatever Reflector saw.
     let told_before = cfg.smart && det.kind == MistakeType::Recall && det.repeat;
     p.count = (p.count + 1).max(det.ordinal).max(if told_before { 2 } else { 0 });
-    p.instructed |= det.instruction;
+    p.instructed |= det.instruction && det.typed;
     p.last_turn = turn;
     p.mistake_ids.push(mistake.id.clone());
     state.mistakes.push(mistake);
@@ -800,6 +800,7 @@ pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
     let linked = rule.pattern_id.as_deref().and_then(|p| pattern_index(state, p));
     if let Some(p) = linked {
         state.patterns[p].no_auto = true;
+        state.patterns[p].instructed = false;
         if state.patterns[p].rule_id.as_deref() == Some(state.rules[index].id.as_str()) {
             state.patterns[p].rule_id = None;
             if state.patterns[p].status != PatternStatus::Dismissed {
@@ -814,6 +815,7 @@ pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
 pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
     let index = pattern_index(state, id)?;
     state.patterns[index].status = PatternStatus::Dismissed;
+    state.patterns[index].instructed = false;
     let rule = state.patterns[index]
         .rule_id
         .as_deref()

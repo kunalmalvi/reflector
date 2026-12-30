@@ -251,6 +251,7 @@ record!(
         proven: bool,
         // Its present wording is the model's rewrite, not yet seen by the user.
         model_revised: bool,
+        reinstructed_turn: Option<i64>,
         memory_applied_synced: i64,
         memory_recurrences_synced: i64,
         memory_struck: bool,

@@ -119,6 +119,15 @@ fn view(cmd: &Command, state: &State, cfg: &Config) -> io::Result<Output> {
     })
 }
 
+/// The project whose memory this session uses: where it started.
+fn memory_cwd(cmd: &Command, state: &State) -> String {
+    cmd.flags
+        .cwd
+        .clone()
+        .or_else(|| Some(state.home.clone()).filter(|c| !c.is_empty()))
+        .unwrap_or_else(|| project_cwd(cmd, state))
+}
+
 /// The directory project files of this session live in.
 fn project_cwd(cmd: &Command, state: &State) -> String {
     cmd.flags
@@ -266,7 +275,7 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
                     .filter(|r| r.status == RuleStatus::Removed && r.pattern_id.as_ref() == Some(&state.patterns[i].id))
                     .filter_map(|r| r.memory_id.clone())
                     .collect();
-                let cwd = project_cwd(cmd, state);
+                let cwd = memory_cwd(cmd, state);
                 for k in removed {
                     forget_rule(cmd.store, &cwd, &k)?;
                 }
@@ -304,7 +313,7 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     if id.is_empty() {
         return Ok(Output::usage("Usage: remove <rN|all>"));
     }
-    let cwd = project_cwd(cmd, state);
+    let cwd = memory_cwd(cmd, state);
     if id == "all" {
         let live: Vec<usize> = (0..state.rules.len())
             .filter(|&i| matches!(state.rules[i].status, RuleStatus::Active | RuleStatus::Proposed))
@@ -390,14 +399,21 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
         return Ok(Output::failed(format!("No active rule {id}. See /reflector list.")));
     };
     let rule = &state.rules[i];
-    let cwd = project_cwd(cmd, state);
+    let cwd = memory_cwd(cmd, state);
     if let Some(k) = &rule.memory_id {
         // It may have been forgotten since.
         if try_load_memory(cmd.store, &cwd)?.rules.iter().any(|x| &x.id == k) {
-            return Ok(Output::ok(format!(
-                "{} is already kept for this project as {k}.",
-                rule.id
-            )));
+            let text = rule.text.clone();
+            crate::memory::update_memory(cmd.store, &cwd, |data| {
+                for x in data.rules.iter_mut().filter(|x| &x.id == k && x.text != text) {
+                    x.text = text.clone();
+                    x.strikes = 0;
+                }
+            })?;
+            let said = format!("{} is already kept for this project as {k}.", rule.id);
+            state.rules[i].model_revised = false;
+            state.rules[i].remember = true;
+            return Ok(Output::ok(said));
         }
     }
     let cfg = cmd.store.load_config();
@@ -413,6 +429,7 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     };
     state.rules[i].memory_id = Some(kept.id.clone());
     state.rules[i].remember = true;
+    state.rules[i].model_revised = false;
     let off = if cfg.memory == MemoryMode::Off {
         "\n  Project memory is off, so it will not load into new sessions until you run: /reflector memory trusted"
     } else {
