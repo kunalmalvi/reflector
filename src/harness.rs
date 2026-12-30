@@ -58,6 +58,11 @@ impl Harness {
         self.continues && !self.injects.contains(&"user-prompt")
     }
 
+    /// Whether a standing note can reach the model without a tool call being refused to carry it.
+    pub fn takes_notes(self) -> bool {
+        !self.deny_to_inject || self.injects.contains(&"user-prompt")
+    }
+
     /// Their command files have the agent run `/reflector`, so the prompt hook must not run it too.
     fn agent_runs_commands(self) -> bool {
         matches!(self.name, "cursor" | "augment")

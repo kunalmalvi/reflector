@@ -284,6 +284,9 @@ pub fn sends_elsewhere(text: &str) -> bool {
 
 /// Whether the user's own typed instruction asks for what this rule says.
 fn instructed(state: &State, rule: &Rule) -> bool {
+    if rule.user_words && !sends_elsewhere(&rule.text) {
+        return true;
+    }
     rule.pattern_id
         .as_deref()
         .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))

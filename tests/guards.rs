@@ -203,7 +203,8 @@ fn acknowledgements_record_corrections_the_prompt_hook_missed() {
         "the config parser must use tabs",
         "use tabs in the config parser please",
     ] {
-        assert_eq!(s.prompt(prompt), "");
+        let told = s.prompt(prompt);
+        assert!(!told.contains("pattern p1"), "{told}");
         s.stop("You're right, sorry. I switched the config parser to tabs.");
     }
     let state = s.state();

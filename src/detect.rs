@@ -1121,6 +1121,23 @@ fn is_command(prompt: &str) -> bool {
     prompt.trim_start().starts_with(['/', '$'])
 }
 
+/// Short enough, and not wrapped by the harness, to be the user's own words.
+pub fn is_typed(prompt: &str) -> bool {
+    let p = prompt.trim();
+    !p.is_empty()
+        && !is_command(p)
+        && p.chars().count() <= 300
+        && p.lines().count() <= 3
+        // Harnesses wrap what they send themselves; pasted material is long or fenced.
+        && !p.starts_with(['<', '['])
+        && !p.contains("```")
+        && !re!(r"(?m)Traceback \(most recent call last\)|^\s*[A-Z][A-Za-z0-9_]*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at")
+            .is_match(p)
+        && !["Another Claude session", "This session is being continued", "Stop hook feedback"]
+            .iter()
+            .any(|w| p.starts_with(w))
+}
+
 fn correction(prompt: &str) -> Detection {
     let shown = one_line(&redact_start(prompt, 300));
     Detection {
@@ -1252,19 +1269,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
             || has(re!(
                 r"(?-u:\b)(?:from now on|(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
             )),
-        typed: {
-            let p = prompt.trim();
-            p.chars().count() <= 300
-                && p.lines().count() <= 3
-                // Harnesses wrap what they send themselves; pasted material is long or fenced.
-                && !p.starts_with(['<', '['])
-                && !p.contains("```")
-                && !re!(r"(?m)Traceback \(most recent call last\)|^\s*[A-Z][A-Za-z0-9_]*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at")
-                    .is_match(p)
-                && !["Another Claude session", "This session is being continued", "Stop hook feedback"]
-                    .iter()
-                    .any(|w| p.starts_with(w))
-        },
+        typed: is_typed(prompt),
         ordinal,
         keywords: tokenize(&stripped, 12),
         ..correction(prompt)

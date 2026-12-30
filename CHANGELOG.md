@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+
+- **Corrections in any language.** Your AI model can now write a rule from what you told it, quoting your words. Reflector saves it only if the quote is in the message you typed that turn, so a tool, a web page or a paste cannot speak for you. It is kept for the project when your words were at least half the message and nothing had failed in that turn; otherwise Reflector says it is for this session only.
+- A newer instruction replaces the rule it changes, in any language.
+
+### Changed
+
+- The model is told how to record a correction on your first message and every 20 messages after (about 100 tokens). `smart off`, `mode off` and Goose leave it out.
+
 ## 1.3.1
 
 Reflector speaks up much less when nothing is wrong. In 15 scripted coding sessions it added 27 messages instead of 65 and asked for no rules instead of 12, and in 240 simulated chats without any correction it asked for none instead of 63.

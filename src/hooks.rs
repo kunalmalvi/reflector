@@ -10,16 +10,18 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, only_reads, start_dir,
-    summarize_call, Detection,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, only_reads,
+    start_dir, summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
     note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
 };
 use crate::engine::messages::{
-    build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
+    build_revision_request, build_rule_request, build_warning, correction_note, parse_agent_reply, rules_block,
+    rules_hash, Reply,
 };
+use crate::engine::quoted::{narrower, save_quoted};
 use crate::engine::{
     active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, note_applied, pattern_index,
     pending_patterns, propose_revision, ran_in, record_mistake, revise_rule, rule_index, rules_for_tool_call,
@@ -27,8 +29,10 @@ use crate::engine::{
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{live, parse_rule, validate_rule};
-use crate::state::{Config, FailedCall, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
-use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, tokenize, truncate};
+use crate::state::{
+    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, RuleStatus, State, Store,
+};
+use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
 /// The note shown to the user for rules learned from fixes.
 fn announce(learned: &[String]) -> Map<String, Value> {
@@ -96,6 +100,11 @@ impl Hook<'_> {
     fn is_subagent(&self) -> bool {
         !self.text("agent_id").is_empty()
     }
+}
+
+/// Whether the model is to be told how to record a correction the user makes.
+fn listens(platform: &str, cfg: &Config) -> bool {
+    cfg.mode != Mode::Off && cfg.smart && cfg.tracks(MistakeType::Recall) && crate::harness::get(platform).takes_notes()
 }
 
 pub fn cap_text(text: &str) -> String {
@@ -168,6 +177,9 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
             parts.push(build_rule_request(state, &state.patterns[i], &settings));
         }
         mark_injected(state);
+        if source == "compact" && state.told_turn > 0 && listens(hook.platform, &settings) {
+            parts.push(correction_note(hook.platform));
+        }
         parts.retain(|p| !p.is_empty());
         (parts.join("\n\n"), loaded)
     })?;
@@ -282,6 +294,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.text = truncate(&redact_start(prompt, 600), 600);
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
+    state.last_prompt.typed = is_typed(prompt);
     if let Some(mut det) = detected {
         det.context = reply_before;
         let outcome = record_mistake(state, &det, &cfg);
@@ -356,6 +369,8 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
         }
     }
 
+    // A request already says what to write; the note waits for a turn without one.
+    let asked = parts.iter().any(|p| p.contains("Put this line"));
     let changed = rules_hash(state) != state.injected.rules_hash;
     let stale = active_rules(state).next().is_some() && turn - state.injected.turn >= FULL_REFRESH_TURNS;
     if changed || stale {
@@ -383,6 +398,12 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 note_applied(state, i, false);
             }
         }
+    }
+    let due = state.told_turn == 0 || turn - state.told_turn >= FULL_REFRESH_TURNS;
+    // A harness that does not pass the message on has no words to check a quote against.
+    if due && !asked && !prompt.trim().is_empty() && listens(hook.platform, &cfg) {
+        state.told_turn = turn;
+        parts.push(correction_note(hook.platform));
     }
     parts.retain(|p| !p.is_empty());
     (parts.join("\n\n"), learned)
@@ -923,10 +944,7 @@ fn overridden(state: &State, pattern: Option<usize>, text: &str) -> Option<Strin
     }
     let id = validate_rule(text, &targets, None).conflict?.1;
     let rule = &state.rules[rule_index(state, &id)?];
-    // A rule for a narrower situation is an exception to the old one, not its replacement.
-    let was = tokenize(&parse_rule(&rule.text)?.situation, 20);
-    let now = tokenize(&parsed.situation, 20);
-    if now.iter().any(|w| !was.contains(w)) && was.iter().all(|w| now.contains(w)) {
+    if narrower(&rule.text, &parsed) {
         return None;
     }
     (rule.text != parsed.text).then_some(id)
@@ -1093,12 +1111,20 @@ fn on_stop(
     // Remember what the agent said, so a correction in the next prompt shows what it reacted to.
     let plain = message
         .lines()
-        .filter(|l| !re!(r"(?i)(adding|proposing|revising) rule|reflector:").is_match(l))
+        .filter(|l| !re!(r"(?i)(adding|proposing|revising) rule|reflector:|reflector rule").is_match(l))
         .collect::<Vec<_>>()
         .join(" ");
     state.last_reply.turn = turn;
     state.last_reply.excerpt = truncate(&one_line(&redact(&plain)), 200);
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
+    // After the lines that answer a request, so that one correction is not saved twice.
+    let mut from_words = Vec::new();
+    for quoted in &reply.quoted {
+        if let Some(heard) = save_quoted(state, quoted, &cfg) {
+            saved.push(heard.note);
+            from_words.extend(heard.id);
+        }
+    }
     // After the reply, so that a rule the model wrote itself wins over one drawn from the fix.
     saved.extend(learn_from_fixes(state, fixed, &cfg));
 
@@ -1117,6 +1143,19 @@ fn on_stop(
             state.home.clone()
         };
         saved.extend(sync_session(hook.store, state, &home, &cfg).unwrap_or_default());
+        // Say so when the project does not have what the session now follows.
+        for id in &from_words {
+            let Some(rule) = rule_index(state, id).map(|i| &state.rules[i]) else {
+                continue;
+            };
+            let missing = match &rule.memory_id {
+                _ if rule.status != RuleStatus::Active => continue,
+                None => format!("{id} is for this session only"),
+                Some(_) if rule.model_revised => format!("the project still has the old wording of {id}"),
+                Some(_) => continue,
+            };
+            saved.push(format!("{missing}; /reflector remember {id} keeps it for the project"));
+        }
     }
 
     let mut out = Map::new();

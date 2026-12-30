@@ -6,6 +6,7 @@
 
 pub mod guard;
 pub mod messages;
+pub mod quoted;
 
 use crate::detect::{call_targets, Detection};
 use crate::rules::{live, rule_triggers, validate_rule};
@@ -799,6 +800,7 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
     rule.triggers = rule_triggers(&parsed, pattern.as_ref());
     rule.text = parsed.text;
     rule.proven = false;
+    rule.user_words = false;
     rule.model_revised = false;
     rule.pending_revision = None;
     rule.recurrences = 0;

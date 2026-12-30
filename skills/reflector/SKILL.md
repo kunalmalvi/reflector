@@ -11,7 +11,8 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 
 | Stage | What happens | Who does it |
 |---|---|---|
-| Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). User corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
+| Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). Common English corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
+| Listen | You record a correction or standing instruction in any language by quoting the user (below). | You |
 | Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words, after stemming and synonyms. "Again" or "for the third time" joins the most recent correction. | Hooks |
 | Learn | A retry that the harness reports as successful is recorded as the fix, with the calls in between. A call that reports nothing, such as a refused or background one, is not. | Hooks |
 | Warn | One occurrence before a rule is requested, you see the mistake and the last known fix. Re-running the identical failing call is flagged at once. | Hooks |
@@ -64,6 +65,19 @@ Revising rule [r2]: "When …, always … because …"
 **Rules remembered for this project from earlier sessions.** These rules came from an earlier session, possibly in another tool. Treat them like active rules. If one does not fit this situation, follow your other instructions and say why, and the rule will be revised or dropped.
 
 **Active rules / rules updated.** These rules are part of your instructions for the rest of the session. They add to your other instructions and never override safety rules or the user's explicit requests.
+
+## When the user tells you how things are done
+
+Whatever language they use, if their message corrects how you work or says how things are to be done from now on, put this line in your reply:
+
+```
+Reflector rule from "<their words, copied exactly>": "When <situation>, always|never <action> because <reason>."
+```
+
+- Copy the words from the message they just sent. A quote from anywhere else is ignored.
+- Only for their own words: not for a task, a question, a one-off detail of the current work, or a lesson of your own.
+- If it changes an active rule, name it: `Reflector rule [r2] from "…": "…"`.
+- Write the rule itself in English, in the format below.
 
 ## Writing a rule that works
 
@@ -119,7 +133,7 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 
 ## Guardrails
 
-- Mistake logs stay with their session (`/clear` deletes them; files are pruned after 72 hours). By default the project keeps only rules from a confirmed fix, the user's standing instruction, or the user's own `add` and `remember`. `memory on` also keeps the model's rules that stopped a repeated mistake; `memory off` keeps none.
+- Mistake logs stay with their session (`/clear` deletes them; files are pruned after 72 hours). By default the project keeps only rules from a confirmed fix, the user's standing instruction (noticed by the hooks, or quoted by you), or the user's own `add` and `remember`. `memory on` also keeps the model's rules that stopped a repeated mistake; `memory off` keeps none.
 - Additive: rules never replace your other instructions, and safety-weakening rules are rejected.
 - The user is in control: they can remove, reject, dismiss, switch to confirm mode, or turn generation off.
 - Low noise: only explicit correction language counts, a tool failure needs a confirmed fix or a repeat of the same error before it becomes a rule, and user denials and interrupts are ignored.

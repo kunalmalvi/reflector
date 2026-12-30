@@ -43,7 +43,7 @@ Reflector acts as soon as the evidence is strong enough, and waits when it is no
 | Evidence | When a rule is created |
 |---|---|
 | **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
-| **You say how it is done**: "never use npm here", "from now on …" | **After that one message** |
+| **You say how it is done**, in any language: "never use npm here", "pnpm を使って" | **After that one message** |
 | **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
 | Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
 
@@ -56,6 +56,21 @@ It is strict about proof. Reflector writes a rule of its own only when all of th
 - For a replacement, the error says the old program is missing.
 
 Reflector does not see changes you make yourself.
+
+### Corrections in any language
+
+A fixed list of phrases misses most of what people actually say. So your AI model, which understands you, can write the rule, and Reflector checks it before saving:
+
+```text
+You:   いや、このプロジェクトでは必ず pnpm を使ってください
+Agent: Reflector rule from "このプロジェクトでは必ず pnpm を使ってください": "When installing
+       packages here, always use pnpm because the user requires it."
+Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
+```
+
+Reflector saves it only if the quoted words are in the message you just typed. A rule that quotes a file, a web page, a paste, a subagent or an earlier message is ignored. The quote proves the words are yours, not that the rule says what you meant, so every rule saved this way is shown to you.
+
+The model is told about this once, and again every 20 messages (about 100 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
 
 ## See it in action
 
@@ -95,7 +110,7 @@ And `/reflector report` shows whether each rule worked:
 | Capability | What it does |
 |---|---|
 | **Failure detection** | Failed commands, builds, tests and edits, grouped when the same error returns even if paths, line numbers or ids differ |
-| **Correction detection** | "That's wrong", "I already told you", "it is still broken", "never use npm here" |
+| **Correction detection** | Common English phrasings are noticed directly; anything else, in any language, through [your model quoting you](#corrections-in-any-language) |
 | **Evidence-based learning** | One, two or three occurrences, depending on how certain the lesson is |
 | **Timely reminders** | The rule comes back with the next matching command, tool, file type or path |
 | **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block a third identical attempt |
@@ -159,7 +174,7 @@ When the program changes, CI installs Reflector into the real tool, has it work 
 | **GitHub Copilot CLI** | `copilot` | |
 | **Qwen Code** | `qwen` | |
 | **JetBrains Junie CLI** | `junie` | Reads rules written in the final answer. Not tested on Windows |
-| **Goose** | `goose` | A reminder refuses the call once, which is how Goose takes text before a call |
+| **Goose** | `goose` | A reminder refuses the call once, which is how Goose takes text before a call. Only common English corrections are noticed |
 | **Crush** | `crush` | Cannot see your messages, so no corrections are learned |
 | **OpenCode** 1 and 2 | `opencode` | |
 | **Kilo Code** | `kilo` | |
@@ -264,6 +279,7 @@ By default Reflector keeps only rules that a failing tool's output could not hav
 |---|---|
 | A rule written from a fix the harness confirmed | Built from the agent's command and fixed phrases |
 | A rule for something you told it to do from now on | Your own instruction: a short message you typed, about what the rule says |
+| A rule your model wrote by quoting you | The words are in what you typed, they are at least half of that message, and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
 | A rule you added yourself, once it has been applied | You wrote it |
 | A rule you keep with `/reflector remember rN` | You asked |
 
@@ -327,7 +343,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 <details>
 <summary><b>Does it cost extra?</b></summary>
 
-No. Rules learned from a confirmed fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens.
+No. Rules learned from a confirmed fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens. Telling the model how to record your corrections adds about 100 tokens once, and again every 20 messages.
 </details>
 
 <details>
@@ -345,7 +361,7 @@ It writes rules on its own only from proof, as [described above](#how-it-learns)
 <details>
 <summary><b>Does it catch every correction?</b></summary>
 
-No. It recognises common ways of saying something is wrong, and also notices when the agent replies "You're right". Some phrasings slip through. Use `reflector record` to log one yourself.
+No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only as good as the model: a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
 </details>
 
 <details>
