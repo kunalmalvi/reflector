@@ -14,7 +14,7 @@ use crate::engine::{
     RuleSource, Saved, Verdict,
 };
 use crate::json::Field;
-use crate::memory::{remember_rule, try_load_memory, Remember, Remembered};
+use crate::memory::{forget_rule, remember_rule, try_load_memory, Remember, Remembered};
 use crate::packs;
 use crate::rules::{live, validate_rule};
 use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
@@ -253,12 +253,23 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
                 saved(revise_rule(state, &first, &rest), "Revised")
             }
         }
-        "remove" => remove(state, &first),
+        "remove" => remove(cmd, state, &first)?,
         "approve" => approve(state, &first),
         "reject" => reject(state, &first),
         "remember" => remember(cmd, state, &first)?,
         "dismiss" => match dismiss_pattern(state, &first) {
             Some(i) => {
+                // A rule that went with it must not come back from project memory.
+                let removed: Vec<String> = state
+                    .rules
+                    .iter()
+                    .filter(|r| r.status == RuleStatus::Removed && r.pattern_id.as_ref() == Some(&state.patterns[i].id))
+                    .filter_map(|r| r.memory_id.clone())
+                    .collect();
+                let cwd = project_cwd(cmd, state);
+                for k in removed {
+                    forget_rule(cmd.store, &cwd, &k)?;
+                }
                 let p = &state.patterns[i];
                 Output::ok(format!(
                     "Dismissed {} ({}/{}); similar events will be ignored this session.",
@@ -288,33 +299,41 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     })
 }
 
-fn remove(state: &mut State, id: &str) -> Output {
+/// A removed rule is gone: the copy kept for the project goes too, or it would be back next time.
+fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     if id.is_empty() {
-        return Output::usage("Usage: remove <rN|all>");
+        return Ok(Output::usage("Usage: remove <rN|all>"));
     }
+    let cwd = project_cwd(cmd, state);
     if id == "all" {
         let live: Vec<usize> = (0..state.rules.len())
             .filter(|&i| matches!(state.rules[i].status, RuleStatus::Active | RuleStatus::Proposed))
             .collect();
         for &i in &live {
             set_rule_status(state, i, RuleStatus::Removed);
+            if let Some(k) = state.rules[i].memory_id.take() {
+                forget_rule(cmd.store, &cwd, &k)?;
+            }
         }
         let ids: Vec<&str> = live.iter().map(|&i| state.rules[i].id.as_str()).collect();
-        return Output::ok(if ids.is_empty() {
+        return Ok(Output::ok(if ids.is_empty() {
             "No rules to remove.".to_owned()
         } else {
             format!("Removed {}.", ids.join(", "))
-        });
+        }));
     }
     let Some(i) = rule_index(state, id).filter(|&i| state.rules[i].status != RuleStatus::Removed) else {
-        return Output::failed(format!("No rule {id}. See /reflector list."));
+        return Ok(Output::failed(format!("No rule {id}. See /reflector list.")));
     };
     set_rule_status(state, i, RuleStatus::Removed);
+    let mut hint = String::new();
+    if let Some(k) = state.rules[i].memory_id.take() {
+        if forget_rule(cmd.store, &cwd, &k)? > 0 {
+            hint = format!("\n  Also removed from project memory ({k}).");
+        }
+    }
     let rule = &state.rules[i];
-    let hint = rule.memory_id.as_ref().map_or_else(String::new, |k| {
-        format!("\n  Removed for this session only. To delete it for the project: /reflector forget {k}")
-    });
-    Output::ok(format!("Removed {}: {}{hint}", rule.id, rule.text))
+    Ok(Output::ok(format!("Removed {}: {}{hint}", rule.id, rule.text)))
 }
 
 fn approve(state: &mut State, id: &str) -> Output {
@@ -394,10 +413,10 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     };
     state.rules[i].memory_id = Some(kept.id.clone());
     state.rules[i].remember = true;
-    let off = if cfg.memory == MemoryMode::Project {
-        ""
+    let off = if cfg.memory == MemoryMode::Off {
+        "\n  Project memory is off, so it will not load into new sessions until you run: /reflector memory trusted"
     } else {
-        "\n  Project memory is off, so it will not load into new sessions until you run: /reflector memory on"
+        ""
     };
     Ok(Output::ok(format!(
         "Kept {} for this project as {}.{off}",

@@ -25,7 +25,7 @@ use crate::engine::{
     pending_patterns, propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call,
     rules_relevant_to_prompt, Event, RuleSource,
 };
-use crate::memory::{load_into_session, sync_session};
+use crate::memory::{load_into_session, load_memory, sync_session};
 use crate::rules::{live, parse_rule};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
@@ -133,7 +133,9 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
         hook.store.delete_state(&hook.session_id)?;
     }
     hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
-    let use_memory = cfg.memory == MemoryMode::Project;
+    // Nothing to load is nothing to write: no session or memory file is made for it.
+    let use_memory =
+        cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off && !load_memory(hook.store, &hook.cwd).rules.is_empty();
     if !hook.exists() && !use_memory {
         return Ok(None);
     }
@@ -1021,7 +1023,7 @@ fn on_stop(
             record_mistake(state, &ack, &cfg);
         }
     }
-    if cfg.memory == MemoryMode::Project {
+    if cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off {
         // Best effort: memory must not break the end of a turn.
         saved.extend(sync_session(hook.store, state, &hook.cwd, &cfg).unwrap_or_default());
     }

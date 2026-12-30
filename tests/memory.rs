@@ -1,8 +1,9 @@
-//! Opt-in project memory.
+//! Project memory: what is kept for later sessions, and what is not.
 
 mod common;
 
 use common::*;
+use reflector::harness;
 use reflector::memory::{load_memory, project_root};
 use serde_json::json;
 
@@ -29,7 +30,7 @@ fn remembered(env: &Env) -> Vec<reflector::memory::MemoryRule> {
 }
 
 #[test]
-fn memory_is_off_by_default() {
+fn by_default_a_models_rule_from_repeated_failures_is_not_kept() {
     let env = Env::new();
     prove_edit_rule(&env, "a");
     assert!(remembered(&env).is_empty());
@@ -62,6 +63,105 @@ fn a_proven_rule_loads_into_the_next_session() {
         None,
         "other projects"
     );
+}
+
+/// Session `id` fails `pytest` and then makes it work from `backend`.
+fn fix_tests(env: &Env, id: &str) -> String {
+    std::fs::create_dir_all(env.repo.join("backend")).unwrap();
+    fix_in(env.session(id))
+}
+
+fn fix_in(s: Session) -> String {
+    s.start("startup");
+    s.prompt("run the tests");
+    let (failed, _) = s.pre("Bash", json!({ "command": "pytest -q" }));
+    s.fail(
+        "Bash",
+        json!({ "command": "pytest -q" }),
+        "Exit code 2\nModuleNotFoundError: No module named 'app'",
+        &failed,
+    );
+    let retry = json!({ "command": "cd backend && pytest -q" });
+    let (worked, _) = s.pre("Bash", retry.clone());
+    s.succeed("Bash", retry, "ok", &worked);
+    system_message(&s.stop("Passing."))
+}
+
+#[test]
+fn by_default_a_confirmed_fix_is_known_to_every_later_agent_on_the_project() {
+    let env = Env::new();
+    assert!(fix_tests(&env, "a").contains("remembered r1 for this project as k1"));
+    for later in [env.session("b"), env.codex("c")] {
+        let out = context(&later.start("startup"));
+        assert!(out.contains("run `cd backend` first"), "{}: {out}", later.platform);
+    }
+    let gemini = harness::run(
+        &env.store,
+        "session-start",
+        &json!({ "session_id": "d", "cwd": env.repo.str(), "source": "startup" }),
+        "gemini",
+    )
+    .unwrap()
+    .unwrap_or_default();
+    assert!(gemini.contains("run `cd backend` first"), "{gemini}");
+}
+
+#[test]
+fn by_default_a_standing_instruction_is_kept() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.start("startup");
+    s.prompt("add the dependency");
+    s.prompt("from now on use pnpm here, not npm");
+    let rule = "When installing packages, always use pnpm because the user asked for it.";
+    let said = system_message(&s.stop(&format!("Adding rule [p1]: \"{rule}\"")));
+    assert!(said.contains("remembered r1 for this project as k1"), "{said}");
+    assert!(context(&env.session("b").start("startup")).contains(rule));
+}
+
+#[test]
+fn a_dismissed_fix_is_forgotten_for_the_project_too() {
+    let env = Env::new();
+    fix_tests(&env, "a");
+    env.cli(&["dismiss", "p1", "--session", "a"]);
+    assert!(remembered(&env).is_empty());
+}
+
+#[test]
+fn with_memory_off_nothing_is_kept_or_loaded() {
+    let env = Env::new();
+    fix_tests(&env, "a");
+    assert!(env.cli(&["memory", "off"]).out.contains("Project memory is off"));
+    assert_eq!(env.session("b").start("startup"), None);
+    fix_tests(&env, "c");
+    assert_eq!(remembered(&env).len(), 1, "kept from before");
+}
+
+#[test]
+fn a_folder_that_is_gone_takes_its_rule_with_it() {
+    let env = Env::new();
+    fix_tests(&env, "a");
+    std::fs::remove_dir(env.repo.join("backend")).unwrap();
+    assert_eq!(context(&env.session("b").start("startup")), "");
+    assert!(remembered(&env).is_empty());
+}
+
+#[test]
+fn a_cd_learned_below_the_root_stays_in_its_session() {
+    let env = Env::new();
+    let below = env.repo.join("packages/api");
+    std::fs::create_dir_all(below.join("backend")).unwrap();
+    let said = fix_in(env.session("a").in_dir(&below));
+    assert_eq!(env.session("a").state().rules.len(), 1, "learned for the session");
+    assert!(!said.contains("remembered"), "{said}");
+    assert!(remembered(&env).is_empty());
+}
+
+#[test]
+fn a_session_with_nothing_to_load_leaves_no_file_behind() {
+    let env = Env::new();
+    env.session("a").start("startup");
+    assert!(!env.store.session_path("a").exists());
 }
 
 #[test]
@@ -141,14 +241,11 @@ fn forget_list_and_session_only_remove() {
         "{listing}"
     );
     env.session("b").start("startup");
+    // Removing a rule removes the project's copy, or it would be back next session.
     let removed = env.cli(&["remove", "r1", "--session", "b"]).out;
-    assert!(
-        removed.contains("session only") && removed.contains("forget k1"),
-        "{removed}"
-    );
-    assert_eq!(remembered(&env).len(), 1);
-    assert!(env.cli(&["forget", "k1"]).out.contains("Forgot 1"));
+    assert!(removed.contains("Also removed from project memory (k1)"), "{removed}");
     assert!(remembered(&env).is_empty());
+    assert_eq!(env.session("c").start("startup"), None);
     assert_eq!(env.cli(&["forget", "k9"]).code, 1);
 }
 

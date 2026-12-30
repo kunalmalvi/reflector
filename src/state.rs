@@ -59,6 +59,9 @@ str_enum!(
 str_enum!(
     pub enum MemoryMode {
         Off = "off",
+        // Keep for the project only what a failing tool's output could not have written.
+        Trusted = "trusted",
+        // Also keep the model's rules that stopped a repeated mistake.
         Project = "project",
     }
 );
@@ -190,6 +193,8 @@ record!(pub struct Pattern {
     open: Option<OpenFailure>,
     // The user undid a rule for this pattern, so Reflector no longer writes one by itself.
     no_auto: bool,
+    // The user said how this is to be done ("never …", "from now on …").
+    instructed: bool,
 });
 
 record!(
@@ -242,6 +247,8 @@ record!(
         // A rewrite by the agent that waits for the user (confirm mode).
         pending_revision: Option<String>,
         revised_text_pending: bool,
+        // Written by Reflector from a fix the harness confirmed.
+        proven: bool,
         memory_applied_synced: i64,
         memory_recurrences_synced: i64,
         memory_struck: bool,
@@ -483,7 +490,7 @@ impl Default for Config {
             thrash_threshold: 3,
             max_rules: 12,
             ttl_hours: 72,
-            memory: MemoryMode::Off,
+            memory: MemoryMode::Trusted,
             memory_max: 20,
             memory_ttl_days: 30,
         }

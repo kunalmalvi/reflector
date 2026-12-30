@@ -226,7 +226,8 @@ fn script<'a>(platform: &str, store: &Store, cwd: &str, results: &mut Vec<(&'a s
     )?;
     check(
         "project memory keeps a proven rule for the next session (when on)",
-        kept.is_some_and(|o| o.to_string().contains("remembered r1")) && context(&start).contains(rule),
+        kept.is_some_and(|o| o.to_string().contains("remembered r1"))
+            && context(&start).contains("When running `pytest` in this repo"),
     );
     Ok(())
 }

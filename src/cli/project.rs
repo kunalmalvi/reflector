@@ -38,15 +38,14 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
             })
         }
         "track" => track(cmd)?,
-        "memory" if matches!(cmd.arg(0), "on" | "off") => {
-            let on = cmd.arg(0) == "on";
-            let mode = if on { MemoryMode::Project } else { MemoryMode::Off };
+        "memory" if matches!(cmd.arg(0), "on" | "trusted" | "off") => {
+            let (mode, said) = match cmd.arg(0) {
+                "on" => (MemoryMode::Project, "Project memory is on (global). Every rule that stops a repeated mistake is kept per project and loaded into new sessions. See them with /reflector memory."),
+                "off" => (MemoryMode::Off, "Project memory is off (global). Remembered rules are kept on disk but no longer loaded; delete them with /reflector forget all."),
+                _ => (MemoryMode::Trusted, "Project memory is trusted (global), the default. Rules from a confirmed fix, your standing instructions and your own applied rules are kept per project."),
+            };
             store.save_config(vec![("memory", mode.encode())])?;
-            Output::ok(if on {
-                "Project memory is on (global). Rules that stop a repeated mistake are kept per project and loaded into new sessions. See them with /reflector memory."
-            } else {
-                "Project memory is off (global). Remembered rules are kept on disk but no longer loaded; delete them with /reflector forget all."
-            })
+            Output::ok(said)
         }
         "memory" => list_memory(cmd)?,
         "forget" => {
@@ -250,10 +249,14 @@ fn thrash(cmd: &Command) -> io::Result<Output> {
 fn list_memory(cmd: &Command) -> io::Result<Output> {
     let cwd = cmd.cwd();
     let memory = try_load_memory(cmd.store, &cwd)?;
-    let on = cmd.store.load_config().memory == MemoryMode::Project;
+    let mode = cmd.store.load_config().memory;
     let mut lines = vec![format!(
         "Project memory: {} · project {} · {} rule{}",
-        if on { "on" } else { "off" },
+        match mode {
+            MemoryMode::Off => "off",
+            MemoryMode::Trusted => "trusted",
+            MemoryMode::Project => "on",
+        },
         project_root(&cwd).display(),
         memory.rules.len(),
         plural(memory.rules.len())
@@ -275,10 +278,12 @@ fn list_memory(cmd: &Command) -> io::Result<Output> {
     }
     if memory.rules.is_empty() {
         lines.push(
-            if on {
-                "  Nothing yet. Rules are kept once they stop a repeated mistake."
-            } else {
-                "  Turn it on with: /reflector memory on"
+            match mode {
+                MemoryMode::Off => "  Turn it on with: /reflector memory trusted",
+                MemoryMode::Trusted => {
+                    "  Nothing yet. Rules from a confirmed fix or your standing instruction are kept."
+                }
+                MemoryMode::Project => "  Nothing yet. Rules are kept once they stop a repeated mistake.",
             }
             .to_owned(),
         );
@@ -495,7 +500,7 @@ fn show_analytics(cmd: &Command) -> io::Result<Output> {
             .collect();
         return Ok(Output::ok(pretty(&json!({
             "root": data.root,
-            "memory_enabled": cmd.store.load_config().memory == MemoryMode::Project,
+            "memory_enabled": cmd.store.load_config().memory != MemoryMode::Off,
             "totals": {
                 "sessions": t.sessions, "turns": t.turns, "tool_calls": t.tool_calls, "failed_calls": t.failed_calls,
                 "mistakes": t.mistakes, "active_rules": t.active_rules, "proposed_rules": t.proposed_rules,

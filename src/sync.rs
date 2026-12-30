@@ -403,11 +403,7 @@ pub fn audit_workspace(store: &Store, cwd: &str, state: Option<&State>, cfg: &Co
             ok: struck == 0,
             detail: format!(
                 "memory={}, {} remembered rule(s){}",
-                if cfg.memory == MemoryMode::Project {
-                    "project"
-                } else {
-                    "off"
-                },
+                cfg.memory,
                 memory.rules.len(),
                 if struck > 0 {
                     format!(", {struck} with strikes")
@@ -435,7 +431,7 @@ pub fn audit_workspace(store: &Store, cwd: &str, state: Option<&State>, cfg: &Co
         root: shown,
         checks,
         docs,
-        memory_enabled: cfg.memory == MemoryMode::Project,
+        memory_enabled: cfg.memory != MemoryMode::Off,
         remembered: memory.rules.len(),
         struck,
     }
