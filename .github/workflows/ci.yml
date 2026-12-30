@@ -103,14 +103,17 @@ jobs:
             echo "::warning::dist/ was built from older sources. Run scripts/vendor.sh before releasing."
           fi
           python scripts/smoke.py
+      # The new build is checked even when dist/ is behind, as it is on a version bump.
       - uses: actions/download-artifact@v8
+        if: success() || failure()
         with:
           pattern: bin-*
           merge-multiple: true
           path: dist
-      - if: runner.os != 'Windows'
+      - if: runner.os != 'Windows' && (success() || failure())
         run: chmod +x dist/reflector-*
       - run: python scripts/smoke.py
+        if: success() || failure()
 
   # Real Claude Code and Codex running the plugin, with a scripted model in place of the API.
   agents:
