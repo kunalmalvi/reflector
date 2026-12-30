@@ -263,7 +263,8 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         && det.kind == MistakeType::Code
         && det.subtype != "import_error"
         && edited_since
-        && before.is_some_and(|m| m.turn == turn);
+        && before.is_some_and(|m| m.turn == turn)
+        && state.patterns[index].open.is_some();
     let mistake = Mistake {
         id: state.next_id('m'),
         kind: det.kind,
@@ -345,12 +346,13 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
 
     let threshold = needed(state, index, det, cfg);
     let event = advance(state, index, threshold, cfg);
+    let fixable = is_fixable(state, index);
     let p = &mut state.patterns[index];
     // Warn one occurrence early so the next attempt can avoid it.
     let warn = event == Event::Counted
         && p.status == PatternStatus::Tracking
         && cfg.mode != Mode::Off
-        && p.subtype != "network_error"
+        && fixable
         && p.count == threshold - 1
         && p.count >= 2
         && !p.warned;
@@ -466,6 +468,16 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
     learned
 }
 
+/// A refused connection to this machine is a service the agent can start; one elsewhere is not
+/// something a rule can change.
+fn is_fixable(state: &State, index: usize) -> bool {
+    let p = &state.patterns[index];
+    p.subtype != "network_error"
+        || latest_mistake(state, p).is_some_and(|m| {
+            re!(r"localhost|127\.0\.0\.1|0\.0\.0\.0|::1(?-u:\b)").is_match(&format!("{} {}", m.command, m.error))
+        })
+}
+
 /// Moves a pattern through tracking, pending and ruled after a new occurrence.
 fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event {
     let turn = state.clock.turn;
@@ -502,8 +514,8 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
             }
         }
     }
+    let fixable = is_fixable(state, index);
     let p = &mut state.patterns[index];
-    let fixable = p.subtype != "network_error";
     if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off && fixable {
         p.status = PatternStatus::Pending;
     }
@@ -862,10 +874,7 @@ pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
         .rule_id
         .as_deref()
         .and_then(|r| rule_index(state, r))
-        .filter(|&r| {
-            let kept_for_it = state.rules[r].source == "memory" && state.patterns[index].source == Source::Tool;
-            (state.rules[r].source == "auto" || kept_for_it) && live_status(state.rules[r].status)
-        });
+        .filter(|&r| state.rules[r].source == "auto" && live_status(state.rules[r].status));
     if let Some(r) = rule {
         set_rule_status(state, r, RuleStatus::Removed);
     }

@@ -282,6 +282,22 @@ pub fn sends_elsewhere(text: &str) -> bool {
     re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(text)
 }
 
+/// Whether the user's own typed instruction asks for what this rule says.
+fn instructed(state: &State, rule: &Rule) -> bool {
+    rule.pattern_id
+        .as_deref()
+        .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
+        .is_some_and(|p| {
+            // State written by 1.3.0 has no instruction keywords.
+            let words = match p.instruction_keywords.is_empty() {
+                true => &p.keywords,
+                false => &p.instruction_keywords,
+            };
+            overlap(&tokenize(&rule.text, 40), words).shared > 0
+        })
+        && !sends_elsewhere(&rule.text)
+}
+
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
     if rule.model_revised && mode != MemoryMode::Project {
@@ -290,12 +306,7 @@ fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
     let verdict = verdict(state, rule);
     let worked = verdict == Verdict::Worked;
     // Confirmed already, or asked for by the user: kept at once, unless the mistake came back.
-    let instructed = rule
-        .pattern_id
-        .as_deref()
-        .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
-        .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.instruction_keywords).shared > 0)
-        && !sends_elsewhere(&rule.text);
+    let instructed = instructed(state, rule);
     let certain =
         rule.proven && matches!(verdict, Verdict::Worked | Verdict::Unproven) || instructed && !rule.needs_revision;
     certain
@@ -313,7 +324,7 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
         .enumerate()
         .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
         .filter(|(_, r)| keeps(state, r, cfg.memory) && (r.remember || true_elsewhere(state, r, &root)))
-        .filter(|(_, r)| r.remember || !removed.contains(&r.text))
+        .filter(|(_, r)| r.remember || r.source == "user" || instructed(state, r) || !removed.contains(&r.text))
         .map(|(i, _)| i)
         .collect();
     for i in promote {

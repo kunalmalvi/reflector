@@ -647,6 +647,8 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
         // A command whose job is to reach another machine, and could not.
         if re!(r"^(curl|wget|apt|apt-get|brew|(npm|pnpm|yarn|bun) (i|install|ci|add|update|view|info|audit|outdated)|pip3? (install|download)|uv (add|sync|pip)|poetry (add|install|lock|update)|git (push|pull|fetch|clone|ls-remote)|go (get|mod)|docker (pull|push))(?-u:\b)")
             .is_match(head)
+            // Being refused access is the agent's to solve, by another remote or account.
+            && !has(re!(r"permission to [^\n]{1,100}? denied"))
             && has(re!(
                 r"tunnel connection failed|proxyerror|could not resolve host|failed to connect|couldn't connect|connection (refused|reset|timed out)|(?-u:\b)(econnrefused|enotfound|econnreset|etimedout|eai_again|e403)(?-u:\b)|temporary failure in name resolution|network is unreachable|403 forbidden|returned error: (403|429|5[0-9][0-9])|502 bad gateway|503 service unavailable|429 too many requests"
             ))
@@ -1169,7 +1171,10 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     let head = &*harmless.replace_all(head, " ");
     let head = &*spelled_out(head);
     let asked = head.trim_end().ends_with('?');
-    let standing = !asked && STANDING.is_match(head);
+    // A remark about the present, or a request to mend or explain something, sets no rule.
+    let passing = re!(r"(?-u:\b)(?:for now|today|tonight|this time|right now|for the moment|temporarily|yet|why|(?:fix|explain|delete|rewrite) (?:it|them|this|that))(?-u:\b)")
+        .is_match(head);
+    let standing = !asked && !passing && STANDING.is_match(head);
     let mut matched: Vec<String> = Vec::new();
     let mut stripped = head.to_owned();
     for s in SIGNALS.iter() {
@@ -1207,7 +1212,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     }
     let total: f64 = scores.iter().sum();
     let repeat = ordinal > 0
-        || re!(r"(?-u:\b)(again|why are you still|you(?:'re| are) still|still (?:doing|using|adding|putting|ignoring|forgetting|making)|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly|(?:i|we)(?:'ve| have)? (?:already|just) (?:told|said|asked|mentioned|explained)|(?:already|just) told you)(?-u:\b)")
+        || re!(r"(?-u:\b)(again|why are you still|you(?:'re| are) still|still (?:doing|using|adding|putting|ignoring|forgetting|making|broken|failing|fails?|crashing|breaks|wrong|not working|doesn't work|does not work|the same|getting (?:an |the )?(?:same )?error)|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly|(?:i|we)(?:'ve| have)? (?:already|just) (?:told|said|asked|mentioned|explained)|(?:already|just) told you)(?-u:\b)")
             .is_match(head);
     let score = total + if repeat && total > 0.0 { 1.0 } else { 0.0 };
     if score < 2.0 {

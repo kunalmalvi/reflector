@@ -12,6 +12,8 @@ How Reflector detects, types and groups mistakes. The logic lives in `src/detect
 | Agent acknowledgement | `Stop`: the reply opens with "You're right", "My mistake", "Good catch", "I misread" ... and the previous prompt was not already detected | Both |
 | Self-report | `reflector record <type> "<description>"` | Both |
 
+Looking for a file that is not there is how a project gets explored, so a command or tool that only reads and finds nothing is not counted the first time. The very same look again, with no file changed, is.
+
 These are not counted as mistakes: prompts inside subagents (`agent_id` set, because they come from the parent agent), user interrupts, permission denials ("the user doesn't want to proceed"), slash commands, and output from read-only shell commands (`grep`, `rg`, `cat`, `git diff`, ...) unless it shows "command not found", "no such file" or `fatal:`.
 
 ## Types and subtypes
@@ -130,6 +132,12 @@ A match links the pattern to that rule and counts as a recurrence, so your own r
 - If the rule is removed or rejected, the pattern goes back to `tracking` with a count of 0.
 - If the pattern happens again while the rule is active, the rule's `recurrences` count goes up. At 2 recurrences, you are asked for a revision.
 - `dismissed` patterns are kept so that similar events stay silent.
+
+## What does not count towards a rule
+
+- **Editing and running again.** A test, build, type or lint failure that follows an edit, in the same turn and with no success in between, is one occurrence.
+- **A server elsewhere that cannot be reached.** A download, install, push or fetch that fails on the network never asks for a rule. A refused connection to this machine does, since the service can be started.
+- **A bare "still".** "Still broken" repeats the last complaint; "the page is still blank for me" does not.
 
 ## When a rule is created
 

@@ -28,7 +28,7 @@ use crate::engine::{
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{live, parse_rule, validate_rule};
 use crate::state::{Config, FailedCall, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
-use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
+use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, tokenize, truncate};
 
 /// The note shown to the user for rules learned from fixes.
 fn announce(learned: &[String]) -> Map<String, Value> {
@@ -912,16 +912,24 @@ fn already_saved(state: &State, text: &str) -> bool {
 fn overridden(state: &State, pattern: Option<usize>, text: &str) -> Option<String> {
     let asked = state.last_prompt.turn == state.clock.turn && state.last_prompt.instruction;
     let parsed = parse_rule(text).filter(|_| asked)?;
-    let standing = pattern.and_then(|i| state.patterns[i].rule_id.clone());
-    let clashing = || {
-        validate_rule(text, &live(&state.rules), None)
-            .conflict
-            .map(|(_, id)| id)
-    };
-    let id = standing.or_else(clashing)?;
+    // Only the rule written for this turn's instruction: not one the model wrote for a failure.
+    let mine = &state.patterns[pattern?];
+    if !mine.instructed || mine.last_turn != state.clock.turn {
+        return None;
+    }
+    let mut targets = live(&state.rules);
+    if let Some(standing) = &mine.rule_id {
+        targets.retain(|r| r.id == standing);
+    }
+    let id = validate_rule(text, &targets, None).conflict?.1;
     let rule = &state.rules[rule_index(state, &id)?];
-    let live = matches!(rule.status, RuleStatus::Active | RuleStatus::Proposed);
-    (live && rule.text != parsed.text).then_some(id)
+    // A rule for a narrower situation is an exception to the old one, not its replacement.
+    let was = tokenize(&parse_rule(&rule.text)?.situation, 20);
+    let now = tokenize(&parsed.situation, 20);
+    if now.iter().any(|w| !was.contains(w)) && was.iter().all(|w| now.contains(w)) {
+        return None;
+    }
+    (rule.text != parsed.text).then_some(id)
 }
 
 fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -> (Vec<String>, Vec<String>) {

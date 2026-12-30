@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.1
+
+Reflector speaks up much less when nothing is wrong. In 15 scripted coding sessions it added 27 messages instead of 65 and asked for no rules instead of 12, and in 240 simulated chats without any correction it asked for none instead of 63.
+
+### Fixed
+
+- Ordinary work was taken for repeated mistakes: a message with "still" in it, an unreachable server, editing and re-running tests, a retry after an edit, and looking for files that are not there.
+- "We never had this before" and similar reports counted as standing instructions.
+- A newer instruction that reversed an older one was rejected as a duplicate, and the old rule stayed.
+- After `cd`, the same command in the new folder was warned about as if it had already failed there.
+- A removed or dismissed rule could be learned again in a later session.
+- `dismiss` left a rule loaded from project memory, `import --memory` could write to another repository, and `mode off` still loaded memory after compaction.
+- `doctor` and `list` showed another folder's session without saying so.
+- A rule pack could retire a learned rule. `sync-md` wrote `CLAUDE.md` in projects that only have `AGENTS.md`.
+- Missing ids and mistyped options gave confusing messages, and the README's uninstall command did not work as written.
+
+### Changed
+
+- More ways of giving a standing instruction are understood, including "we use … here" and chat shorthand.
+
 ## 1.3.0
 
 ### Changed
