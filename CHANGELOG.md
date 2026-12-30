@@ -9,7 +9,7 @@
 
 ### Changed
 
-- The model is told how to record a correction on your first message and every 20 messages after (about 130 tokens). `smart off`, `mode off` and Goose leave it out.
+- The model is told how to record a correction on your first message and every 20 messages after (about 140 tokens). `smart off`, `mode off` and Goose leave it out.
 - Rules naming a bare web address, `ssh`, `iwr` and the like are no longer kept for the project without `remember`.
 
 ### Fixed

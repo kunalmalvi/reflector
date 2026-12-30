@@ -81,7 +81,7 @@ The strong-model runs gave a model the text Reflector adds and fed its replies b
 
 The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 
-The model is told about this once, and again every 20 messages (about 130 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
+The model is told about this once, and again every 20 messages (about 140 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
 
 ## See it in action
 
@@ -354,7 +354,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 <details>
 <summary><b>Does it cost extra?</b></summary>
 
-No. Rules learned from a confirmed fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens. Telling the model how to record your corrections adds about 130 tokens once, and again every 20 messages.
+No. Rules learned from a confirmed fix cost nothing, because Reflector writes them itself. Otherwise your harness's model writes the rule as part of the normal conversation, which adds a few hundred tokens. Telling the model how to record your corrections adds about 140 tokens once, and again every 20 messages.
 </details>
 
 <details>
