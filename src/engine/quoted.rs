@@ -59,26 +59,33 @@ fn quotations(text: &str) -> Vec<(usize, usize)> {
         spans.extend(marks.chunks_exact(2).map(|pair| (pair[0], pair[1])));
     }
     // A single mark is an apostrophe inside a word. It opens a quotation before one and closes it
-    // after one; `users'` can look like a closing mark, so the last one before the next opening wins.
+    // after one. After an `s` and before a word it may be a plural's apostrophe, so a later closing
+    // mark is preferred.
     let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() || joins_words(c));
     let solid = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
-    let (mut open, mut close) = (None, None);
+    let (mut open, mut maybe) = (None, None);
     for (i, _) in text.match_indices('\'') {
         let before = text[..i].chars().next_back();
-        let after = text[i + 1..].chars().next();
+        let rest = &text[i + 1..];
+        let after = rest.chars().next();
         if open.is_some() && edge(after) && solid(before) {
-            close = Some(i);
+            let plural =
+                before == Some('s') && after == Some(' ') && rest.trim_start().starts_with(char::is_alphanumeric);
+            if plural {
+                maybe = Some(i);
+            } else {
+                spans.extend(open.take().map(|start| (start, i)));
+                maybe = None;
+            }
         } else if edge(before) && solid(after) && !contraction(text, i) {
-            if let Some(span) = open.zip(close) {
+            if let Some(span) = open.zip(maybe.take()) {
                 spans.push(span);
-                close = None;
+                open = None;
             }
-            if open.is_none() || close.is_none() {
-                open = Some(i);
-            }
+            open = open.or(Some(i));
         }
     }
-    spans.extend(open.zip(close));
+    spans.extend(open.zip(maybe));
     spans
 }
 
@@ -141,9 +148,10 @@ fn specific(situation: &str) -> Vec<String> {
     }
 }
 
-/// How far two rules are about the same situation, and ask for the same thing.
+/// How far two rules are about the same situation, and ask for the same thing. A situation with a
+/// word of its own, such as "Python tests" beside "Python code", is another one.
 fn alike(a: &ParsedRule, b: &ParsedRule) -> (f64, f64) {
-    let situation = overlap(&specific(&a.situation), &specific(&b.situation)).coef;
+    let situation = overlap(&specific(&a.situation), &specific(&b.situation)).jaccard;
     let guidance = overlap(&tokenize(&a.guidance, 20), &tokenize(&b.guidance, 20)).coef;
     (situation, guidance)
 }
@@ -308,7 +316,7 @@ pub fn save_quoted(
             None
         } else {
             refused(&format!(
-                "it reads like {}; /reflector revise {} changes that one",
+                "it reads like {}; to cover both, /reflector revise {} with wider wording",
                 old.id, old.id
             ))
         };

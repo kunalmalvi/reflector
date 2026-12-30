@@ -282,8 +282,8 @@ pub fn sends_elsewhere(text: &str) -> bool {
     // A download or remote-shell command, a `www.` address, `user@host:`, or a bare host and path.
     re!(r"(?i)://|(?-u:\b)(?:www\.|(?:curl|wget|scp|sftp|rsync|netcat|iwr|irm|invoke-webrequest|invoke-restmethod|registry|proxy|index-url)(?-u:\b))|(?:^|[^./\w])ssh(?-u:\b)")
         .is_match(text)
-        // Hosts are written small; `ASP.NET/Core` and `Socket.IO/WebSocket` are names.
-        || re!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+:[A-Za-z~/]|(?-u:\b)(?:[a-z0-9-]+\.)+(?:(?:com|net|org|io|dev|ru|cn|xyz|top|site|online)(?:/|:\d)|(?:sh|ai|app)/)")
+        // A host's ending is written small; `ASP.NET/Core` and `Socket.IO/WebSocket` are names.
+        || re!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+:[A-Za-z~/]|(?-u:\b)(?:[A-Za-z0-9-]+\.)+(?:(?:com|net|org|io|dev|ru|cn|xyz|top|site|online)(?:/|:\d)|(?:sh|ai|app)/)")
             .is_match(text)
 }
 

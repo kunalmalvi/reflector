@@ -929,7 +929,12 @@ fn turn_reply(state: &State, said: &[String]) -> Reply {
     });
     reply
         .revisions
-        .retain(|(id, _)| rule_index(state, id).is_some_and(|i| state.rules[i].needs_revision));
+        // Asked for because the rule failed, or because the user said something new about it.
+        .retain(|(id, _)| {
+            rule_index(state, id).is_some_and(|i| {
+                state.rules[i].needs_revision || state.rules[i].reinstructed_turn == Some(state.clock.turn)
+            })
+        });
     reply.dismissals.retain(|id| pending(id));
     // A line quoting the user counts only in the final message.
     reply.quoted.clear();

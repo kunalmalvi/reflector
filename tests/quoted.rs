@@ -664,6 +664,50 @@ fn names_that_only_look_like_addresses_are_kept() {
 }
 
 #[test]
+fn a_quoted_word_before_a_plurals_apostrophe_hides_nothing_else() {
+    for prompt in [
+        "stop using 'npm', always use pnpm in the users' repos",
+        "the ‘build’ step is slow, always use pnpm for James' projects",
+        "run `grep 'foo'` there, always use pnpm in the users' repos",
+    ] {
+        assert!(heard("always use pnpm", prompt).is_some(), "{prompt}");
+    }
+}
+
+#[test]
+fn a_rule_for_tests_does_not_overwrite_the_rule_for_code() {
+    let code = "When writing Python code, always use print statements because they are simple.";
+    let tests = "When writing Python tests, never use print statements because pytest hides them.";
+    for lead in ["Reflector rule", "Reflector rule [r1]"] {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt("コードでは print を使って");
+        s.stop(&line("コードでは print を使って", code));
+        s.prompt("テストでは print を使わないで");
+        s.stop(&format!("{lead} from \"テストでは print を使わないで\": \"{tests}\""));
+        assert_eq!(rules(&s)[0], code, "{lead}");
+    }
+}
+
+#[test]
+fn a_revision_written_before_the_last_message_is_read_when_the_user_asked_for_it() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("go");
+    let asked = s.prompt("from now on always use pnpm to install packages");
+    assert!(asked.contains("Adding rule [p1]"), "{asked}");
+    s.stop(&format!("Adding rule [p1]: \"{PNPM}\""));
+    let asked = s.prompt("no, from now on always use pnpm with --frozen-lockfile to install packages");
+    assert!(asked.contains("Revising rule [r1]"), "{asked}");
+    let new = "When installing packages in this project, always use pnpm with --frozen-lockfile because the user requires it.";
+    s.hook(
+        "stop",
+        json!({ "turn_messages": [format!("Revising rule [r1]: \"{new}\""), "Done."], "stop_hook_active": false }),
+    );
+    assert_eq!(rules(&s), [new]);
+}
+
+#[test]
 fn goose_is_not_told_because_it_would_cost_a_refused_call() {
     assert!(!reflector::harness::get("goose").takes_notes());
     for name in ["claude", "codex", "cursor", "openhands", "hermes", "crush", "grok"] {
