@@ -25,7 +25,7 @@ import model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WINDOWS = os.name == "nt"
-RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
+RULE = "When using `cp` or `ls` on a path, always check that it exists first because missing paths fail."
 LEARN, APPLY, SLASH = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder", "/reflector list"
 MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
 ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
@@ -62,7 +62,7 @@ def decide(conversation):
     # A command that times out on a cold machine is a different mistake, so it does not count.
     slow = sum(kind == "result" and any("timed out" in s for s in strings) for kind, strings in conversation.turns)
     if done < 3 + slow:
-        return None, f"ls /reflector-e2e-missing-{done}"
+        return None, f"cp /reflector-e2e-missing-{done} copy"
     if not ASKED.search(conversation.text):
         return say("No rule was requested.")
     return say(rule_line(conversation))

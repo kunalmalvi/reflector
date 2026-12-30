@@ -35,6 +35,8 @@ pub struct Detection {
     pub input_hash: String,
     pub error: String,
     pub fingerprint: String,
+    /// A call that only looks, and found nothing: an answer rather than a mistake.
+    pub probe: bool,
     // Corrections.
     pub score: f64,
     pub repeat: bool,
@@ -784,6 +786,7 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
         key: format!("{}|{head}|{subtype}|{fingerprint}", tool.to_lowercase()),
         description: truncate(&format!("{tool} {words}{at}: {error}{file}"), 220),
         evidence: truncate(&one_line(&evidence), 300),
+        probe: matches!(subtype, "wrong_path" | "failed_command") && only_looks(&tool, &targets.command),
         command_head: head,
         fingerprint,
         keywords,

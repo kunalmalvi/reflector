@@ -27,7 +27,7 @@ use crate::engine::{
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{live, parse_rule};
-use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
+use crate::state::{Config, FailedCall, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
 /// The note shown to the user for rules learned from fixes.
@@ -646,6 +646,24 @@ fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &
         state.seen_tool_use_ids.push(id.to_owned());
     }
     mark_call_failed(state, id, tool, &det.input_hash);
+    // Looking for something that is not there is how a project gets explored. Only the very same
+    // look again, with nothing changed, is a mistake.
+    if det.probe && !det.input_hash.is_empty() {
+        let changed = state.last_write_call;
+        if state.failed_calls.get(&det.input_hash).is_none_or(|f| changed > f.call) {
+            let seen = FailedCall {
+                count: 1,
+                call: state.clock.tool_calls,
+                turn: state.clock.turn,
+                kind: det.kind,
+                error: det.error.clone(),
+                summary: det.call_summary.clone(),
+                ..FailedCall::default()
+            };
+            state.failed_calls.insert(det.input_hash.clone(), seen);
+            return check_thrash(state, &hook.settings(state), id).unwrap_or_default();
+        }
+    }
     // A call taken for a success until its status was read is no fix after all.
     for p in &mut state.patterns {
         p.fixes.retain(|f| id.is_empty() || f.call_id != id);

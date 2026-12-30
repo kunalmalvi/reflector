@@ -398,3 +398,33 @@ fn a_later_dismiss_from_the_model_does_not_undo_a_saved_rule() {
     env.cli(&["dismiss", "p1", "--session", "s1"]);
     assert_eq!(s.state().rules[0].status.as_str(), "removed");
 }
+
+#[test]
+fn looking_for_files_that_are_not_there_is_not_a_mistake() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("look around");
+    for file in ["docker-compose.yml", ".env", "package.json"] {
+        let command = json!({ "command": format!("cat {file}") });
+        let said = s.fail_call("Bash", command, &format!("cat: {file}: No such file or directory"));
+        assert!(
+            !said.contains("Repeated mistake") && !said.contains("Same mistake"),
+            "{said}"
+        );
+    }
+    assert!(s.state().mistakes.is_empty());
+}
+
+#[test]
+fn the_very_same_empty_lookup_again_and_again_is_one() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("look around");
+    let command = json!({ "command": "cat .env" });
+    let error = "cat: .env: No such file or directory";
+    s.fail_call("Bash", command.clone(), error);
+    assert!(s.pre("Bash", command.clone()).1.contains("already failed once"));
+    s.fail("Bash", command.clone(), error, "again");
+    let said = s.fail_call("Bash", command, error);
+    assert!(said.contains("Repeated mistake"), "{said}");
+}

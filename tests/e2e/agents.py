@@ -29,7 +29,7 @@ FROM_GITHUB = "--from-github" in sys.argv
 INSTALLED = FROM_GITHUB or "--installed" in sys.argv
 # The installed runs check a rule in the final message, the others one written between tool calls.
 RULE_IN_FINAL_MESSAGE = INSTALLED
-RULE = "When listing files with `ls`, always check that the path exists first because missing paths fail."
+RULE = "When using `cp` or `ls` on a path, always check that it exists first because missing paths fail."
 LEARN, APPLY = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder"
 SLASH = "The user ran `/reflector list`"  # from commands/reflector.md
 MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
@@ -55,7 +55,7 @@ def decide(conversation, results_since_prompt, phase):
     if phase == "apply":
         return (None, "ls .") if results_since_prompt == 0 else ("Listed.", None)
     if results_since_prompt < 3:
-        return (None, f"ls /reflector-e2e-missing-{results_since_prompt}")
+        return (None, f"cp /reflector-e2e-missing-{results_since_prompt} copy")
     if "Repeated mistake: pattern p1" not in conversation:
         return ("No rule was requested.", None)
     line = f'I noticed I made this mistake 3 times. Adding rule [p1]: "{RULE}"'

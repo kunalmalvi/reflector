@@ -27,7 +27,7 @@ body:
     id: results
     attributes:
       label: What worked?
-      description: "Try: Run these one at a time: ls /missing-1, then ls /missing-2, then ls /missing-3. Then /reflector list."
+      description: "Try: Run these one at a time: cp /missing-1 copy, then cp /missing-2 copy, then cp /missing-3 copy. Then /reflector list."
       options:
         - label: "`reflector install` completed"
         - label: The agent was asked for a rule by the third failure (Factory Droid reports no failures, so skip this there)
