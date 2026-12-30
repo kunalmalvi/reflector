@@ -1152,7 +1152,7 @@ fn on_stop(
         let removed = load_memory(hook.store, home_of(hook, state)).removed;
         let mut refusals = 0;
         for quoted in reply.quoted.iter().take(4) {
-            if let Some(heard) = save_quoted(state, quoted, &removed, &cfg) {
+            if let Some(heard) = save_quoted(state, quoted, &removed, &from_words, &cfg) {
                 // One reason is enough; a reply can hold any number of bad lines.
                 refusals += usize::from(heard.id.is_none());
                 if heard.id.is_some() || refusals == 1 {
@@ -1225,8 +1225,9 @@ fn on_stop(
     if !harness.shows_notices() && harness.takes_notes() {
         state.untold.extend(heard_notes);
     }
-    // Once the turn is over, its message stands behind nothing more.
-    if !out.contains_key("decision") || !harness.continues {
+    // A message stands behind the rules of one reply. It stays for a turn that goes on: this Stop,
+    // or another hook's, may hold it.
+    if !from_words.is_empty() && !out.contains_key("decision") {
         state.last_prompt.typed = false;
         state.last_prompt.pasted = false;
     }

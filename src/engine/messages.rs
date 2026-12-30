@@ -535,13 +535,25 @@ fn quoted_rule(captured: &str) -> String {
 
 pub fn parse_agent_reply(message: &str) -> Reply {
     let mut reply = Reply::default();
-    let mut fenced = false;
+    // The character and length of the code fence that is open.
+    let mut fence: Option<(char, usize)> = None;
     for raw in message.lines() {
         let marker = raw.trim_start();
-        fenced ^= marker.starts_with("```") || marker.starts_with("~~~");
+        let tick = marker.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let run = tick.map_or(0, |t| marker.chars().take_while(|&c| c == t).count());
+        match (fence, tick) {
+            // A block closes on its own mark, at least as long, with nothing after it.
+            (Some((open, length)), Some(t)) if t == open && run >= length && marker[run..].trim().is_empty() => {
+                fence = None;
+            }
+            // ``` `npm test` ``` on one line is inline code, not the start of a block.
+            (None, Some(t)) if run >= 3 && !(t == '`' && marker[run..].contains('`')) => fence = Some((t, run)),
+            _ => {}
+        }
         // A quoted rule is read only where the model says it itself: at the start of a line, not in
         // a code block or a quotation, where a file's or a web page's words would be.
-        let own_line = !fenced && re!(r"(?i)^\s{0,3}(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*|__)?reflector rule").is_match(raw);
+        let own_line = fence.is_none()
+            && re!(r"(?i)^(?:\s*(?:[-*+]|\d+[.)])\s+|\s{0,3}(?:#{1,6}\s+)?)(?:\*\*|__|`)?reflector rule").is_match(raw);
         // Markdown bold goes from the lead-in only: a quoted rule may hold a glob such as `src/**/*.ts`.
         let (lead, rule) = raw.split_at(raw.find(['"', '“']).unwrap_or(raw.len()));
         let lead = re!(r"^[\s>*+-]+|\*\*").replace_all(lead, " ");

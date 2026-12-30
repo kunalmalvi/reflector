@@ -68,9 +68,9 @@ Agent: Reflector rule from "このプロジェクトでは必ず pnpm を使っ�
 Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks in your message, and a message over 300 characters or 3 lines counts as a paste. A short paste without quotation marks looks like typing.
+Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks or backticks in your message, and a message over 300 characters or 3 lines counts as a paste. A short paste without quotation marks looks like typing.
 
-The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you with your next message.
+The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 
 The model is told about this once, and again every 20 messages (about 100 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
 

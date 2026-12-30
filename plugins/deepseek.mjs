@@ -195,6 +195,8 @@ export function apply(ctx) {
       const out = await hook("stop", {
         ...base(agent),
         last_assistant_message: state.said.join("\n"),
+        // The messages apart too: only the last may speak for the user.
+        turn_messages: state.said.length ? [...state.said] : undefined,
         stop_hook_active: state.asked,
       })
       if (isSubagent(agent) || out?.decision !== "block" || state.asked) return

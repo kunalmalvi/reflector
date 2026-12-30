@@ -94,7 +94,9 @@ export default function reflector(pi) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     if (event.outcome !== "completed") return
-    const out = await hook("stop", { ...base(ctx), last_assistant_message: said.join("\n"), stop_hook_active: asked })
+    // The messages apart too: only the last may speak for the user.
+    const turn_messages = said.length ? [...said] : undefined
+    const out = await hook("stop", { ...base(ctx), last_assistant_message: said.join("\n"), turn_messages, stop_hook_active: asked })
     if (out?.systemMessage && ctx.hasUI) ctx.ui.notify(out.systemMessage, "info")
     if (out?.decision !== "block" || asked) return
     asked = true

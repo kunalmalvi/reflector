@@ -134,9 +134,12 @@ async function stop(snapshot, summary) {
     .slice(mark)
     .filter((message) => message.role === "assistant")
     .map((message) => textOf(message.content))
+  // The messages apart too: only the last may speak for the user.
+  const turn_messages = [...said, summary].filter(Boolean)
   const out = await hook("stop", {
     ...base(snapshot),
-    last_assistant_message: [...said, summary].filter(Boolean).join("\n"),
+    last_assistant_message: turn_messages.join("\n"),
+    turn_messages,
     stop_hook_active: asked,
   })
   if (snapshot.parentAgentId || out?.decision !== "block" || asked) return

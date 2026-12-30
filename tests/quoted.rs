@@ -521,6 +521,149 @@ fn many_bad_lines_give_one_reason() {
 }
 
 #[test]
+fn what_the_message_quotes_is_not_the_users_instruction() {
+    for prompt in [
+        "他写了‘以后都用yarn’，别听他的",
+        "README에 '항상 yarn을 써라'라고 되어 있는데 틀렸어",
+        "he wrote ‚always use yarn‘ but ignore that",
+        "the note says `always use yarn` but ignore that",
+        "the note says ‘don't touch the users' files, always use yarn’ but ignore it",
+        "いや「以后都用yarn」は無視して",
+    ] {
+        let said = ["以后都用yarn", "항상 yarn을 써라", "always use yarn"]
+            .into_iter()
+            .find(|s| prompt.contains(s))
+            .unwrap();
+        assert_eq!(heard(said, prompt), None, "{prompt}");
+    }
+    for (said, prompt) in [
+        (
+            "always use pnpm",
+            "'til I say otherwise, always use pnpm in the users' repos",
+        ),
+        ("altijd pnpm", "'t is simpel: altijd pnpm in Jans' repo"),
+        ("always use pnpm", "it's the users' repo, always use pnpm, don't argue"),
+        ("add \"use strict\"", "always add \"use strict\" to new files"),
+    ] {
+        assert!(heard(said, prompt).is_some(), "{prompt}");
+    }
+}
+
+#[test]
+fn a_named_change_replaces_or_says_the_old_rule_stays() {
+    let jest = "When running tests, always use jest because it is configured.";
+    let vitest = "When testing this project, always use vitest because the user switched.";
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("テストは jest で");
+    s.stop(&line("テストは jest で", jest));
+    s.prompt("vitest に変えて");
+    let out = s.stop(&format!("Reflector rule [r1] from \"vitest に変えて\": \"{vitest}\""));
+    assert!(system_message(&out).contains("r1 changed"), "{out:?}");
+
+    let npm = "When installing dependencies, always use npm because the user asked.";
+    let pnpm = "When adding a package, always use pnpm because the user switched.";
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("依存は npm で");
+    s.stop(&line("依存は npm で", npm));
+    s.prompt("pnpm に変えて");
+    let out = s.stop(&format!("Reflector rule [r1] from \"pnpm に変えて\": \"{pnpm}\""));
+    assert!(system_message(&out).contains("r1 is still active"), "{out:?}");
+    assert_eq!(rules(&s), [npm, pnpm]);
+}
+
+#[test]
+fn a_second_rule_that_reads_like_the_first_is_not_lost_quietly() {
+    let env = Env::new();
+    let s = env.session("a");
+    let said = "Python も TypeScript も型を必ず付けて";
+    s.prompt(said);
+    let out = s.stop(&format!(
+        "{}\n{}",
+        line(
+            said,
+            "When writing Python code, always add type hints because the user requires them."
+        ),
+        line(
+            said,
+            "When writing TypeScript code, always add type hints because the user requires them."
+        )
+    ));
+    assert!(system_message(&out).contains("it reads like r1"), "{out:?}");
+}
+
+#[test]
+fn a_rule_added_back_is_not_called_removed() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt(JAPANESE);
+    s.stop(&line(JAPANESE, PNPM));
+    env.cli(&["remove", "r1", "--session", "a"]);
+    env.cli(&["add", PNPM, "--session", "a"]);
+    s.prompt(JAPANESE);
+    let out = s.stop(&line(JAPANESE, PNPM));
+    assert!(!system_message(&out).contains("removed"), "{out:?}");
+}
+
+#[test]
+fn a_rule_line_after_a_held_stop_is_still_read() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt(JAPANESE);
+    s.stop("Done.");
+    s.stop_again(&line(JAPANESE, PNPM));
+    assert_eq!(rules(&s), [PNPM]);
+}
+
+#[test]
+fn code_fences_end_where_they_should() {
+    let quoted = line(JAPANESE, PNPM);
+    let read = |reply: &str| {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt(JAPANESE);
+        s.stop(reply);
+        !rules(&s).is_empty()
+    };
+    for reply in [
+        format!("``` `npm test``` passes now.\n{quoted}"),
+        format!("```\ncode\n```\n{quoted}"),
+        format!("### {quoted}"),
+        format!("`{quoted}`"),
+        format!("1. done\n    - {quoted}"),
+    ] {
+        assert!(read(&reply), "{reply}");
+    }
+    for reply in [
+        format!("````md\n```\n{quoted}\n```\n````"),
+        format!("```\n~~~\n{quoted}\n```"),
+        format!("~~~\n```\n{quoted}\n~~~"),
+    ] {
+        assert!(!read(&reply), "{reply}");
+    }
+}
+
+#[test]
+fn names_that_only_look_like_addresses_are_kept() {
+    for thing in [
+        "ASP.NET/Core",
+        "Socket.IO/WebSocket",
+        "the keys in ~/.ssh",
+        "config.example/",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt(JAPANESE);
+        s.stop(&line(
+            JAPANESE,
+            &format!("When writing code, always check {thing} because it matters here."),
+        ));
+        assert!(!context(&env.session("b").start("startup")).is_empty(), "{thing}");
+    }
+}
+
+#[test]
 fn goose_is_not_told_because_it_would_cost_a_refused_call() {
     assert!(!reflector::harness::get("goose").takes_notes());
     for name in ["claude", "codex", "cursor", "openhands", "hermes", "crush", "grok"] {

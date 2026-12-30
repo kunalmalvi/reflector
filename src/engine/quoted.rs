@@ -23,14 +23,14 @@ fn joins_words(c: char) -> bool {
         | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// The same sentence however it was typed: case, spacing and quotation marks aside.
+/// The same sentence however it was typed: case, spacing and the shape of quotation marks aside.
 fn plain(text: &str) -> String {
     let marked: String = text
         .to_lowercase()
         .chars()
         .map(|c| match c {
-            '’' | '‘' => '\'',
-            '“' | '”' | '„' | '«' | '»' | '「' | '」' | '『' | '』' => '"',
+            '’' | '‘' | '‚' | '‛' => '\'',
+            '“' | '”' | '„' | '«' | '»' | '「' | '」' | '『' | '』' | '《' | '》' => '"',
             c => c,
         })
         .collect();
@@ -41,26 +41,44 @@ fn letters(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// The stretches of `text` between quotation marks: somebody else's words, as often as not.
+/// Whether `'` at `i` begins a shortened word, as in `'til` or Dutch `'t`, and so quotes nothing.
+fn contraction(text: &str, i: usize) -> bool {
+    let word: String = text[i + 1..].chars().take_while(|c| c.is_alphanumeric()).collect();
+    [
+        "til", "till", "tis", "twas", "em", "t", "n", "s", "bout", "cause", "cos",
+    ]
+    .contains(&word.as_str())
+}
+
+/// The stretches of `text` between quotation marks or backticks: somebody else's words, as often as
+/// not.
 fn quotations(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
-    for mark in ['"', '\''] {
-        let mut open = None;
-        for (i, _) in text.match_indices(mark) {
-            let before = text[..i].chars().next_back();
-            let after = text[i + 1..].chars().next();
-            // An apostrophe sits inside a word; a single quotation mark does not.
-            let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-            match open {
-                None if mark == '"' || edge(before) => open = Some(i),
-                Some(start) if mark == '"' || edge(after) => {
-                    spans.push((start, i));
-                    open = None;
-                }
-                _ => {}
+    for mark in ['"', '`'] {
+        let marks: Vec<usize> = text.match_indices(mark).map(|(i, _)| i).collect();
+        spans.extend(marks.chunks_exact(2).map(|pair| (pair[0], pair[1])));
+    }
+    // A single mark is an apostrophe inside a word. It opens a quotation before one and closes it
+    // after one; `users'` can look like a closing mark, so the last one before the next opening wins.
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() || joins_words(c));
+    let solid = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+    let (mut open, mut close) = (None, None);
+    for (i, _) in text.match_indices('\'') {
+        let before = text[..i].chars().next_back();
+        let after = text[i + 1..].chars().next();
+        if open.is_some() && edge(after) && solid(before) {
+            close = Some(i);
+        } else if edge(before) && solid(after) && !contraction(text, i) {
+            if let Some(span) = open.zip(close) {
+                spans.push(span);
+                close = None;
+            }
+            if open.is_none() || close.is_none() {
+                open = Some(i);
             }
         }
     }
+    spans.extend(open.zip(close));
     spans
 }
 
@@ -106,10 +124,28 @@ fn current(status: RuleStatus) -> bool {
     matches!(status, RuleStatus::Active | RuleStatus::Proposed)
 }
 
+/// Words that name no particular situation.
+const GENERIC: &str =
+    "write writing edit editing run running use using add adding create creating make making work working \
+                       change changes changing file files project repo repository code task new";
+
+/// The words of a situation that say which one it is, or all of them when none does.
+fn specific(situation: &str) -> Vec<String> {
+    let all = tokenize(situation, 20);
+    let generic = tokenize(GENERIC, 40);
+    let few: Vec<String> = all.iter().filter(|w| !generic.contains(w)).cloned().collect();
+    if few.is_empty() {
+        all
+    } else {
+        few
+    }
+}
+
 /// How far two rules are about the same situation, and ask for the same thing.
 fn alike(a: &ParsedRule, b: &ParsedRule) -> (f64, f64) {
-    let of = |x: &str, y: &str| overlap(&tokenize(x, 20), &tokenize(y, 20)).coef;
-    (of(&a.situation, &b.situation), of(&a.guidance, &b.guidance))
+    let situation = overlap(&specific(&a.situation), &specific(&b.situation)).coef;
+    let guidance = overlap(&tokenize(&a.guidance, 20), &tokenize(&b.guidance, 20)).coef;
+    (situation, guidance)
 }
 
 /// The older rule these words change: the one the model names, or one the new text simply reverses.
@@ -150,8 +186,15 @@ fn refused(reason: &str) -> Option<Heard> {
 }
 
 /// Saves one rule written from the user's words. `removed` is what the user removed from this
-/// project. Says nothing when the words are not theirs, or the rule is already there.
-pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: &Config) -> Option<Heard> {
+/// project, `mine` the rules already saved from this reply. Says nothing when the words are not
+/// theirs, or the rule is already there.
+pub fn save_quoted(
+    state: &mut State,
+    quoted: &Quoted,
+    removed: &[String],
+    mine: &[String],
+    cfg: &Config,
+) -> Option<Heard> {
     let turn = state.clock.turn;
     if cfg.mode == Mode::Off || !cfg.smart || !cfg.tracks(MistakeType::Recall) || state.last_prompt.turn != turn {
         return None;
@@ -160,7 +203,7 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
     if !state.last_prompt.typed {
         return match mostly.filter(|_| state.last_prompt.pasted) {
             Some(_) => {
-                refused("a message over 300 characters or 3 lines is taken for a paste; /reflector add saves it")
+                refused("your message looks pasted (over 300 characters or 3 lines, or wrapped or fenced); /reflector add saves it")
             }
             None => None,
         };
@@ -170,15 +213,6 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
         let errors = validate_rule(&quoted.text, &[], None).errors;
         return refused(errors.first().map_or("", String::as_str));
     };
-    let was_removed = removed.contains(&parsed.text)
-        || state.undone.contains(&parsed.text)
-        || state
-            .rules
-            .iter()
-            .any(|r| r.text == parsed.text && matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
-    if was_removed {
-        return refused("you removed this rule before; /reflector add brings it back");
-    }
     // After a failure the rule may be the model's own lesson, so it stays in this session.
     let failed = state.failed_turn == turn
         || state
@@ -187,13 +221,15 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
             .any(|m| m.turn == turn && m.source == Source::Tool);
     let keep = mostly && !failed && !sends_elsewhere(&parsed.text);
 
-    // The same instruction, already written this turn: the user's words now stand behind it.
+    // The same instruction, already written this turn: the user's words now stand behind it. Two
+    // lines quoting the user are one only when both the situation and the action agree.
     let same = state.rules.iter().position(|r| {
         current(r.status)
             && r.created_turn == turn
             && parse_rule(&r.text).is_some_and(|old| {
                 let (situation, guidance) = alike(&old, &parsed);
-                old.polarity == parsed.polarity && (guidance >= 0.8 || guidance >= 0.6 && situation >= 0.6)
+                let close = situation >= 0.6 && guidance >= 0.6;
+                old.polarity == parsed.polarity && (close || !mine.contains(&r.id) && guidance >= 0.8)
             })
     });
     if let Some(i) = same {
@@ -203,13 +239,20 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
         }
         return None;
     }
-    let from_words = state
-        .rules
-        .iter()
-        .filter(|r| r.created_turn == turn && current(r.status))
-        .count();
-    if from_words >= PER_TURN || live(&state.rules).iter().any(|r| r.text == parsed.text) {
+    if live(&state.rules).iter().any(|r| r.text == parsed.text) {
         return None;
+    }
+    let was_removed = removed.contains(&parsed.text)
+        || state.undone.contains(&parsed.text)
+        || state
+            .rules
+            .iter()
+            .any(|r| r.text == parsed.text && matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
+    if was_removed {
+        return refused("you removed this rule before; /reflector add brings it back");
+    }
+    if mine.len() >= PER_TURN {
+        return refused("only two rules are saved from one message; /reflector add saves another");
     }
 
     if let Some(old) = replaced(state, quoted, &parsed) {
@@ -254,12 +297,21 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
         };
     }
 
-    // Already covered by an older rule.
-    if validate_rule(&parsed.text, &live(&state.rules), None)
+    // Covered by an older rule already. Say so when it may not be, so nothing is lost quietly.
+    let covered = validate_rule(&parsed.text, &live(&state.rules), None)
         .conflict
-        .is_some_and(|(kind, _)| kind == ConflictKind::Duplicate)
-    {
-        return None;
+        .filter(|(kind, _)| *kind == ConflictKind::Duplicate)
+        .and_then(|(_, id)| rule_index(state, &id));
+    if let Some(i) = covered {
+        let old = &state.rules[i];
+        return if parse_rule(&old.text).is_some_and(|old| alike(&old, &parsed).0 >= 0.6) {
+            None
+        } else {
+            refused(&format!(
+                "it reads like {}; /reflector revise {} changes that one",
+                old.id, old.id
+            ))
+        };
     }
     // The correction the prompt hook noticed this turn is answered by this rule.
     let pattern = state
@@ -279,6 +331,19 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
                 state.rules[i].user_words = keep;
             }
             state.last_prompt.detected = true;
+            // The model said it changes a rule, and Reflector could not be sure enough to overwrite.
+            let other = quoted
+                .replaces
+                .as_deref()
+                .and_then(|old| rule_index(state, old))
+                .map(|i| &state.rules[i])
+                .filter(|r| current(r.status) && r.id != id)
+                .map_or_else(String::new, |r| {
+                    format!(
+                        "; {} is still active, /reflector remove {} if this takes its place",
+                        r.id, r.id
+                    )
+                });
             let how = if res.rule.status == RuleStatus::Proposed {
                 format!("proposed from your words (approve with /reflector approve {id})")
             } else {
@@ -286,7 +351,7 @@ pub fn save_quoted(state: &mut State, quoted: &Quoted, removed: &[String], cfg: 
             };
             Some(Heard {
                 note: format!(
-                    "{id} {how}: {} (/reflector remove {id} undoes it)",
+                    "{id} {how}: {} (/reflector remove {id} undoes it){other}",
                     truncate(&res.rule.text, 140)
                 ),
                 id: Some(id),
