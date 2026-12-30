@@ -12,8 +12,8 @@ use common::*;
 use reflector::harness;
 use serde_json::{json, Value};
 
-const RULE: &str = "When running `ls`, always check that the path exists first because missing paths fail.";
-const GONE: &str = "ls: cannot access '/missing': No such file or directory";
+const RULE: &str = "When running `cp`, always check that the path exists first because missing paths fail.";
+const GONE: &str = "cp: cannot stat '/missing': No such file or directory";
 
 fn run(env: &Env, platform: &str, hook: &str, payload: Value) -> String {
     harness::run(&env.store, hook, &payload, platform)
@@ -25,9 +25,9 @@ fn json_of(out: &str) -> Value {
     serde_json::from_str(out.lines().last().unwrap_or("null")).unwrap_or(Value::Null)
 }
 
-/// A failed `ls` as each harness reports it, with the identifiers it uses.
+/// A failed `cp` as each harness reports it, with the identifiers it uses.
 fn failed_call(platform: &str, number: usize, cwd: &str) -> Value {
-    let command = format!("ls /missing-{number}");
+    let command = format!("cp /missing-{number} out");
     let id = format!("call_{number}");
     match platform {
         "gemini" => json!({
@@ -148,14 +148,14 @@ fn three_failures_in_any_harness_make_one_pattern() {
         let state = env.session("s").state();
         assert_eq!(state.patterns.len(), 1, "{platform}: {:?}", state.patterns);
         assert_eq!(state.patterns[0].count, 3, "{platform}");
-        assert_eq!(state.patterns[0].command_head, "ls", "{platform}");
+        assert_eq!(state.patterns[0].command_head, "cp", "{platform}");
         // Devin's payloads name no directory.
         if *platform != "devin" {
             assert_eq!(state.cwd, cwd, "{platform}");
         }
         assert_eq!(state.platform, *platform);
         let error = &state.mistakes[0].error;
-        assert!(error.contains("cannot access"), "{platform}: {error}");
+        assert!(error.contains("cannot stat"), "{platform}: {error}");
         assert!(
             !error.contains("Exit") && !error.contains("PGID"),
             "{platform}: {error}"
@@ -186,7 +186,7 @@ fn successful_calls_are_not_mistakes() {
         ),
     ] {
         let mut payload =
-            json!({ "session_id": platform, "cwd": cwd, "tool_name": "Bash", "tool_input": { "command": "ls ." } });
+            json!({ "session_id": platform, "cwd": cwd, "tool_name": "Bash", "tool_input": { "command": "cp . x" } });
         payload[field] = value;
         run(&env, platform, "post-tool", payload);
         assert!(env.session(platform).state().mistakes.is_empty(), "{platform}");
@@ -296,8 +296,7 @@ fn a_rule_is_saved_from_each_harness_and_reaches_the_next_call() {
     assert_eq!(env.session("s").state().rules[0].text, RULE);
 
     // Gemini has no context before a call, so the reminder follows it.
-    let call =
-        json!({ "session_id": "s", "cwd": cwd, "tool_name": "run_shell_command", "tool_input": { "command": "ls ." } });
+    let call = json!({ "session_id": "s", "cwd": cwd, "tool_name": "run_shell_command", "tool_input": { "command": "cp . x" } });
     assert_eq!(run(&env, "gemini", "pre-tool", call.clone()), "");
     let mut after = call;
     after["tool_response"] = json!({ "llmContent": "Output: a" });
@@ -335,7 +334,7 @@ fn goose_refuses_a_call_once_to_remind_of_a_rule() {
     let cwd = env.repo.str();
     run(&env, "goose", "user-prompt", prompt("goose", "go", &cwd));
     env.cli(&["add", RULE, "--session", "s"]);
-    let call = json!({ "session_id": "s", "working_dir": cwd, "tool_call_id": "c1", "tool_name": "shell", "tool_input": { "command": "ls ." } });
+    let call = json!({ "session_id": "s", "working_dir": cwd, "tool_call_id": "c1", "tool_name": "shell", "tool_input": { "command": "cp . x" } });
     let out = json_of(&run(&env, "goose", "pre-tool", call.clone()));
     assert_eq!(out["decision"], "block", "{out}");
     assert!(out["reason"].as_str().unwrap().contains(RULE));
@@ -472,10 +471,10 @@ fn cursor_always_answers_its_permission_hooks() {
     };
     let allow = r#"{"permission":"allow"}"#;
     // Before there is any session, and when nothing is learned.
-    assert_eq!(run(&env, "cursor", "pre-tool", call("ls")), allow);
+    assert_eq!(run(&env, "cursor", "pre-tool", call("cp a b")), allow);
     let out = run(&env, "cursor", "user-prompt", prompt("cursor", "go", &env.repo.str()));
     assert_eq!(json_of(&out), json!({ "continue": true }));
-    assert_eq!(run(&env, "cursor", "pre-tool", call("ls")), allow);
+    assert_eq!(run(&env, "cursor", "pre-tool", call("cp a b")), allow);
     let aborted = cursor_event(&env, json!({ "status": "aborted", "loop_count": 0 }));
     assert_eq!(run(&env, "cursor", "stop", aborted), "{}");
     // Nothing to read, not even a session id.

@@ -430,3 +430,85 @@ fn a_removed_instruction_rule_does_not_come_back_to_memory() {
     s.stop(&format!("Adding rule [p1]: \"{PNPM}\""));
     assert!(remembered(&env).is_empty());
 }
+
+#[test]
+fn the_newer_instruction_wins_however_the_two_rules_compare() {
+    let rule = |a: &str, b: &str| {
+        format!("When installing packages, always use {a} instead of {b} because the user asked for it.")
+    };
+    let env = Env::new();
+    for (id, a, b) in [("a", "pnpm", "npm"), ("b", "npm", "pnpm")] {
+        let s = env.session(id);
+        s.start("startup");
+        s.prompt(&format!("from now on use {a} instead of {b}"));
+        // The reversal reads as a duplicate of the old rule.
+        s.stop(&format!("Adding rule [p1]: \"{}\"", rule(a, b)));
+    }
+    let kept: Vec<String> = remembered(&env).into_iter().map(|k| k.text).collect();
+    assert_eq!(kept, [rule("npm", "pnpm")]);
+}
+
+#[test]
+fn a_rule_the_user_removed_is_not_written_again_later() {
+    for command in [["remove", "r1"], ["dismiss", "p1"]] {
+        let env = Env::new();
+        fix_tests(&env, "a");
+        env.cli(&[command[0], command[1], "--session", "a"]);
+        env.session("b").start("startup");
+        fix_tests(&env, "b");
+        assert!(env.session("b").state().rules.is_empty(), "{command:?}");
+        assert!(remembered(&env).is_empty(), "{command:?}");
+    }
+}
+
+/// Session `a` is told to use pnpm; returns the kept rules after session `b` does `then`.
+fn kept_after_pnpm(then: impl FnOnce(&Session)) -> Vec<String> {
+    let env = Env::new();
+    let a = env.session("a");
+    a.start("startup");
+    a.prompt("always use pnpm to install packages");
+    a.stop(&format!("Adding rule [p1]: \"{PNPM}\""));
+    let b = env.session("b");
+    b.start("startup");
+    then(&b);
+    remembered(&env).into_iter().map(|k| k.text).collect()
+}
+
+#[test]
+fn an_exception_does_not_replace_the_general_rule() {
+    let kept = kept_after_pnpm(|b| {
+        b.prompt("never use pnpm to install global packages");
+        b.stop("Adding rule [p1]: \"When installing global packages, never use pnpm because the user asked for it.\"");
+    });
+    assert!(kept.contains(&PNPM.to_owned()), "{kept:?}");
+}
+
+#[test]
+fn a_rule_from_failures_never_replaces_a_kept_one() {
+    let kept = kept_after_pnpm(|b| {
+        b.prompt("from now on write a docstring on new functions. Then install.");
+        for _ in 0..3 {
+            b.fail_call(
+                "Bash",
+                json!({ "command": "pnpm install" }),
+                "Exit code 127\npnpm: command not found",
+            );
+        }
+        b.stop("Adding rule [p2]: \"When installing packages, always use npm because pnpm is not found.\"");
+    });
+    assert!(kept.contains(&PNPM.to_owned()), "{kept:?}");
+}
+
+#[test]
+fn dismissing_a_later_failure_leaves_the_users_rule() {
+    let kept = kept_after_pnpm(|b| {
+        b.prompt("go");
+        b.fail_call(
+            "Bash",
+            json!({ "command": "pnpm install" }),
+            "Exit code 1\nERR_PNPM_NO_SPACE disk full",
+        );
+        b.prompt("/reflector dismiss p1");
+    });
+    assert_eq!(kept, [PNPM]);
+}

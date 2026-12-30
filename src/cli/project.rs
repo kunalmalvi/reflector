@@ -47,6 +47,7 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
             store.save_config(vec![("memory", mode.encode())])?;
             Output::ok(said)
         }
+        "memory" if !cmd.arg(0).is_empty() => Output::usage("Usage: memory [trusted|on|off]"),
         "memory" => list_memory(cmd)?,
         "forget" => {
             let id = cmd.arg(0);
@@ -153,9 +154,9 @@ fn doctor(cmd: &Command) -> Output {
         )),
     }
     let cwd = cmd.flags.cwd.clone().unwrap_or_else(crate::state::current_dir);
-    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd, true) {
+    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd, false) {
         Some(id) => format!("ok   session: {id}{}", if store.session_exists(&id) { "" } else { " (no state yet)" }),
-        None => "warn no session found yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).".to_owned(),
+        None => "warn no session found for this folder yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).".to_owned(),
     });
     let config = store.config_path();
     let stored = config.exists();
@@ -475,6 +476,10 @@ pub(super) fn installed_message(selected: &[&packs::RulePack], result: &packs::I
         format!(" ({} skipped as duplicates)", result.skipped)
     } else {
         String::new()
+    };
+    let skipped = match result.full {
+        0 => skipped,
+        n => format!("{skipped}; {n} left out, as the session holds as many as max_rules allows"),
     };
     format!(
         "Installed {} rule(s) from {} into {target}{skipped}.",

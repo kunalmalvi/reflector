@@ -142,7 +142,7 @@ There is **nothing to compile**: the repository ships ready-made programs.
 | macOS 11 or newer | Apple silicon, Intel |
 | Windows | x86_64 (Windows 10 or newer); Arm (Windows 11, which runs the x86_64 program) |
 
-**Removing it** is just as easy: `reflector uninstall <harness>`. Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
+**Removing it** is just as easy: `~/.reflector/bin/reflector uninstall <harness>` (on Windows, `%USERPROFILE%\.reflector\bin\reflector.exe`). Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
 
 ## Supported harnesses
 
@@ -270,8 +270,8 @@ By default Reflector keeps only rules that a failing tool's output could not hav
 A rule the model wrote because something kept failing stays in its session, since a tool's output could have shaped it. `/reflector memory on` keeps those too, once they have stopped their mistake. `/reflector memory off` keeps and loads nothing.
 
 - **Where:** one file per project in your state folder, holding rule text and counters. Nothing is written into your repository.
-- **Yours to undo:** `/reflector memory` lists what is kept. `remove` and `dismiss` delete the project's copy too, as does `/reflector forget kN`.
-- **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice. A newer instruction from you replaces it. Unused rules expire after 30 days.
+- **Yours to undo:** `/reflector memory` lists what is kept. `remove` deletes the project's copy too, and Reflector does not write that rule again unless you ask. `/reflector forget kN` deletes a kept rule.
+- **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice. A newer instruction that says otherwise replaces it; an exception for a narrower case does not. Unused rules expire after 30 days.
 - **Careful:** a `cd` rule travels only if it was learned at the project's root, and is left out while its folder is missing. A rule naming a web address or a download command is never kept without `remember`.
 
 ## Configuration

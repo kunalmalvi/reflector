@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
+use super::guard::last_fix;
 use super::{active_rules, latest_mistake, mistake};
 use crate::rules::{complete_rule, live, parse_rule, validate_rule};
 use crate::state::{Config, Fix, Mode, Pattern, PatternStatus, Rule, Source, State};
@@ -33,7 +34,7 @@ pub fn build_warning(state: &State, pattern: &Pattern, identical: bool) -> Strin
             pattern.subtype,
             truncate(last.map_or("", |m| &m.description), 160)
         ));
-        if let Some(fix) = pattern.fixes.last() {
+        if let Some(fix) = last_fix(pattern) {
             let after = if fix.between.is_empty() {
                 String::new()
             } else {
@@ -206,7 +207,7 @@ fn env_prefix_fix(failed: &str, worked: &str) -> Option<String> {
 
 /// A rule the evidence supports, offered to the agent as a starting point.
 pub fn draft_rule(state: &State, pattern: &Pattern) -> Option<String> {
-    let fix = pattern.fixes.last().filter(|_| pattern.source == Source::Tool)?;
+    let fix = last_fix(pattern).filter(|_| pattern.source == Source::Tool)?;
     let error =
         latest_mistake(state, pattern).map_or(String::new(), |m| truncate(&m.error.replace(['"', '`'], "'"), 90));
     let because = if error.is_empty() {
@@ -375,7 +376,7 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
         )
     };
     let mut lines = vec![heading, occurrences(state, pattern)];
-    for f in &pattern.fixes[pattern.fixes.len().saturating_sub(2)..] {
+    if let Some(f) = last_fix(pattern) {
         let after = if f.between.is_empty() {
             String::new()
         } else {

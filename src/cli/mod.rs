@@ -189,11 +189,11 @@ Agent use
   record <type> \"<what went wrong>\" [--key K]
                               Log a mistake hooks cannot see (types: {types})
 
-Settings (session only unless --global)
+Settings (session only unless --global; those marked global always apply everywhere)
   mode [auto|confirm|off]     auto: rules activate at once; confirm: you approve each; off: track only
   enable | disable            Shortcuts for mode auto | mode off
   threshold [N]               Occurrences before a rule is requested for ordinary mistakes (default 3)
-  smart [on|off]              Learn sooner when the evidence is strong, and directly from a proven fix
+  smart [on|off]              Learn sooner when the evidence is strong, and directly from a proven fix (always global)
   track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
   type-threshold <type> <N|default>
                               Per-type threshold, e.g. recall 2 (always global)
@@ -262,7 +262,22 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         "rm" | "delete" => "remove".to_owned(),
         _ => cmd.name,
     };
-    session::run(&cmd, &session_id)
+    let borrowed = reads && !cmd.flags.json && cmd.resolve_session(&cwd, false).is_none();
+    let mut output = session::run(&cmd, &session_id)?;
+    if borrowed {
+        let from = cmd.store.load_state(&session_id, &Meta::default()).home;
+        if !from.is_empty() {
+            let note = format!("No session for this folder. This is the latest one, from {from}");
+            // Kept out of sight in Markdown that may be pasted into a project file.
+            let note = if cmd.name == "export" {
+                format!("<!-- {note} -->")
+            } else {
+                note
+            };
+            output.out = format!("{note}\n{}", output.out);
+        }
+    }
+    Ok(output)
 }
 
 /// Runs one command line (without the program name).

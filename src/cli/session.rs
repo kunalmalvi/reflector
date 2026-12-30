@@ -14,7 +14,7 @@ use crate::engine::{
     RuleSource, Saved, Verdict,
 };
 use crate::json::Field;
-use crate::memory::{forget_rule, remember_rule, try_load_memory, Remember, Remembered};
+use crate::memory::{forget_rule, note_removed, remember_rule, try_load_memory, Remember, Remembered};
 use crate::packs;
 use crate::rules::{live, validate_rule};
 use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
@@ -265,6 +265,8 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         "remove" => remove(cmd, state, &first)?,
         "approve" => approve(state, &first),
         "reject" => reject(state, &first),
+        "remember" if first.is_empty() => Output::usage("Usage: remember <rN>"),
+        "dismiss" if first.is_empty() => Output::usage("Usage: dismiss <pN>"),
         "remember" => remember(cmd, state, &first)?,
         "dismiss" => match dismiss_pattern(state, &first) {
             Some(i) => {
@@ -278,6 +280,15 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
                 let cwd = memory_cwd(cmd, state);
                 for k in removed {
                     forget_rule(cmd.store, &cwd, &k)?;
+                }
+                let texts: Vec<String> = state
+                    .rules
+                    .iter()
+                    .filter(|r| r.status == RuleStatus::Removed && r.pattern_id.as_ref() == Some(&state.patterns[i].id))
+                    .map(|r| r.text.clone())
+                    .collect();
+                for text in texts {
+                    keep_out(cmd, &cwd, &text)?;
                 }
                 let p = &state.patterns[i];
                 Output::ok(format!(
@@ -308,6 +319,14 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     })
 }
 
+/// With memory off nothing is written for the project, this note included.
+fn keep_out(cmd: &Command, cwd: &str, text: &str) -> io::Result<()> {
+    if cmd.store.load_config().memory != MemoryMode::Off {
+        note_removed(cmd.store, cwd, text)?;
+    }
+    Ok(())
+}
+
 /// A removed rule is gone: the copy kept for the project goes too, or it would be back next time.
 fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     if id.is_empty() {
@@ -323,6 +342,7 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
             if let Some(k) = state.rules[i].memory_id.take() {
                 forget_rule(cmd.store, &cwd, &k)?;
             }
+            keep_out(cmd, &cwd, &state.rules[i].text)?;
         }
         let ids: Vec<&str> = live.iter().map(|&i| state.rules[i].id.as_str()).collect();
         return Ok(Output::ok(if ids.is_empty() {
@@ -342,6 +362,7 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
         }
     }
     let rule = &state.rules[i];
+    keep_out(cmd, &cwd, &rule.text)?;
     Ok(Output::ok(format!("Removed {}: {}{hint}", rule.id, rule.text)))
 }
 
@@ -557,6 +578,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     }
     let (mut added, mut skipped, mut secret) = (0, 0, 0);
     let global = cmd.store.load_config();
+    let home = memory_cwd(cmd, state);
     for text in &candidates {
         let stored = if cmd.flags.memory {
             let rule = Remember {
@@ -565,7 +587,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
                 session_id: &state.session_id,
                 reason: "import",
             };
-            matches!(remember_rule(cmd.store, &cwd, &rule, &global)?, Remembered::Created(_))
+            matches!(remember_rule(cmd.store, &home, &rule, &global)?, Remembered::Created(_))
         } else {
             add_rule(state, text, None, RuleSource::User, cfg).is_ok()
         };

@@ -398,3 +398,110 @@ fn a_later_dismiss_from_the_model_does_not_undo_a_saved_rule() {
     env.cli(&["dismiss", "p1", "--session", "s1"]);
     assert_eq!(s.state().rules[0].status.as_str(), "removed");
 }
+
+#[test]
+fn looking_for_files_that_are_not_there_is_not_a_mistake() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("look around");
+    for file in ["docker-compose.yml", ".env", "package.json"] {
+        let command = json!({ "command": format!("cat {file}") });
+        let said = s.fail_call("Bash", command, &format!("cat: {file}: No such file or directory"));
+        assert!(
+            !said.contains("Repeated mistake") && !said.contains("Same mistake"),
+            "{said}"
+        );
+    }
+    assert!(s.state().mistakes.is_empty());
+}
+
+#[test]
+fn the_very_same_empty_lookup_again_and_again_is_one() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("look around");
+    let command = json!({ "command": "cat .env" });
+    let error = "cat: .env: No such file or directory";
+    s.fail_call("Bash", command.clone(), error);
+    assert!(s.pre("Bash", command.clone()).1.contains("already failed once"));
+    s.fail("Bash", command.clone(), error, "again");
+    let said = s.fail_call("Bash", command, error);
+    assert!(said.contains("Repeated mistake"), "{said}");
+}
+
+#[test]
+fn a_folder_without_a_session_says_whose_it_shows() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    let elsewhere = TempDir::new();
+    let ctx = reflector::cli::Context {
+        cwd: elsewhere.str(),
+        platform: "unknown".to_owned(),
+        session_id: None,
+    };
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        reflector::cli::run(&env.store, &args, &ctx).out
+    };
+    assert!(run(&["list"]).starts_with("No session for this folder."));
+    assert!(run(&["export"]).starts_with("<!-- No session for this folder."));
+    assert!(run(&["doctor"]).contains("warn no session found for this folder"));
+    assert!(!env.cli(&["list"]).out.contains("No session for this folder"));
+}
+
+#[test]
+fn a_rule_pack_leaves_learned_rules_alone() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.save_rule("p1", EDIT_RULE);
+    std::fs::write(env.data.join("config.json"), "{\"max_rules\":2}").unwrap();
+    let said = env.cli(&["pack", "install", "node-ts", "--session", "s1"]).out;
+    assert!(said.contains("left out"), "{said}");
+    assert_eq!(s.state().rules[0].status.as_str(), "active");
+}
+
+#[test]
+fn an_agent_agreeing_with_a_bug_report_is_no_correction() {
+    use reflector::detect::detect_acknowledgement;
+    for (reply, prompt) in [
+        (
+            "Good catch. The query is missing a filter.",
+            "search still returns deleted items, can you track it down?",
+        ),
+        (
+            "You're right, it lexically sorts.",
+            "sorting by price on the products page puts one hundred before twenty",
+        ),
+    ] {
+        assert!(detect_acknowledgement(reply, prompt).is_none(), "{prompt}");
+    }
+    assert!(detect_acknowledgement("You're right, using tabs.", "use tabs here").is_some());
+    assert!(detect_acknowledgement("My mistake, fixing it.", "why did the deploy script change like that?").is_some());
+}
+
+#[test]
+fn a_local_service_that_is_down_teaches_something_and_polling_does_not() {
+    let asked = |command: &str, error: &str| {
+        let env = Env::new();
+        let s = env.session("s1");
+        s.prompt("go");
+        (0..3).any(|_| {
+            s.fail_call("Bash", json!({ "command": command }), error)
+                .contains("Repeated mistake")
+        })
+    };
+    let refused = "Error: connect ECONNREFUSED 127.0.0.1:5432";
+    assert!(asked("npm test", refused));
+    assert!(!asked(
+        "curl -sSf http://localhost:3000/health",
+        "curl: (7) Failed to connect to localhost port 3000: Connection refused"
+    ));
+    assert!(!asked(
+        "git push origin main",
+        "fatal: unable to access 'https://127.0.0.1:9/x/': Failed to connect to 127.0.0.1 port 9"
+    ));
+    assert!(!asked("npm test", "Error: getaddrinfo ENOTFOUND api.example.test"));
+}

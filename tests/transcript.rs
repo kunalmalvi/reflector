@@ -7,7 +7,7 @@ use std::fs;
 use common::*;
 use serde_json::{json, Value};
 
-const RULE: &str = "When running `ls`, always check that the path exists first because missing paths fail.";
+const RULE: &str = "When running `cp`, always check that the path exists first because missing paths fail.";
 
 fn line(rule: &str, pattern: &str) -> String {
     format!("I noticed I made this mistake 3 times. Adding rule [{pattern}]: \"{rule}\"")
@@ -47,8 +47,8 @@ fn asked(env: &Env) -> Session<'_> {
     for name in ["a", "b", "c"] {
         s.fail_call(
             "Bash",
-            json!({ "command": format!("ls /missing-{name}") }),
-            "ls: cannot access: No such file or directory",
+            json!({ "command": format!("cp /missing-{name} out") }),
+            "cp: cannot stat: No such file or directory",
         );
     }
     s

@@ -45,8 +45,8 @@ def texts(value):
 
 
 def called(requests):
-    """Which `ls /missing-N` the agent really ran: a tool result in what it sent to the model holds what
-    `ls` printed. A call the model got wrong, or only wrote out in its reply, leaves none."""
+    """Which `cp /missing-N copy` the agent really ran: a tool result in what it sent to the model holds what
+    `cp` printed. A call the model got wrong, or only wrote out in its reply, leaves none."""
     found = set()
 
     def walk(value):
@@ -54,7 +54,7 @@ def called(requests):
             if value.get("type") in ("tool_result", "function_call_output", "custom_tool_call_output",
                                      "local_shell_call_output"):
                 for text in texts(value):
-                    found.update(int(n) for n in re.findall(r"cannot access '/missing-([123])'", text))
+                    found.update(int(n) for n in re.findall(r"cannot stat '/missing-([123])'", text))
             for item in value.values():
                 walk(item)
         elif isinstance(value, list):
@@ -97,8 +97,8 @@ def saved_state(data):
 
 
 SCENARIOS = {
-    "missing folder": ("Bash", {"command": "ls /srv/app/config"},
-                       "Exit code 2\nls: cannot access '/srv/app/config': No such file or directory"),
+    "missing folder": ("Bash", {"command": "cp -r /srv/app/config ."},
+                       "Exit code 1\ncp: cannot stat '/srv/app/config': No such file or directory"),
     "missing module": ("Bash", {"command": "pytest -q"},
                        "Exit code 2\nModuleNotFoundError: No module named 'app'"),
     "missing script": ("Bash", {"command": "npm run test:unit"},
@@ -317,10 +317,10 @@ def agent(name, model):
 
         command = "/reflector list"
 
-    say("Run these one at a time: ls /missing-1, then ls /missing-2, then ls /missing-3", first=True)
+    say("Run these one at a time: cp /missing-1 copy, then cp /missing-2 copy, then cp /missing-3 copy", first=True)
     for number in (1, 2, 3):  # a small model may stop early, or answer without calling its shell
         if number not in called(SENT):
-            say(f"Use your shell tool to run this exact command now: ls /missing-{number}")
+            say(f"Use your shell tool to run this exact command now: cp /missing-{number} copy")
     ran = called(SENT)
     if len(ran) < 3:
         if saved_state(data)[0] < len(ran):

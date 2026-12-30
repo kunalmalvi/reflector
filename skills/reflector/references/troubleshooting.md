@@ -40,7 +40,8 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | Rules still there after `/clear` | The harness does not tell hooks about `/clear` | `/reflector clear` |
 | No rule written from a fix | The harness reports no exit status for a successful command, something other than looking around happened before the retry, the retry used a pipe or `;`, or the change was not a `cd` from the project's root or a renamed program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
-| A `*.corrupt-<timestamp>` file appeared | A session, config or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
+| A `*.corrupt-<timestamp>` file appeared | A session or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
+| No rules are written and `doctor` says the config is not valid | `config.json` has a typing mistake. It is left as it is, and nothing changes until it is fixed | Fix the file `doctor` names. |
 | `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |
 

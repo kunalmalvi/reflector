@@ -28,6 +28,7 @@ pub struct Target {
 pub fn resolve_target_file(cwd: &str, requested: &str) -> Result<Target, String> {
     let root = project_root(cwd);
     let raw = match requested.trim() {
+        "" if !root.join("CLAUDE.md").exists() && root.join("AGENTS.md").exists() => "AGENTS.md",
         "" => "CLAUDE.md",
         s => s,
     };

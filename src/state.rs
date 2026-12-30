@@ -195,6 +195,7 @@ record!(pub struct Pattern {
     no_auto: bool,
     // The user said how this is to be done ("never …", "from now on …").
     instructed: bool,
+    instruction_keywords: Vec<String>,
 });
 
 record!(
@@ -297,6 +298,8 @@ record!(pub struct FailedCall {
     summary: String,
     // Preflight has denied a retry of this failure.
     blocked: bool,
+    // The directory it was run in.
+    dir: String,
 });
 
 record!(
@@ -315,6 +318,8 @@ record!(
     turn: i64 = -1,
     text: String,
     detected: bool,
+    // The user typed how something is to be done from now on.
+    instruction: bool,
 }
 );
 
@@ -383,6 +388,8 @@ record!(
     last_unsafe_call: i64,
     // The directory the session started in.
     home: String,
+    // Rules the user removed in this project before: Reflector does not write them again.
+    undone: Vec<String>,
     // Some command has changed directory, which a shell kept between calls remembers.
     shell_moved: bool,
     last_prompt: LastPrompt,

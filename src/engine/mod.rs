@@ -102,7 +102,8 @@ fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
         return Some(i);
     }
     // "Again!" or "for the third time" with no shared words refers to the most recent correction.
-    if !det.repeat {
+    // A longer message that merely says "still" or "again" is about its own subject.
+    if !det.repeat || !(det.ordinal > 0 || det.kind == MistakeType::Recall || det.keywords.len() <= 2) {
         return None;
     }
     patterns
@@ -253,8 +254,17 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         None => new_pattern(state, det),
     };
 
-    let identical = !det.input_hash.is_empty()
-        && latest_mistake(state, &state.patterns[index]).is_some_and(|m| m.input_hash == det.input_hash);
+    let before = latest_mistake(state, &state.patterns[index]);
+    let edited_since = before.is_some_and(|m| state.last_write_call > m.tool_call);
+    let identical =
+        !det.input_hash.is_empty() && !edited_since && before.is_some_and(|m| m.input_hash == det.input_hash);
+    // Edit, run, fail, edit again is how code gets written: one occurrence per turn.
+    let iterating = det.source == Source::Tool
+        && det.kind == MistakeType::Code
+        && det.subtype != "import_error"
+        && edited_since
+        && before.is_some_and(|m| m.turn == turn)
+        && state.patterns[index].open.is_some();
     let mistake = Mistake {
         id: state.next_id('m'),
         kind: det.kind,
@@ -296,10 +306,20 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
             ..OpenFailure::default()
         });
     }
+    if iterating {
+        p.last_turn = turn;
+        p.mistake_ids.push(mistake.id.clone());
+        state.mistakes.push(mistake);
+        remember_failure(state, det, index);
+        return Outcome::silent(Event::Counted, Some(index));
+    }
     // "I already told you" says this is at least the second time, whatever Reflector saw.
     let told_before = cfg.smart && det.kind == MistakeType::Recall && det.repeat;
     p.count = (p.count + 1).max(det.ordinal).max(if told_before { 2 } else { 0 });
-    p.instructed |= det.instruction && det.typed;
+    if det.instruction && det.typed {
+        p.instructed = true;
+        p.instruction_keywords.extend(det.keywords.iter().cloned());
+    }
     p.last_turn = turn;
     p.mistake_ids.push(mistake.id.clone());
     state.mistakes.push(mistake);
@@ -326,11 +346,13 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
 
     let threshold = needed(state, index, det, cfg);
     let event = advance(state, index, threshold, cfg);
+    let fixable = is_fixable(state, index);
     let p = &mut state.patterns[index];
     // Warn one occurrence early so the next attempt can avoid it.
     let warn = event == Event::Counted
         && p.status == PatternStatus::Tracking
         && cfg.mode != Mode::Off
+        && fixable
         && p.count == threshold - 1
         && p.count >= 2
         && !p.warned;
@@ -373,10 +395,13 @@ fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
         );
     // The same call again with nothing changed in between: it was not going to work.
     let ids = &pattern.mistake_ids;
+    let same_thing = ids.len() >= 2
+        && mistake(state, &ids[ids.len() - 2])
+            .is_some_and(|before| before.error == det.error || before.input_hash == det.input_hash);
     let blind_retry = ids.len() >= 2
         && mistake(state, &ids[ids.len() - 2])
             .is_some_and(|before| before.input_hash == det.input_hash && state.last_write_call <= before.tool_call);
-    if deterministic || blind_retry {
+    if deterministic && same_thing || blind_retry {
         sooner
     } else {
         usual
@@ -417,7 +442,7 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
                     RuleStatus::Removed | RuleStatus::Rejected | RuleStatus::Retired
                 )
         });
-        if undone {
+        if undone || state.undone.contains(&text) {
             continue;
         }
         if let Ok(saved) = add_rule(state, &text, Some(id), RuleSource::Auto, cfg) {
@@ -443,6 +468,21 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
     learned
 }
 
+/// A test or program that cannot reach a service on this machine can learn to start it first. A
+/// download that fails, or a `curl` waiting for a server to come up, teaches nothing.
+fn is_fixable(state: &State, index: usize) -> bool {
+    let p = &state.patterns[index];
+    if p.subtype != "network_error" {
+        return true;
+    }
+    let fetches =
+        re!(r"^(curl|wget|git|apt|apt-get|brew|docker|pip3?|(npm|pnpm|yarn|bun) (i|install|ci|add|update))(?-u:\b)");
+    !fetches.is_match(&p.command_head)
+        && latest_mistake(state, p).is_some_and(|m| {
+            re!(r"localhost|127\.0\.0\.1|0\.0\.0\.0|::1(?-u:\b)").is_match(&format!("{} {}", m.command, m.error))
+        })
+}
+
 /// Moves a pattern through tracking, pending and ruled after a new occurrence.
 fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event {
     let turn = state.clock.turn;
@@ -466,6 +506,7 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
                     rule.needs_revision = true;
                     rule.revision_nudged = false;
                     rule.revision_requested_turn = Some(turn);
+                    rule.revision_requests += 1;
                     rule.revision_first_turn = Some(turn);
                     event = Event::Revise;
                 }
@@ -478,8 +519,9 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
             }
         }
     }
+    let fixable = is_fixable(state, index);
     let p = &mut state.patterns[index];
-    if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off {
+    if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off && fixable {
         p.status = PatternStatus::Pending;
     }
     if p.status == PatternStatus::Pending && cfg.mode != Mode::Off {
@@ -492,6 +534,16 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
 }
 
 /// Notes a failed call for the preflight check and the stale-edit guard.
+/// The directory the failed call was run in, as noted before it ran.
+pub(crate) fn ran_in(state: &State, det: &Detection) -> String {
+    state
+        .recent_calls
+        .iter()
+        .rev()
+        .find(|c| !det.tool_use_id.is_empty() && c.id == det.tool_use_id || c.input_hash == det.input_hash)
+        .map_or_else(String::new, |c| c.dir.clone())
+}
+
 fn remember_failure(state: &mut State, det: &Detection, index: usize) {
     let (turn, call) = (state.clock.turn, state.clock.tool_calls);
     let edit_failure = matches!(
@@ -520,7 +572,9 @@ fn remember_failure(state: &mut State, det: &Detection, index: usize) {
     }
     if !det.input_hash.is_empty() {
         let count = state.failed_calls.get(&det.input_hash).map_or(0, |f| f.count) + 1;
+        let dir = ran_in(state, det);
         let failed = FailedCall {
+            dir,
             count,
             call,
             turn,
@@ -567,6 +621,11 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
     let target = call_targets(tool, input);
     let tool = target.tool.to_lowercase();
     let turn = state.clock.turn;
+    // The call about to run has been noted: it may be in a folder the shell moved into.
+    let below = state
+        .recent_calls
+        .last()
+        .is_some_and(|c| !c.dir.is_empty() && !state.home.is_empty() && !guard::at_root(state, &c.dir));
     let mut matches: Vec<(usize, i64)> = Vec::new();
     for (i, r) in state
         .rules
@@ -575,7 +634,7 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
         .filter(|(_, r)| r.status == RuleStatus::Active)
     {
         let t = &r.triggers;
-        if t.at_root && chose_directory(&target.command) {
+        if t.at_root && (below || chose_directory(&target.command)) {
             continue;
         }
         let by_command = t

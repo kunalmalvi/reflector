@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::normalize_file_key;
 use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets};
-use crate::state::{Attempt, Call, Config, Fix, MistakeType, OpenFailure, PatternStatus, Preflight, State};
+use crate::state::{Attempt, Call, Config, Fix, OpenFailure, Pattern, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
 pub struct Guard {
@@ -92,19 +92,34 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
     None
 }
 
+/// The latest fix that ran what had failed, not merely another command of the same program.
+pub fn last_fix(pattern: &Pattern) -> Option<&Fix> {
+    pattern.fixes.iter().rev().find(|f| {
+        f.failed_command
+            .split_whitespace()
+            .skip(1)
+            .filter(|w| !w.starts_with('-'))
+            .all(|w| f.worked_command.split_whitespace().any(|x| x == w))
+    })
+}
+
 /// Has this exact call already failed, with nothing changed since?
-pub fn preflight_check(state: &mut State, input_hash: &str, cfg: &Config) -> Option<Guard> {
+pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Config) -> Option<Guard> {
     if cfg.preflight == Preflight::Off || input_hash.is_empty() {
         return None;
     }
     let failed = state.failed_calls.get(input_hash)?;
+    // A shell that has since moved runs the same words on other files.
+    if !failed.dir.is_empty() && !dir.is_empty() && failed.dir != dir {
+        return None;
+    }
     let pattern = state.patterns.iter().find(|p| p.id == failed.pattern_id);
     if pattern.is_some_and(|p| p.status == PatternStatus::Dismissed) {
         return None;
     }
     let nothing_changed = state.last_write_call <= failed.call;
-    // Rerunning tests or builds after editing code is normal; only flag it when no file was written.
-    if failed.kind == MistakeType::Code && !nothing_changed {
+    // Running something again after editing is normal; only flag it when no file was written.
+    if !nothing_changed {
         return None;
     }
     let times = if failed.count == 1 {
@@ -122,18 +137,15 @@ pub fn preflight_check(state: &mut State, input_hash: &str, cfg: &Config) -> Opt
         failed.turn,
         truncate(reason, 160)
     )];
-    if nothing_changed {
-        lines.push("  No files were changed since then, so it will most likely fail the same way.".to_owned());
-    }
-    if let Some(fix) = pattern.and_then(|p| p.fixes.last()) {
+    lines.push("  No files were changed since then, so it will most likely fail the same way.".to_owned());
+    if let Some(fix) = pattern.and_then(last_fix) {
         lines.push(format!("  What worked before: {}", truncate(&fix.worked, 140)));
     }
     lines.push("  Change the call or fix the cause first.".to_owned());
     let immediate =
         state.recent_calls.len() >= 2 && state.recent_calls[state.recent_calls.len() - 2].call == failed.call;
     // Deny once per failure: the cause may since have been fixed where Reflector cannot see it.
-    let block =
-        cfg.preflight == Preflight::Block && failed.count >= 2 && nothing_changed && immediate && !failed.blocked;
+    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && immediate && !failed.blocked;
     if block {
         if let Some(failed) = state.failed_calls.get_mut(input_hash) {
             failed.blocked = true;
@@ -298,7 +310,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
 }
 
 /// Where the session started, or the top of a repository.
-fn at_root(state: &State, dir: &str) -> bool {
+pub(crate) fn at_root(state: &State, dir: &str) -> bool {
     !dir.is_empty() && (dir == state.home.trim_end_matches(['/', '\\']) || Path::new(dir).join(".git").exists())
 }
 
