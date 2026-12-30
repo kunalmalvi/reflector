@@ -77,7 +77,7 @@ Reflector rule from "<their words, copied exactly>": "When <situation>, always|n
 - Copy the words from the message they just sent. Words that are not in it are ignored.
 - Only for their own words: not for a task, a question, a one-off detail of the current work, or a lesson of your own.
 - If it changes an active rule, name it: `Reflector rule [r2] from "…": "…"`.
-- Write the rule itself in English, in the format below.
+- Write the rule itself in English, in the format below, whatever language they used.
 
 ## Writing a rule that works
 

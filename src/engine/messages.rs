@@ -447,7 +447,7 @@ pub fn build_revision_request(state: &State, rule: &Rule, pattern: Option<&Patte
 
 /// Tells the model how to record a correction. It reads any language; Reflector only checks that the
 /// quoted words are the user's.
-pub const CORRECTION_NOTE: &str = "[Reflector] If a message from the user, in any language, corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block, so it is remembered:\n  Reflector rule from \"<their words, copied exactly>\": \"When <situation>, always|never <action> because <reason>.\"\nOnly for the user's own words: not for a task, a question, a one-off detail or your own lesson. To change a rule listed above, write \"Reflector rule [r1] from …\" with its number.";
+pub const CORRECTION_NOTE: &str = "[Reflector] If a message from the user, in any language, corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block, so it is remembered:\n  Reflector rule from \"<their words, copied exactly>\": \"When <situation>, always|never <action> because <reason>.\"\nWrite the rule in English. For \"usa comillas simples\" that is:\n  Reflector rule from \"usa comillas simples\": \"When writing strings, always use single quotes because the user asked.\"\nOnly for the user's own words: not for a task, a question, a one-off detail or your own lesson. To change a rule listed above, write \"Reflector rule [r1] from …\" with its number.";
 
 /// Identifies the set of active rules, to tell whether it changed since it was last injected.
 pub fn rules_hash(state: &State) -> String {

@@ -708,6 +708,33 @@ fn a_revision_written_before_the_last_message_is_read_when_the_user_asked_for_it
 }
 
 #[test]
+fn everyday_instructions_are_not_too_broad_or_too_thin() {
+    for rule in [
+        "When pushing changes, always ask first because the user wants control.",
+        "When fixing a bug, never include unrelated changes because the user wants a small diff.",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt(JAPANESE);
+        s.stop(&line(JAPANESE, rule));
+        assert_eq!(rules(&s), [rule], "{rule}");
+    }
+}
+
+#[test]
+fn the_example_in_the_note_saves_nothing_by_itself() {
+    let env = Env::new();
+    let s = env.session("a");
+    let told = s.prompt("add a login page");
+    let example = told
+        .lines()
+        .find(|l| l.trim_start().starts_with("Reflector rule from \"usa"))
+        .unwrap();
+    s.stop(example);
+    assert!(rules(&s).is_empty());
+}
+
+#[test]
 fn goose_is_not_told_because_it_would_cost_a_refused_call() {
     assert!(!reflector::harness::get("goose").takes_notes());
     for name in ["claude", "codex", "cursor", "openhands", "hermes", "crush", "grok"] {
