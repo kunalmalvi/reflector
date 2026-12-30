@@ -45,6 +45,8 @@ record!(
     root: String,
     next_id: i64 = 1,
     rules: Vec<MemoryRule>,
+    // The text of rules the user removed or dismissed: not to be kept or written again.
+    removed: Vec<String>,
 }
 );
 
@@ -184,6 +186,8 @@ pub fn remember_rule(store: &Store, cwd: &str, rule: &Remember, cfg: &Config) ->
         });
         data.rules[index].updated_at = now.clone();
         data.rules[index].last_applied_at = now;
+        let text = &data.rules[index].text;
+        data.removed.retain(|gone| gone != text);
         let kept = data.rules[index].clone();
         prune(data, cfg);
         if created {
@@ -204,10 +208,22 @@ pub fn forget_rule(store: &Store, cwd: &str, id: &str) -> io::Result<usize> {
 }
 
 /// Copies remembered rules into a session (idempotent). Returns how many were added.
+/// Notes that the user does not want this rule, so that no later session brings it back.
+pub fn note_removed(store: &Store, cwd: &str, text: &str) -> io::Result<()> {
+    const KEPT: usize = 100;
+    update_memory(store, cwd, |data| {
+        data.removed.retain(|gone| gone != text);
+        data.removed.push(redact(text));
+        let extra = data.removed.len().saturating_sub(KEPT);
+        data.removed.drain(..extra);
+    })
+}
+
 pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<usize> {
     let root = project_root(cwd);
     update_memory(store, cwd, |data| {
         prune(data, cfg);
+        state.undone.clone_from(&data.removed);
         let mut added = 0;
         for k in &mut data.rules {
             if state.rules.iter().any(|r| r.memory_id.as_deref() == Some(&k.id)) {
@@ -290,12 +306,14 @@ fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
 pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<Vec<String>> {
     let mut notes = Vec::new();
     let root = project_root(cwd);
+    let removed = load_memory(store, cwd).removed;
     let promote: Vec<usize> = state
         .rules
         .iter()
         .enumerate()
         .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
         .filter(|(_, r)| keeps(state, r, cfg.memory) && (r.remember || true_elsewhere(state, r, &root)))
+        .filter(|(_, r)| r.remember || !removed.contains(&r.text))
         .map(|(i, _)| i)
         .collect();
     for i in promote {

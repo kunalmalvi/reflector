@@ -104,11 +104,15 @@ pub fn last_fix(pattern: &Pattern) -> Option<&Fix> {
 }
 
 /// Has this exact call already failed, with nothing changed since?
-pub fn preflight_check(state: &mut State, input_hash: &str, cfg: &Config) -> Option<Guard> {
+pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Config) -> Option<Guard> {
     if cfg.preflight == Preflight::Off || input_hash.is_empty() {
         return None;
     }
     let failed = state.failed_calls.get(input_hash)?;
+    // A shell that has since moved runs the same words on other files.
+    if !failed.dir.is_empty() && !dir.is_empty() && failed.dir != dir {
+        return None;
+    }
     let pattern = state.patterns.iter().find(|p| p.id == failed.pattern_id);
     if pattern.is_some_and(|p| p.status == PatternStatus::Dismissed) {
         return None;
@@ -306,7 +310,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
 }
 
 /// Where the session started, or the top of a repository.
-fn at_root(state: &State, dir: &str) -> bool {
+pub(crate) fn at_root(state: &State, dir: &str) -> bool {
     !dir.is_empty() && (dir == state.home.trim_end_matches(['/', '\\']) || Path::new(dir).join(".git").exists())
 }
 

@@ -428,3 +428,56 @@ fn the_very_same_empty_lookup_again_and_again_is_one() {
     let said = s.fail_call("Bash", command, error);
     assert!(said.contains("Repeated mistake"), "{said}");
 }
+
+#[test]
+fn a_folder_without_a_session_says_whose_it_shows() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    let elsewhere = TempDir::new();
+    let ctx = reflector::cli::Context {
+        cwd: elsewhere.str(),
+        platform: "unknown".to_owned(),
+        session_id: None,
+    };
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        reflector::cli::run(&env.store, &args, &ctx).out
+    };
+    assert!(run(&["list"]).starts_with("No session for this folder."));
+    assert!(run(&["export"]).starts_with("<!-- No session for this folder."));
+    assert!(run(&["doctor"]).contains("warn no session found for this folder"));
+    assert!(!env.cli(&["list"]).out.contains("No session for this folder"));
+}
+
+#[test]
+fn a_rule_pack_leaves_learned_rules_alone() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.save_rule("p1", EDIT_RULE);
+    std::fs::write(env.data.join("config.json"), "{\"max_rules\":2}").unwrap();
+    let said = env.cli(&["pack", "install", "node-ts", "--session", "s1"]).out;
+    assert!(said.contains("left out"), "{said}");
+    assert_eq!(s.state().rules[0].status.as_str(), "active");
+}
+
+#[test]
+fn an_agent_agreeing_with_a_bug_report_is_no_correction() {
+    use reflector::detect::detect_acknowledgement;
+    for (reply, prompt) in [
+        (
+            "Good catch. The query is missing a filter.",
+            "search still returns deleted items, can you track it down?",
+        ),
+        (
+            "You're right, it lexically sorts.",
+            "sorting by price on the products page puts one hundred before twenty",
+        ),
+    ] {
+        assert!(detect_acknowledgement(reply, prompt).is_none(), "{prompt}");
+    }
+    assert!(detect_acknowledgement("You're right, using tabs.", "use tabs here").is_some());
+    assert!(detect_acknowledgement("My mistake, fixing it.", "why did the deploy script change like that?").is_some());
+}

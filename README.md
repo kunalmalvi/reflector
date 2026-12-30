@@ -142,7 +142,7 @@ There is **nothing to compile**: the repository ships ready-made programs.
 | macOS 11 or newer | Apple silicon, Intel |
 | Windows | x86_64 (Windows 10 or newer); Arm (Windows 11, which runs the x86_64 program) |
 
-**Removing it** is just as easy: `reflector uninstall <harness>`. Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
+**Removing it** is just as easy: `~/.reflector/bin/reflector uninstall <harness>` (on Windows, `%USERPROFILE%\.reflector\bin\reflector.exe`). Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
 
 ## Supported harnesses
 

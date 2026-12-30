@@ -476,3 +476,24 @@ fn bash_quoting_is_followed_where_it_is_unusual() {
     assert!(only_looks("Bash", "echo $'it\\'s' && ls"));
     assert!(own_status("grep $'\\t' file && make"));
 }
+
+#[test]
+fn the_same_command_from_the_folder_the_shell_moved_into_is_not_warned_about() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.repo.join("backend")).unwrap();
+    let s = started(&env);
+    s.fail_call("Bash", run("pytest -q"), MISSING);
+    works(&s, "Bash", run("cd backend && pytest -q"));
+    s.stop("Done.");
+    s.prompt("again");
+    // From the root it is still warned about.
+    let (_, at_root) = s.pre("Bash", run("pytest -q"));
+    assert!(
+        at_root.contains("already failed") && at_root.contains("Rule r1"),
+        "{at_root}"
+    );
+    s.prompt("once more");
+    let below = env.session("s1").in_dir(&env.repo.join("backend"));
+    let (_, moved) = below.pre("Bash", run("pytest -q"));
+    assert_eq!(moved, "");
+}

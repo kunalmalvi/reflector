@@ -430,3 +430,33 @@ fn a_removed_instruction_rule_does_not_come_back_to_memory() {
     s.stop(&format!("Adding rule [p1]: \"{PNPM}\""));
     assert!(remembered(&env).is_empty());
 }
+
+#[test]
+fn the_newer_instruction_wins_however_the_two_rules_compare() {
+    let rule = |a: &str, b: &str| {
+        format!("When installing packages, always use {a} instead of {b} because the user asked for it.")
+    };
+    let env = Env::new();
+    for (id, a, b) in [("a", "pnpm", "npm"), ("b", "npm", "pnpm")] {
+        let s = env.session(id);
+        s.start("startup");
+        s.prompt(&format!("from now on use {a} instead of {b}"));
+        // The reversal reads as a duplicate of the old rule.
+        s.stop(&format!("Adding rule [p1]: \"{}\"", rule(a, b)));
+    }
+    let kept: Vec<String> = remembered(&env).into_iter().map(|k| k.text).collect();
+    assert_eq!(kept, [rule("npm", "pnpm")]);
+}
+
+#[test]
+fn a_rule_the_user_removed_is_not_written_again_later() {
+    for command in [["remove", "r1"], ["dismiss", "p1"]] {
+        let env = Env::new();
+        fix_tests(&env, "a");
+        env.cli(&[command[0], command[1], "--session", "a"]);
+        env.session("b").start("startup");
+        fix_tests(&env, "b");
+        assert!(env.session("b").state().rules.is_empty(), "{command:?}");
+        assert!(remembered(&env).is_empty(), "{command:?}");
+    }
+}

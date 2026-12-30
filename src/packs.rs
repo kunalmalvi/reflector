@@ -2,7 +2,7 @@
 
 use std::io;
 
-use crate::engine::{add_rule, RuleSource};
+use crate::engine::{active_rules, add_rule, RuleSource};
 use crate::memory::{project_root, remember_rule, Remember, Remembered};
 use crate::state::{Config, State, Store};
 
@@ -195,11 +195,17 @@ pub struct Installed {
     pub added: usize,
     /// Already present.
     pub skipped: usize,
+    /// Left out: the session already holds `max_rules`.
+    pub full: usize,
 }
 
 pub fn install_into_session(state: &mut State, packs: &[&RulePack], cfg: &Config) -> Installed {
     let mut result = Installed::default();
     for text in packs.iter().flat_map(|p| p.rules) {
+        if active_rules(state).count() as i64 >= cfg.max_rules {
+            result.full += 1;
+            continue;
+        }
         match add_rule(state, text, None, RuleSource::User, cfg) {
             Ok(_) => result.added += 1,
             Err(_) => result.skipped += 1,

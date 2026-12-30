@@ -440,7 +440,7 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
                     RuleStatus::Removed | RuleStatus::Rejected | RuleStatus::Retired
                 )
         });
-        if undone {
+        if undone || state.undone.contains(&text) {
             continue;
         }
         if let Ok(saved) = add_rule(state, &text, Some(id), RuleSource::Auto, cfg) {
@@ -517,6 +517,16 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
 }
 
 /// Notes a failed call for the preflight check and the stale-edit guard.
+/// The directory the failed call was run in, as noted before it ran.
+pub(crate) fn ran_in(state: &State, det: &Detection) -> String {
+    state
+        .recent_calls
+        .iter()
+        .rev()
+        .find(|c| !det.tool_use_id.is_empty() && c.id == det.tool_use_id || c.input_hash == det.input_hash)
+        .map_or_else(String::new, |c| c.dir.clone())
+}
+
 fn remember_failure(state: &mut State, det: &Detection, index: usize) {
     let (turn, call) = (state.clock.turn, state.clock.tool_calls);
     let edit_failure = matches!(
@@ -545,7 +555,9 @@ fn remember_failure(state: &mut State, det: &Detection, index: usize) {
     }
     if !det.input_hash.is_empty() {
         let count = state.failed_calls.get(&det.input_hash).map_or(0, |f| f.count) + 1;
+        let dir = ran_in(state, det);
         let failed = FailedCall {
+            dir,
             count,
             call,
             turn,
@@ -592,6 +604,11 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
     let target = call_targets(tool, input);
     let tool = target.tool.to_lowercase();
     let turn = state.clock.turn;
+    // The call about to run has been noted: it may be in a folder the shell moved into.
+    let below = state
+        .recent_calls
+        .last()
+        .is_some_and(|c| !c.dir.is_empty() && !state.home.is_empty() && !guard::at_root(state, &c.dir));
     let mut matches: Vec<(usize, i64)> = Vec::new();
     for (i, r) in state
         .rules
@@ -600,7 +617,7 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
         .filter(|(_, r)| r.status == RuleStatus::Active)
     {
         let t = &r.triggers;
-        if t.at_root && chose_directory(&target.command) {
+        if t.at_root && (below || chose_directory(&target.command)) {
             continue;
         }
         let by_command = t

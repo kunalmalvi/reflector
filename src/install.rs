@@ -1271,7 +1271,13 @@ pub fn command_line(places: &Places, source: &Path, verb: &str, names: &[String]
         }
     }
     if wanted.is_empty() {
-        return (false, format!("No harness found.\n\n{}", list(places)));
+        return match install {
+            true => (false, format!("No harness found.\n\n{}", list(places))),
+            false => (
+                true,
+                "Reflector is not installed in any harness. Nothing to remove.".to_owned(),
+            ),
+        };
     }
     let mut ok = true;
     let mut lines = Vec::new();

@@ -1276,6 +1276,13 @@ pub fn detect_acknowledgement(reply: &str, prompt: &str) -> Option<Detection> {
         return None;
     }
     let normalized = take_chars(reply.trim_start(), 240).replace(['’', '‘'], "'");
+    // Agents also say "good catch" and "you're right" to a bug report or a question. There the words
+    // count only for a short remark, which is what a correction without trigger words looks like.
+    let agrees = re!(r"(?i)^[\s*_>-]*(?:(?:yes|ah|oh|okay|ok)[,!. ]+)?(?:good catch|you(?:'re| are) (?:\w+ )?right)");
+    let long = prompt.trim_end().ends_with('?') || prompt.split_whitespace().count() > 10;
+    if agrees.is_match(&normalized) && long {
+        return None;
+    }
     let opener = re!(
         r"(?i)^(?:[\s*_>-]*)(?:(?:yes|ah|oh|okay|ok)[,!. ]+)?(?:you(?:'re| are) (?:absolutely |completely |totally |quite )?right|my (?:mistake|bad|apologies)|i apologi[sz]e|apologies|sorry(?: about that| for (?:the|that))?[,!. ]|good catch|oops|i (?:misread|misunderstood|overlooked|missed|forgot|ignored)|that was (?:my|a) mistake)"
     );

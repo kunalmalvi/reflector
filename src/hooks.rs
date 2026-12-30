@@ -22,11 +22,11 @@ use crate::engine::messages::{
 };
 use crate::engine::{
     active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, note_applied, pattern_index,
-    pending_patterns, propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call,
+    pending_patterns, propose_revision, ran_in, record_mistake, revise_rule, rule_index, rules_for_tool_call,
     rules_relevant_to_prompt, Event, RuleSource,
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
-use crate::rules::{live, parse_rule};
+use crate::rules::{live, parse_rule, validate_rule};
 use crate::state::{Config, FailedCall, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
@@ -137,9 +137,10 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
     let home = Some(hook.load().home)
         .filter(|h| hook.exists() && !h.is_empty())
         .unwrap_or_else(|| hook.cwd.clone());
-    let use_memory = cfg.memory != MemoryMode::Off
-        && cfg.for_session(&hook.load()).mode != Mode::Off
-        && !load_memory(hook.store, &home).rules.is_empty();
+    let use_memory = cfg.memory != MemoryMode::Off && cfg.for_session(&hook.load()).mode != Mode::Off && {
+        let memory = load_memory(hook.store, &home);
+        !memory.rules.is_empty() || !memory.removed.is_empty()
+    };
     if !hook.exists() && !use_memory {
         return Ok(None);
     }
@@ -280,6 +281,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.turn = turn;
     state.last_prompt.text = truncate(&redact_start(prompt, 600), 600);
     state.last_prompt.detected = detected.is_some();
+    state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     if let Some(mut det) = detected {
         det.context = reply_before;
         let outcome = record_mistake(state, &det, &cfg);
@@ -430,8 +432,13 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         let mut parts = Vec::new();
         parts.extend((!missed.is_empty()).then_some(missed));
         let mut blocked = false;
-        let guard = preflight_check(state, &hash_input(tool, tool_input), &cfg)
-            .or_else(|| stale_edit_guard(state, tool, tool_input, &cfg));
+        let guard = preflight_check(
+            state,
+            &hash_input(tool, tool_input),
+            &start_dir(&hook.cwd, tool_input),
+            &cfg,
+        )
+        .or_else(|| stale_edit_guard(state, tool, tool_input, &cfg));
         if let Some(guard) = guard {
             parts.push(guard.text);
             let call = if id.is_empty() {
@@ -652,6 +659,7 @@ fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &
         let changed = state.last_write_call;
         if state.failed_calls.get(&det.input_hash).is_none_or(|f| changed > f.call) {
             let seen = FailedCall {
+                dir: ran_in(state, det),
                 count: 1,
                 call: state.clock.tool_calls,
                 turn: state.clock.turn,
@@ -899,6 +907,23 @@ fn already_saved(state: &State, text: &str) -> bool {
 }
 
 /// Saves the rule lines and dismissals of a reply. Returns what was saved and what was rejected.
+/// A rule that the user's instruction of this turn overrides: one the new text repeats in the other
+/// direction or contradicts, or the rule already standing for the same request.
+fn overridden(state: &State, pattern: Option<usize>, text: &str) -> Option<String> {
+    let asked = state.last_prompt.turn == state.clock.turn && state.last_prompt.instruction;
+    let parsed = parse_rule(text).filter(|_| asked)?;
+    let standing = pattern.and_then(|i| state.patterns[i].rule_id.clone());
+    let clashing = || {
+        validate_rule(text, &live(&state.rules), None)
+            .conflict
+            .map(|(_, id)| id)
+    };
+    let id = standing.or_else(clashing)?;
+    let rule = &state.rules[rule_index(state, &id)?];
+    let live = matches!(rule.status, RuleStatus::Active | RuleStatus::Proposed);
+    (live && rule.text != parsed.text).then_some(id)
+}
+
 fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -> (Vec<String>, Vec<String>) {
     let from = if subagent { " (from subagent)" } else { "" };
     let mut saved = Vec::new();
@@ -920,6 +945,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         }
     }
     let off = cfg.mode == Mode::Off;
+    let mut revisions = reply.revisions.clone();
     for (pattern, text) in reply.adds.iter().filter(|_| !off) {
         if pattern.is_none() && already_saved(state, text) {
             continue;
@@ -934,6 +960,18 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                 .map(|i| state.patterns[i].id.clone())
         });
         let known = pid.as_deref().and_then(|id| pattern_index(state, id));
+        if let Some(old) = overridden(state, known, text) {
+            let turn = state.clock.turn;
+            if let Some(r) = rule_index(state, &old) {
+                state.rules[r].reinstructed_turn = Some(turn);
+            }
+            if let Some(i) = known {
+                state.patterns[i].status = PatternStatus::Ruled;
+                state.patterns[i].rule_id = Some(old.clone());
+            }
+            revisions.push((old, text.clone()));
+            continue;
+        }
         if known
             .is_some_and(|i| state.patterns[i].status == PatternStatus::Ruled && state.patterns[i].rule_id.is_some())
         {
@@ -964,7 +1002,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             )),
         }
     }
-    for (id, text) in reply.revisions.iter().filter(|_| !off) {
+    for (id, text) in revisions.iter().filter(|_| !off) {
         let same = parse_rule(text).zip(rule_index(state, id)).is_some_and(|(parsed, r)| {
             state.rules[r].text == parsed.text || state.rules[r].pending_revision.as_ref() == Some(&parsed.text)
         });
