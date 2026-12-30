@@ -642,6 +642,15 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
                 "dependency_error",
             ),
         ];
+        // A command whose job is to reach another machine, and could not.
+        if re!(r"^(curl|wget|apt|apt-get|brew|(npm|pnpm|yarn|bun) (i|install|ci|add|update|view|info|audit|outdated)|pip3? (install|download)|uv (add|sync|pip)|poetry (add|install|lock|update)|git (push|pull|fetch|clone|ls-remote)|go (get|mod)|docker (pull|push))(?-u:\b)")
+            .is_match(head)
+            && has(re!(
+                r"tunnel connection failed|proxyerror|could not resolve host|failed to connect|couldn't connect|connection (refused|reset|timed out)|(?-u:\b)(econnrefused|enotfound|econnreset|etimedout|eai_again|e403)(?-u:\b)|temporary failure in name resolution|network is unreachable|403 forbidden|returned error: (403|429|5[0-9][0-9])|502 bad gateway|503 service unavailable|429 too many requests"
+            ))
+        {
+            return (ToolUsage, "network_error");
+        }
         if let Some((_, subtype)) = shell_rules.iter().find(|(re, _)| has(re)) {
             return (ToolUsage, subtype);
         }
@@ -956,6 +965,17 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
         2.0,
         r"\b(?:we (?:don't|do not|never) use .{1,30}\bhere|everything else (?:here )?(?:is|uses)|the rest of (?:this|the) (?:repo|file|project|code(?:base)?) (?:is|uses))\b",
     ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        &format!(r"{OPEN}(?:you|u) (?:didn't|did not) (?:update|run|add|remove|fix|include|test|read|save|commit|rename|write)\b"),
+    ));
+    all.push(signal(
+        Reasoning,
+        2.0,
+        r"\bwhy (?:did|would) you (?:(?:delete|remove|overwrite|rewrite|rename|revert) (?:my|our)|(?:touch|overwrite) (?:my|our|the))\b",
+    ));
+    all.push(signal(Reasoning, 2.0, r"^\s*not that (?:one|[a-z]+),\s"));
     // Put it the way it was.
     all.push(signal(
         Reasoning,
@@ -1052,6 +1072,34 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
     all
 });
 
+/// How the user says something is to be done from now on, beyond the plain "never use X".
+static STANDING: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?:^|[.!;]\s+|(?:^|[.!;]\s+)(?:ok|okay|also|and)[, ]+(?:and )?)(?:",
+        r"from here on(?-u:\b)|going forward,|make it a rule(?-u:\b)|note for (?:the )?future(?-u:\b)|remember:|keep in mind that(?-u:\b)",
+        r"|in (?:the )?future,? (?:please )?(?:don't|do not|always|never|use|run|keep|write|show|ask)(?-u:\b)",
+        r"|whenever you (?:add|write|create|change|edit|touch|modify|commit|rename|update)(?-u:\b)[^.?!\n]{0,60}, (?:please |also )?(?:update|add|run|write|regenerate|make sure|keep|use)(?-u:\b)",
+        r"|(?:please )?(?:don't|do not) ever(?-u:\b)",
+        r"|(?:please )?(?:always|never) (?:format|ask|install|log)(?-u:\b)",
+        r"|we (?:always|never) [a-z]+",
+        r"|we (?:don't|do not) use [\w./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
+        r"|(?:do not|don't) use [\w./-]+ in this (?:repo|project|codebase)(?-u:\b)",
+        r"|we use [^.?!\n]{1,40}? (?:here|in this (?:repo|project|codebase))(?-u:\b)",
+        r"|(?:in|for) this (?:repo|repository|project|codebase),? we (?:use|write|name|keep|put|don't|do not|never|always|prefer)(?-u:\b)",
+        r"|our (?:convention|style|standard) is(?-u:\b)",
+        r")|^\s*this (?:repo|project|codebase) uses (?:[\w./-]+ ?){1,3}[.!]*\s*$",
+    ))
+});
+
+/// Chat shorthand in the form the patterns are written for.
+fn spelled_out(text: &str) -> String {
+    let text = re!(r"(?-u:\b)(don|doesn|didn|isn|wasn|aren)t(?-u:\b)").replace_all(text, "${1}'t");
+    let text = re!(r"(?-u:\b)thats(?-u:\b)").replace_all(&text, "that's");
+    let text = re!(r"(?-u:\b)(you)(re|ve)(?-u:\b)").replace_all(&text, "${1}'${2}");
+    let text = re!(r"(?-u:\b)(pls|plz)(?-u:\b)").replace_all(&text, "please");
+    re!(r"(^|\s)u(\s)").replace_all(&text, "${1}you${2}")
+}
+
 /// "Explain why this is wrong" asks a question; it does not say the agent did something wrong.
 /// A request that blames the agent or mentions a repeat is still a correction.
 fn is_explanation_request(head: &str) -> bool {
@@ -1113,9 +1161,12 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     let raw = take_chars(&clean, 20_000);
     // Phrases that contain a correction's words without being one.
     let harmless = re!(
-        r"(?-u:\b)(?:i (?:just )?wanted to (?:ask|say|know|check|thank|see|let)|the one i (?:meant|mentioned|asked for|wanted)|(?:yes|yep|yeah)[,! ]+(?:that|this)(?: [a-z]+){0,4} i (?:meant|mentioned|asked for|wanted)|still not sure|that's not (?:a )?(?:problem|bad|urgent|necessary|needed|an issue))(?-u:\b)"
+        r"(?-u:\b)(?:i (?:just )?wanted to (?:ask|say|know|check|thank|see|let)|the one i (?:meant|mentioned|asked for|wanted)|(?:yes|yep|yeah)[,! ]+(?:that|this)(?: [a-z]+){0,4} i (?:meant|mentioned|asked for|wanted)|(?:from now on|from here on|going forward),? the (?:app|site|page|ui|api|server|service|system|product) (?:should|must|shall|will|needs to)|still not sure|that's not (?:a )?(?:problem|bad|urgent|necessary|needed|an issue))(?-u:\b)"
     );
     let head = &*harmless.replace_all(head, " ");
+    let head = &*spelled_out(head);
+    let asked = head.trim_end().ends_with('?');
+    let standing = !asked && STANDING.is_match(head);
     let mut matched: Vec<String> = Vec::new();
     let mut stripped = head.to_owned();
     for s in SIGNALS.iter() {
@@ -1124,6 +1175,11 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
             matched.push(take_chars(found.trim(), 60).to_owned());
             stripped = stripped.replacen(&found.to_lowercase(), " ", 1);
         }
+    }
+
+    if standing {
+        scores[0] += 2.0;
+        matched.extend(STANDING.find(head).map(|found| take_chars(found.trim(), 60).to_owned()));
     }
 
     let mut ordinal = 0;
@@ -1148,7 +1204,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     }
     let total: f64 = scores.iter().sum();
     let repeat = ordinal > 0
-        || re!(r"(?-u:\b)(again|still|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly|(already|just) (told|said|asked|mentioned|explained))(?-u:\b)")
+        || re!(r"(?-u:\b)(again|why are you still|you(?:'re| are) still|still (?:doing|using|adding|putting|ignoring|forgetting|making)|once more|another time|keep (doing|making|getting|using|adding|ignoring|forgetting)|every (single )?time|how many times|repeatedly|(?:i|we)(?:'ve| have)? (?:already|just) (?:told|said|asked|mentioned|explained)|(?:already|just) told you)(?-u:\b)")
             .is_match(head);
     let score = total + if repeat && total > 0.0 { 1.0 } else { 0.0 };
     if score < 2.0 {
@@ -1184,9 +1240,10 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         score,
         signals,
         repeat,
-        instruction: has(re!(
-            r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
-        )),
+        instruction: standing
+            || has(re!(
+                r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
+            )),
         typed: {
             let p = prompt.trim();
             p.chars().count() <= 300

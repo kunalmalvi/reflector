@@ -102,7 +102,8 @@ fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
         return Some(i);
     }
     // "Again!" or "for the third time" with no shared words refers to the most recent correction.
-    if !det.repeat {
+    // A longer message that merely says "still" or "again" is about its own subject.
+    if !det.repeat || !(det.ordinal > 0 || det.kind == MistakeType::Recall || det.keywords.len() <= 2) {
         return None;
     }
     patterns
@@ -253,8 +254,16 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
         None => new_pattern(state, det),
     };
 
-    let identical = !det.input_hash.is_empty()
-        && latest_mistake(state, &state.patterns[index]).is_some_and(|m| m.input_hash == det.input_hash);
+    let before = latest_mistake(state, &state.patterns[index]);
+    let edited_since = before.is_some_and(|m| state.last_write_call > m.tool_call);
+    let identical =
+        !det.input_hash.is_empty() && !edited_since && before.is_some_and(|m| m.input_hash == det.input_hash);
+    // Edit, run, fail, edit again is how code gets written: one occurrence per turn.
+    let iterating = det.source == Source::Tool
+        && det.kind == MistakeType::Code
+        && det.subtype != "import_error"
+        && edited_since
+        && before.is_some_and(|m| m.turn == turn);
     let mistake = Mistake {
         id: state.next_id('m'),
         kind: det.kind,
@@ -296,6 +305,13 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
             ..OpenFailure::default()
         });
     }
+    if iterating {
+        p.last_turn = turn;
+        p.mistake_ids.push(mistake.id.clone());
+        state.mistakes.push(mistake);
+        remember_failure(state, det, index);
+        return Outcome::silent(Event::Counted, Some(index));
+    }
     // "I already told you" says this is at least the second time, whatever Reflector saw.
     let told_before = cfg.smart && det.kind == MistakeType::Recall && det.repeat;
     p.count = (p.count + 1).max(det.ordinal).max(if told_before { 2 } else { 0 });
@@ -331,6 +347,7 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
     let warn = event == Event::Counted
         && p.status == PatternStatus::Tracking
         && cfg.mode != Mode::Off
+        && p.subtype != "network_error"
         && p.count == threshold - 1
         && p.count >= 2
         && !p.warned;
@@ -373,10 +390,13 @@ fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
         );
     // The same call again with nothing changed in between: it was not going to work.
     let ids = &pattern.mistake_ids;
+    let same_thing = ids.len() >= 2
+        && mistake(state, &ids[ids.len() - 2])
+            .is_some_and(|before| before.error == det.error || before.input_hash == det.input_hash);
     let blind_retry = ids.len() >= 2
         && mistake(state, &ids[ids.len() - 2])
             .is_some_and(|before| before.input_hash == det.input_hash && state.last_write_call <= before.tool_call);
-    if deterministic || blind_retry {
+    if deterministic && same_thing || blind_retry {
         sooner
     } else {
         usual
@@ -466,6 +486,7 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
                     rule.needs_revision = true;
                     rule.revision_nudged = false;
                     rule.revision_requested_turn = Some(turn);
+                    rule.revision_requests += 1;
                     rule.revision_first_turn = Some(turn);
                     event = Event::Revise;
                 }
@@ -479,7 +500,8 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
         }
     }
     let p = &mut state.patterns[index];
-    if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off {
+    let fixable = p.subtype != "network_error";
+    if p.status == PatternStatus::Tracking && p.count >= needed && cfg.mode != Mode::Off && fixable {
         p.status = PatternStatus::Pending;
     }
     if p.status == PatternStatus::Pending && cfg.mode != Mode::Off {
