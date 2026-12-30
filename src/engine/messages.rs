@@ -562,9 +562,12 @@ pub fn parse_agent_reply(message: &str) -> Reply {
         if line.is_empty() {
             continue;
         }
-        let revise = re!(r"(?i)revising rule\s*\[\s*#?(r\d+)\s*\]\s*:\s*(.+)$");
-        // Small models mix the note's "Reflector rule" into the answer to a request.
-        let add = re!(r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing|reflector) rule\s*\[\s*#?(p\d+)\s*\]\s*:\s*(.+)$");
+        // Small models drop the brackets, and mix the note's "Reflector rule" into the answer to a
+        // request.
+        let revise = re!(r"(?i)revising rule\s*\[?\s*#?(r\d+)(?-u:\b)\s*\]?\s*:\s*(.+)$");
+        let add = re!(
+            r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing|reflector) rule\s*\[?\s*#?(p\d+)(?-u:\b)\s*\]?\s*:\s*(.+)$"
+        );
         let loose = re!(r#"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*:\s*(["“].+)$"#);
         // The quote may be in any language, with that language's quotation marks.
         let quoting = re!(

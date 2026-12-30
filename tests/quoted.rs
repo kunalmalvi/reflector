@@ -740,6 +740,13 @@ fn a_request_answered_with_the_notes_name_for_it_is_read() {
     s.three_edit_failures();
     s.stop(&format!("Reflector rule [p1]: \"{EDIT_RULE}\""));
     assert_eq!(rules(&s), [EDIT_RULE]);
+
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Adding rule p1: \"{EDIT_RULE}\""));
+    assert_eq!(rules(&s), [EDIT_RULE]);
 }
 
 #[test]
