@@ -129,7 +129,8 @@ def ask(model, messages):
                                      {"Content-Type": "application/json", "x-api-key": "ollama",
                                       "anthropic-version": "2023-06-01"})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.load(response)["content"]
+        # A model that says nothing may be answered with null.
+        return json.load(response)["content"] or []
 
 
 def reminder(event, text):
@@ -273,7 +274,15 @@ def said(model, message, number):
     fire("stop", stop_hook_active=False, last_assistant_message=done)
     messages += [{"role": "assistant", "content": [{"type": "text", "text": done}]},
                  user(message, fire("user-prompt", prompt=message))]
-    text = "\n".join(b["text"] for b in ask(model, messages) if b["type"] == "text")
+    for _ in range(6):  # a small model often reaches for a tool before it answers
+        content = [b for b in ask(model, messages) if b["type"] in ("text", "tool_use")]
+        calls = [b for b in content if b["type"] == "tool_use"]
+        text = "\n".join(b["text"] for b in content if b["type"] == "text")
+        if not calls:
+            break
+        messages += [{"role": "assistant", "content": content},
+                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": c["id"], "content": "Done."}
+                                                  for c in calls]}]
     fire("stop", stop_hook_active=True, last_assistant_message=text)
     rules = saved_state(data)[1]
     print(f"--- {message}")
@@ -285,8 +294,14 @@ def said(model, message, number):
 
 
 def words(model):
-    wanted = sum(said(model, message, n) for n, message in enumerate(CORRECTIONS))
-    unwanted = sum(said(model, message, 100 + n) for n, message in enumerate(REQUESTS))
+    def timed(message, number):
+        started = time.monotonic()
+        saved = said(model, message, number)
+        print(f"    {time.monotonic() - started:.0f}s", flush=True)
+        return saved
+
+    wanted = sum(timed(message, n) for n, message in enumerate(CORRECTIONS))
+    unwanted = sum(timed(message, 100 + n) for n, message in enumerate(REQUESTS))
     report(f"| {model} | words | {wanted} of {len(CORRECTIONS)} corrections saved, "
            f"{unwanted} of {len(REQUESTS)} ordinary requests saved |")
     if unwanted * 2 > len(REQUESTS):
