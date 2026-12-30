@@ -596,3 +596,31 @@ fn a_two_letter_command_is_a_concrete_situation() {
         assert!(!reflector::rules::validate_rule(&rule, &[], None).ok(), "{rule}");
     }
 }
+
+#[test]
+fn a_report_of_what_happens_is_not_an_instruction() {
+    use reflector::detect::detect_correction;
+    for text in [
+        "It still crashes on load, we never had this before.",
+        "We never had this before.",
+        "That's wrong, the export is supposed to always run after the build.",
+        "It still fails, I have to always add the header by hand.",
+        "You broke login again. Do you remember that it worked yesterday?",
+        "Still broken, we always get a 500 here.",
+        "from now on the app should show prices including VAT, can you implement that?",
+    ] {
+        assert!(!detect_correction(text).is_some_and(|d| d.instruction), "{text}");
+    }
+    for text in [
+        "No, from now on use pnpm.",
+        "We never use npm here.",
+        "Wrong, we always use tabs.",
+        "Please don't use npm here.",
+        "That's wrong. Always run the linter first.",
+        "Remember to run the migrations.",
+        "we use conventional commits here",
+        "pls always format with black",
+    ] {
+        assert!(detect_correction(text).is_some_and(|d| d.instruction), "{text}");
+    }
+}

@@ -1081,7 +1081,7 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
         r"|whenever you (?:add|write|create|change|edit|touch|modify|commit|rename|update)(?-u:\b)[^.?!\n]{0,60}, (?:please |also )?(?:update|add|run|write|regenerate|make sure|keep|use)(?-u:\b)",
         r"|(?:please )?(?:don't|do not) ever(?-u:\b)",
         r"|(?:please )?(?:always|never) (?:format|ask|install|log)(?-u:\b)",
-        r"|we (?:always|never) [a-z]+",
+        r"|we (?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify|deploy|test|log|rebase|squash|merge|pin|prefix|sort|import|export)(?-u:\b)",
         r"|we (?:don't|do not) use [\w./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
         r"|(?:do not|don't) use [\w./-]+ in this (?:repo|project|codebase)(?-u:\b)",
         r"|we use [^.?!\n]{1,40}? (?:here|in this (?:repo|project|codebase))(?-u:\b)",
@@ -1242,7 +1242,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         repeat,
         instruction: standing
             || has(re!(
-                r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
+                r"(?-u:\b)(?:from now on|(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
             )),
         typed: {
             let p = prompt.trim();

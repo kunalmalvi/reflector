@@ -557,6 +557,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
     }
     let (mut added, mut skipped, mut secret) = (0, 0, 0);
     let global = cmd.store.load_config();
+    let home = memory_cwd(cmd, state);
     for text in &candidates {
         let stored = if cmd.flags.memory {
             let rule = Remember {
@@ -565,7 +566,7 @@ fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
                 session_id: &state.session_id,
                 reason: "import",
             };
-            matches!(remember_rule(cmd.store, &cwd, &rule, &global)?, Remembered::Created(_))
+            matches!(remember_rule(cmd.store, &home, &rule, &global)?, Remembered::Created(_))
         } else {
             add_rule(state, text, None, RuleSource::User, cfg).is_ok()
         };

@@ -315,7 +315,10 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
     // "I already told you" says this is at least the second time, whatever Reflector saw.
     let told_before = cfg.smart && det.kind == MistakeType::Recall && det.repeat;
     p.count = (p.count + 1).max(det.ordinal).max(if told_before { 2 } else { 0 });
-    p.instructed |= det.instruction && det.typed;
+    if det.instruction && det.typed {
+        p.instructed = true;
+        p.instruction_keywords.extend(det.keywords.iter().cloned());
+    }
     p.last_turn = turn;
     p.mistake_ids.push(mistake.id.clone());
     state.mistakes.push(mistake);
@@ -842,7 +845,10 @@ pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
         .rule_id
         .as_deref()
         .and_then(|r| rule_index(state, r))
-        .filter(|&r| state.rules[r].source == "auto" && live_status(state.rules[r].status));
+        .filter(|&r| {
+            let kept_for_it = state.rules[r].source == "memory" && state.patterns[index].source == Source::Tool;
+            (state.rules[r].source == "auto" || kept_for_it) && live_status(state.rules[r].status)
+        });
     if let Some(r) = rule {
         set_rule_status(state, r, RuleStatus::Removed);
     }

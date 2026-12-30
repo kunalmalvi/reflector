@@ -195,6 +195,7 @@ record!(pub struct Pattern {
     no_auto: bool,
     // The user said how this is to be done ("never …", "from now on …").
     instructed: bool,
+    instruction_keywords: Vec<String>,
 });
 
 record!(

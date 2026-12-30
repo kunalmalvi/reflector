@@ -278,9 +278,10 @@ fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
         .pattern_id
         .as_deref()
         .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
-        .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.keywords).shared > 0)
+        .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.instruction_keywords).shared > 0)
         && !sends_elsewhere(&rule.text);
-    let certain = (rule.proven || instructed) && matches!(verdict, Verdict::Worked | Verdict::Unproven);
+    let certain =
+        rule.proven && matches!(verdict, Verdict::Worked | Verdict::Unproven) || instructed && !rule.needs_revision;
     certain
         || worked && (rule.remember || rule.source == "user" && rule.applied > 0)
         || worked && mode == MemoryMode::Project && rule.baseline >= 2

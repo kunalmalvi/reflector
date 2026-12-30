@@ -137,8 +137,9 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
     let home = Some(hook.load().home)
         .filter(|h| hook.exists() && !h.is_empty())
         .unwrap_or_else(|| hook.cwd.clone());
-    let use_memory =
-        cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off && !load_memory(hook.store, &home).rules.is_empty();
+    let use_memory = cfg.memory != MemoryMode::Off
+        && cfg.for_session(&hook.load()).mode != Mode::Off
+        && !load_memory(hook.store, &home).rules.is_empty();
     if !hook.exists() && !use_memory {
         return Ok(None);
     }
