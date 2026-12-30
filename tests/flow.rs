@@ -481,3 +481,27 @@ fn an_agent_agreeing_with_a_bug_report_is_no_correction() {
     assert!(detect_acknowledgement("You're right, using tabs.", "use tabs here").is_some());
     assert!(detect_acknowledgement("My mistake, fixing it.", "why did the deploy script change like that?").is_some());
 }
+
+#[test]
+fn a_local_service_that_is_down_teaches_something_and_polling_does_not() {
+    let asked = |command: &str, error: &str| {
+        let env = Env::new();
+        let s = env.session("s1");
+        s.prompt("go");
+        (0..3).any(|_| {
+            s.fail_call("Bash", json!({ "command": command }), error)
+                .contains("Repeated mistake")
+        })
+    };
+    let refused = "Error: connect ECONNREFUSED 127.0.0.1:5432";
+    assert!(asked("npm test", refused));
+    assert!(!asked(
+        "curl -sSf http://localhost:3000/health",
+        "curl: (7) Failed to connect to localhost port 3000: Connection refused"
+    ));
+    assert!(!asked(
+        "git push origin main",
+        "fatal: unable to access 'https://127.0.0.1:9/x/': Failed to connect to 127.0.0.1 port 9"
+    ));
+    assert!(!asked("npm test", "Error: getaddrinfo ENOTFOUND api.example.test"));
+}

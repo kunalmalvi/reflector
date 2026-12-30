@@ -468,12 +468,17 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
     learned
 }
 
-/// A refused connection to this machine is a service the agent can start; one elsewhere is not
-/// something a rule can change.
+/// A test or program that cannot reach a service on this machine can learn to start it first. A
+/// download that fails, or a `curl` waiting for a server to come up, teaches nothing.
 fn is_fixable(state: &State, index: usize) -> bool {
     let p = &state.patterns[index];
-    p.subtype != "network_error"
-        || latest_mistake(state, p).is_some_and(|m| {
+    if p.subtype != "network_error" {
+        return true;
+    }
+    let fetches =
+        re!(r"^(curl|wget|git|apt|apt-get|brew|docker|pip3?|(npm|pnpm|yarn|bun) (i|install|ci|add|update))(?-u:\b)");
+    !fetches.is_match(&p.command_head)
+        && latest_mistake(state, p).is_some_and(|m| {
             re!(r"localhost|127\.0\.0\.1|0\.0\.0\.0|::1(?-u:\b)").is_match(&format!("{} {}", m.command, m.error))
         })
 }
