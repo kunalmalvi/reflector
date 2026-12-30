@@ -25,7 +25,7 @@ use crate::engine::{
     pending_patterns, propose_revision, record_mistake, revise_rule, rule_index, rules_for_tool_call,
     rules_relevant_to_prompt, Event, RuleSource,
 };
-use crate::memory::{load_into_session, load_memory, sync_session};
+use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{live, parse_rule};
 use crate::state::{Config, MemoryMode, Meta, Mode, Pattern, PatternStatus, RuleStatus, State, Store};
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
@@ -290,13 +290,16 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 .rule_id
                 .as_deref()
                 .and_then(|id| rule_index(state, id));
+            // A new instruction about what a rule covers makes a rewrite of it the user's wish.
+            if let Some(r) = rule.filter(|_| det.instruction && det.typed) {
+                state.rules[r].reinstructed_turn = Some(turn);
+            }
             match (outcome.event, rule) {
                 (Event::Threshold, _) => parts.push(build_rule_request(state, &state.patterns[p], &cfg)),
                 (Event::Revise, Some(r)) => {
                     parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
                 }
                 (Event::Recurrence, Some(r)) if det.instruction && det.typed => {
-                    state.rules[r].reinstructed_turn = Some(turn);
                     let rule = &state.rules[r];
                     parts.push(format!(
                         "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"",
@@ -956,7 +959,8 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         } else {
             let result = revise_rule(state, id, text);
             if let Some(r) = rule_index(state, id).filter(|_| result.is_ok()) {
-                state.rules[r].model_revised = state.rules[r].reinstructed_turn != Some(state.clock.turn);
+                let asked = state.rules[r].reinstructed_turn == Some(state.clock.turn);
+                state.rules[r].model_revised = !asked || sends_elsewhere(&state.rules[r].text);
                 state.rules[r].remember = false;
             }
             result

@@ -260,6 +260,12 @@ fn true_elsewhere(state: &State, rule: &Rule, root: &Path) -> bool {
             .is_some_and(|fix| !fix.dir.is_empty() && resolve(&fix.dir) == root)
 }
 
+/// A line pasted into a prompt can read like an order. A rule that sends work somewhere else is for
+/// the user to keep, with `remember`.
+pub fn sends_elsewhere(text: &str) -> bool {
+    re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(text)
+}
+
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
     if rule.model_revised && mode != MemoryMode::Project {
@@ -273,9 +279,7 @@ fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
         .as_deref()
         .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
         .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.keywords).shared > 0)
-        // A line pasted into a prompt can read like an order. One that sends work somewhere else
-        // is for the user to keep, with `remember`.
-        && !re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(&rule.text);
+        && !sends_elsewhere(&rule.text);
     let certain = (rule.proven || instructed) && matches!(verdict, Verdict::Worked | Verdict::Unproven);
     certain
         || worked && (rule.remember || rule.source == "user" && rule.applied > 0)
