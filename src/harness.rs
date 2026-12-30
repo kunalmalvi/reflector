@@ -58,6 +58,26 @@ impl Harness {
         self.continues && !self.injects.contains(&"user-prompt")
     }
 
+    /// Whether the user sees what a hook says to them.
+    pub fn shows_notices(self) -> bool {
+        !matches!(
+            self.name,
+            "antigravity"
+                | "opencode"
+                | "kilo"
+                | "cline"
+                | "deepseek"
+                | "openclaw"
+                | "goose"
+                | "crush"
+                | "openhands"
+                | "hermes"
+                | "cursor"
+                | "devin"
+                | "kiro"
+        )
+    }
+
     /// Whether a standing note can reach the model without a tool call being refused to carry it.
     pub fn takes_notes(self) -> bool {
         !self.deny_to_inject || self.injects.contains(&"user-prompt")

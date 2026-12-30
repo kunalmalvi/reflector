@@ -91,9 +91,11 @@ The word lists are English and cover common phrasings only. Anything else reache
 Reflector rule from "<their words>": "When …, always|never … because …"
 ```
 
-The line is accepted only when the quoted words are in the message typed this turn (at most 300 characters and 3 lines, not wrapped or fenced), at least 4 letters or digits long, and whole words. At most 2 rules are saved this way from one message. Subagents cannot use it.
+The line is read only in the final message, at the start of a line, outside code blocks and quotations. It is accepted only when the quoted words are in the message typed this turn (at most 300 characters and 3 lines, not wrapped or fenced) and not inside quotation marks there. They must be at least 4 letters or digits (a Chinese, Japanese, Korean or Thai character counts twice), and whole words where the script separates words. At most 2 rules are saved this way from one message. Subagents cannot use it. A rule you removed is not brought back.
 
-The rule is kept for the project when the quote is at least half the message, no call failed in that turn, and the rule names no web address or download command.
+The rule is kept for the project when the quote is at least half the message, no call failed in that turn (a search that found nothing is not a failure), and the rule names nothing that looks like a web address or a download or remote-shell command.
+
+An older rule is replaced only when the model names it and both are about the same situation, or the new rule plainly reverses it.
 
 ## Grouping into patterns
 

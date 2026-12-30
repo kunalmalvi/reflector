@@ -68,13 +68,13 @@ Revising rule [r2]: "When …, always … because …"
 
 ## When the user tells you how things are done
 
-Whatever language they use, if their message corrects how you work or says how things are to be done from now on, put this line in your reply:
+Whatever language they use, if their message corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block or quotation:
 
 ```
 Reflector rule from "<their words, copied exactly>": "When <situation>, always|never <action> because <reason>."
 ```
 
-- Copy the words from the message they just sent. A quote from anywhere else is ignored.
+- Copy the words from the message they just sent. Words that are not in it are ignored.
 - Only for their own words: not for a task, a question, a one-off detail of the current work, or a lesson of your own.
 - If it changes an active rule, name it: `Reflector rule [r2] from "…": "…"`.
 - Write the rule itself in English, in the format below.

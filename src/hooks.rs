@@ -18,8 +18,8 @@ use crate::engine::guard::{
     note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
 };
 use crate::engine::messages::{
-    build_revision_request, build_rule_request, build_warning, correction_note, parse_agent_reply, rules_block,
-    rules_hash, Reply,
+    build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
+    CORRECTION_NOTE,
 };
 use crate::engine::quoted::{narrower, save_quoted};
 use crate::engine::{
@@ -178,7 +178,7 @@ fn session_start(hook: &Hook) -> io::Result<Option<Value>> {
         }
         mark_injected(state);
         if source == "compact" && state.told_turn > 0 && listens(hook.platform, &settings) {
-            parts.push(correction_note(hook.platform));
+            parts.push(CORRECTION_NOTE.to_owned());
         }
         parts.retain(|p| !p.is_empty());
         (parts.join("\n\n"), loaded)
@@ -255,9 +255,13 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
             };
             let res = cli::run(hook.store, &args, &ctx);
             hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
-            // The session must exist for a harness that shows the output later.
-            if crate::harness::get(hook.platform).holds_commands() {
-                hook.update(|_| ())?;
+            // The session must exist for a harness that shows the output later. The words of the
+            // message before this one stand behind no rule written now.
+            if crate::harness::get(hook.platform).holds_commands() || hook.exists() {
+                hook.update(|state| {
+                    state.last_prompt.typed = false;
+                    state.last_prompt.pasted = false;
+                })?;
             }
             let text = format!(
                 "{COMMAND_RAN} and it has already been executed. Show this output to the user exactly, in a code block, with no other commentary:\n\n{}",
@@ -295,6 +299,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     state.last_prompt.typed = is_typed(prompt);
+    state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
         det.context = reply_before;
         let outcome = record_mistake(state, &det, &cfg);
@@ -403,7 +408,15 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     // A harness that does not pass the message on has no words to check a quote against.
     if due && !asked && !prompt.trim().is_empty() && listens(hook.platform, &cfg) {
         state.told_turn = turn;
-        parts.push(correction_note(hook.platform));
+        parts.push(CORRECTION_NOTE.to_owned());
+    }
+    // Where the harness shows no notices, the model is the one to say what was saved.
+    let untold = std::mem::take(&mut state.untold);
+    if !untold.is_empty() {
+        parts.push(format!(
+            "[Reflector] Tell the user in one short line what was saved since their last message: {}",
+            untold.join(" | ")
+        ));
     }
     parts.retain(|p| !p.is_empty());
     (parts.join("\n\n"), learned)
@@ -674,6 +687,10 @@ fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &
         state.seen_tool_use_ids.push(id.to_owned());
     }
     mark_call_failed(state, id, tool, &det.input_hash);
+    // A search that finds nothing is an answer, not a failure.
+    if !det.probe {
+        state.failed_turn = state.clock.turn;
+    }
     // Looking for something that is not there is how a project gets explored. Only the very same
     // look again, with nothing changed, is a mistake.
     if det.probe && !det.input_hash.is_empty() {
@@ -914,6 +931,8 @@ fn turn_reply(state: &State, said: &[String]) -> Reply {
         .revisions
         .retain(|(id, _)| rule_index(state, id).is_some_and(|i| state.rules[i].needs_revision));
     reply.dismissals.retain(|id| pending(id));
+    // A line quoting the user counts only in the final message.
+    reply.quoted.clear();
     reply.merge(parse_agent_reply(last));
     // A line without a pattern id answers a request; with none open it is only a quotation.
     if pending_patterns(state).next().is_none() {
@@ -1096,6 +1115,15 @@ fn stop(hook: &Hook) -> io::Result<Option<Value>> {
     })
 }
 
+/// Where the session's project memory is found.
+fn home_of<'a>(hook: &'a Hook, state: &'a State) -> &'a str {
+    if state.home.is_empty() {
+        &hook.cwd
+    } else {
+        &state.home
+    }
+}
+
 fn on_stop(
     hook: &Hook,
     state: &mut State,
@@ -1119,10 +1147,20 @@ fn on_stop(
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
     // After the lines that answer a request, so that one correction is not saved twice.
     let mut from_words = Vec::new();
-    for quoted in &reply.quoted {
-        if let Some(heard) = save_quoted(state, quoted, &cfg) {
-            saved.push(heard.note);
-            from_words.extend(heard.id);
+    let mut heard_notes = Vec::new();
+    if !reply.quoted.is_empty() {
+        let removed = load_memory(hook.store, home_of(hook, state)).removed;
+        let mut refusals = 0;
+        for quoted in reply.quoted.iter().take(4) {
+            if let Some(heard) = save_quoted(state, quoted, &removed, &cfg) {
+                // One reason is enough; a reply can hold any number of bad lines.
+                refusals += usize::from(heard.id.is_none());
+                if heard.id.is_some() || refusals == 1 {
+                    heard_notes.push(heard.note.clone());
+                    saved.push(heard.note);
+                }
+                from_words.extend(heard.id);
+            }
         }
     }
     // After the reply, so that a rule the model wrote itself wins over one drawn from the fix.
@@ -1137,11 +1175,7 @@ fn on_stop(
     }
     if cfg.memory != MemoryMode::Off && cfg.mode != Mode::Off {
         // Best effort: memory must not break the end of a turn.
-        let home = if state.home.is_empty() {
-            hook.cwd.clone()
-        } else {
-            state.home.clone()
-        };
+        let home = home_of(hook, state).to_owned();
         saved.extend(sync_session(hook.store, state, &home, &cfg).unwrap_or_default());
         // Say so when the project does not have what the session now follows.
         for id in &from_words {
@@ -1154,7 +1188,9 @@ fn on_stop(
                 Some(_) if rule.model_revised => format!("the project still has the old wording of {id}"),
                 Some(_) => continue,
             };
-            saved.push(format!("{missing}; /reflector remember {id} keeps it for the project"));
+            let note = format!("{missing}; /reflector remember {id} keeps it for the project");
+            heard_notes.push(note.clone());
+            saved.push(note);
         }
     }
 
@@ -1183,6 +1219,16 @@ fn on_stop(
             out.insert("decision".to_owned(), Value::String("block".to_owned()));
             out.insert("reason".to_owned(), Value::String(reason));
         }
+    }
+    let harness = crate::harness::get(hook.platform);
+    // Goose would have to refuse a call to hear of it.
+    if !harness.shows_notices() && harness.takes_notes() {
+        state.untold.extend(heard_notes);
+    }
+    // Once the turn is over, its message stands behind nothing more.
+    if !out.contains_key("decision") || !harness.continues {
+        state.last_prompt.typed = false;
+        state.last_prompt.pasted = false;
     }
     (!out.is_empty()).then_some(Value::Object(out))
 }

@@ -325,6 +325,8 @@ record!(
     instruction: bool,
     // Short and unwrapped enough to be the user's own words.
     typed: bool,
+    // Too long or too wrapped for that.
+    pasted: bool,
 }
 );
 
@@ -400,6 +402,10 @@ record!(
     last_prompt: LastPrompt,
     // The turn in which the model was last told how to record a correction. 0: never.
     told_turn: i64,
+    // The last turn in which a call failed.
+    failed_turn: i64 = -1,
+    // What was saved from the user's words where the harness cannot show them a notice.
+    untold: Vec<String>,
     attempts: Vec<Attempt>,
     last_reply: LastReply,
     preflight_warned: Option<String>,

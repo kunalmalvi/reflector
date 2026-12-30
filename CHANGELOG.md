@@ -4,12 +4,13 @@
 
 ### Added
 
-- **Corrections in any language.** Your AI model can now write a rule from what you told it, quoting your words. Reflector saves it only if the quote is in the message you typed that turn, so a tool, a web page or a paste cannot speak for you. It is kept for the project when your words were at least half the message and nothing had failed in that turn; otherwise Reflector says it is for this session only.
-- A newer instruction replaces the rule it changes, in any language.
+- **Corrections in any language.** Your AI model can now write a rule from what you told it, quoting your words. Reflector saves it only if the quote is in the message you typed that turn. It is kept for the project when your words were at least half the message and nothing had failed in that turn; otherwise Reflector says it is for this session only.
+- In any language, a newer instruction replaces an older rule when the model marks it as a change or it plainly reverses the old one.
 
 ### Changed
 
 - The model is told how to record a correction on your first message and every 20 messages after (about 100 tokens). `smart off`, `mode off` and Goose leave it out.
+- Rules naming a bare web address, `ssh`, `iwr` and the like are no longer kept for the project without `remember`.
 
 ## 1.3.1
 

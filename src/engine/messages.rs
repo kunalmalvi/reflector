@@ -447,16 +447,7 @@ pub fn build_revision_request(state: &State, rule: &Rule, pattern: Option<&Patte
 
 /// Tells the model how to record a correction. It reads any language; Reflector only checks that the
 /// quoted words are the user's.
-pub fn correction_note(platform: &str) -> String {
-    let place = if crate::harness::get(platform).whole_turn {
-        "your reply"
-    } else {
-        "the final message of your turn"
-    };
-    format!(
-        "[Reflector] If a message from the user, in any language, corrects how you work or says how things are to be done from now on, put this line in {place} so it is remembered:\n  Reflector rule from \"<their words, copied exactly>\": \"When <situation>, always|never <action> because <reason>.\"\nOnly for the user's own words: not for a task, a question, a one-off detail or your own lesson. To change a rule listed above, write \"Reflector rule [r1] from …\" with its number."
-    )
-}
+pub const CORRECTION_NOTE: &str = "[Reflector] If a message from the user, in any language, corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block, so it is remembered:\n  Reflector rule from \"<their words, copied exactly>\": \"When <situation>, always|never <action> because <reason>.\"\nOnly for the user's own words: not for a task, a question, a one-off detail or your own lesson. To change a rule listed above, write \"Reflector rule [r1] from …\" with its number.";
 
 /// Identifies the set of active rules, to tell whether it changed since it was last injected.
 pub fn rules_hash(state: &State) -> String {
@@ -544,7 +535,13 @@ fn quoted_rule(captured: &str) -> String {
 
 pub fn parse_agent_reply(message: &str) -> Reply {
     let mut reply = Reply::default();
+    let mut fenced = false;
     for raw in message.lines() {
+        let marker = raw.trim_start();
+        fenced ^= marker.starts_with("```") || marker.starts_with("~~~");
+        // A quoted rule is read only where the model says it itself: at the start of a line, not in
+        // a code block or a quotation, where a file's or a web page's words would be.
+        let own_line = !fenced && re!(r"(?i)^\s{0,3}(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*|__)?reflector rule").is_match(raw);
         // Markdown bold goes from the lead-in only: a quoted rule may hold a glob such as `src/**/*.ts`.
         let (lead, rule) = raw.split_at(raw.find(['"', '“']).unwrap_or(raw.len()));
         let lead = re!(r"^[\s>*+-]+|\*\*").replace_all(lead, " ");
@@ -560,7 +557,7 @@ pub fn parse_agent_reply(message: &str) -> Reply {
         let quoting = re!(
             r#"(?i)reflector rule\s*(?:\[\s*#?(r\d+)\s*\]\s*)?from\s*[:：]?\s*["“「『«„](.+)["”」』»“]\s*(?::|：|->|→|=>)\s*(["“]?\s*when\s.+)$"#
         );
-        if let Some(g) = quoting.captures(&line) {
+        if let Some(g) = quoting.captures(&line).filter(|_| own_line) {
             reply.quoted.push(Quoted {
                 replaces: Some(g[1].to_lowercase()).filter(|id| !id.is_empty()),
                 said: g[2].trim().to_owned(),
