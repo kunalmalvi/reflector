@@ -28,6 +28,8 @@ Coding agents repeat themselves. One runs the tests from the wrong directory, wo
 
 Reflector closes that loop. It runs inside your AI coding tool (the *harness*) through hooks, watches what fails and what you correct, keeps what it learns as short, checkable rules, keeps them in front of the agent, and repeats the right one when a matching command, tool or file comes up.
 
+**Teach one agent, and the others on the project know it.** A fix confirmed in Claude Code, or a "from now on …" you typed there, is already known when you next open Codex, Gemini CLI or Copilot in the same project. No files are added to your repository.
+
 ```
 When <situation>, always|never <action> because <reason>.
 ```
@@ -98,7 +100,7 @@ And `/reflector report` shows whether each rule worked:
 | **Timely reminders** | The rule comes back with the next matching command, tool, file type or path |
 | **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block a third identical attempt |
 | **Self-correction** | Measures whether each rule stopped its mistake and asks for a better one if not |
-| **Memory** | Optional [project memory](#project-memory) carries proven rules into new sessions |
+| **Memory** | [Project memory](#project-memory) carries trustworthy rules into new sessions, in every supported harness |
 | **Privacy** | No network, no telemetry, no account. Secrets are redacted before anything is stored |
 | **Fail-open** | A problem inside Reflector never blocks your agent |
 
@@ -231,7 +233,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `export [--proven]` · `sync-md` | Copy rules into `CLAUDE.md` or `AGENTS.md` |
 | `import <file>` · `verify` | Load rules from a file · check rules, for CI |
 | `packs` · `pack install <id>` | Starter rules for your project's languages |
-| `memory [on\|off]` · `remember <rN>` · `forget <kN>` | Project memory |
+| `memory [trusted\|on\|off]` · `remember <rN>` · `forget <kN>` | Project memory |
 | `doctor` · `selftest` | Check the installation |
 | `harnesses` · `install` · `uninstall` | Set up other harnesses (terminal) |
 
@@ -254,12 +256,23 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 
 ## Project memory
 
-Off by default. Turn it on with `/reflector memory on`.
+Rules are kept for the project and loaded into its later sessions, whichever harness runs them. A project is the folder with the nearest `.git`.
 
-- **What is kept:** rules that stopped a mistake made at least twice, rules you added that were then applied, and rules you keep with `/reflector remember rN`. A rule learned from one failure or one instruction is kept only if you say so.
-- **Where:** one file per project in your state folder. Only rule text and counters. Nothing is written into your repository.
-- **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice and the rule is not revised. Unused rules expire after 30 days.
-- **In control:** `/reflector memory` lists them, `/reflector forget kN` deletes them.
+By default Reflector keeps only rules that a failing tool's output could not have written:
+
+| Kept by default | Why it is safe |
+|---|---|
+| A rule written from a fix the harness confirmed | Built from the agent's command and fixed phrases |
+| A rule for something you told it to do from now on | Your own instruction: a short message you typed, about what the rule says |
+| A rule you added yourself, once it has been applied | You wrote it |
+| A rule you keep with `/reflector remember rN` | You asked |
+
+A rule the model wrote because something kept failing stays in its session, since a tool's output could have shaped it. `/reflector memory on` keeps those too, once they have stopped their mistake. `/reflector memory off` keeps and loads nothing.
+
+- **Where:** one file per project in your state folder, holding rule text and counters. Nothing is written into your repository.
+- **Yours to undo:** `/reflector memory` lists what is kept. `remove` and `dismiss` delete the project's copy too, as does `/reflector forget kN`.
+- **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice. A newer instruction from you replaces it. Unused rules expire after 30 days.
+- **Careful:** a `cd` rule travels only if it was learned at the project's root, and is left out while its folder is missing. A rule naming a web address or a download command is never kept without `remember`.
 
 ## Configuration
 
@@ -281,7 +294,7 @@ Defaults live in `config.json` in the state folder:
   "thrash_threshold": 3,
   "max_rules": 12,
   "ttl_hours": 72,
-  "memory": "off",
+  "memory": "trusted",
   "memory_max": 20,
   "memory_ttl_days": 30
 }
@@ -302,7 +315,7 @@ Defaults live in `config.json` in the state folder:
 ## Privacy and security
 
 - **Local only.** The program makes no network connections.
-- **Session-only unless you opt in.** One file per conversation, pruned after 72 hours. `/clear` deletes it where the tool tells hooks about it, as Claude Code does; some tools do not.
+- **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#project-memory) outlives a session, and `/reflector memory off` stops that.
 - **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
 - **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
 - **Fails open.** A problem inside Reflector never blocks your agent.

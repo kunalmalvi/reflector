@@ -101,7 +101,7 @@ pub fn location_error(subtype: &str, error: &str) -> bool {
     }
     matches!(subtype, "wrong_path" | "import_error")
         || re!(
-            r"(?i)no such file|cannot find|could ?n[o']t (find|locate|open)|not found|does not exist|missing script|no tests? (files )?(found|ran|collected|specified)|no test files|no targets specified|not a git repository|enoent|no [\w.-]+ found"
+            r"(?i)no such file|cannot find|could ?n[o']t (find|locate|open)|not found|does not exist|missing script|no tests? (files )?(found|ran|collected|specified)|no test files|no targets specified|no rule to make target|does not contain a gradle build|there is no pom in|no configuration files|no_importer_manifest|not a git repository|enoent|no [\w.-]+ found"
         )
         .is_match(error)
 }

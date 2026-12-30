@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0
+
+### Changed
+
+- **Project memory is on by default.** Rules now outlive the session, and every harness working on the project gets them: teach Claude Code, and Codex or Copilot knows it next time. By default only rules a failing tool's output could not have written are kept: from a fix the harness confirmed, from your own standing instruction, or added by you. `/reflector memory off` turns it off; `/reflector memory on` also keeps the model's proven rules. If you had chosen `off`, it stays off.
+- `remove` and `dismiss` now delete the project's copy of a rule, not only the session's.
+- A newer instruction from you replaces a remembered rule.
+
+### Fixed
+
+- A `cd` rule was not written when a tool said "no rule to make target", "does not contain a Gradle build", "there is no POM", "No configuration files" or pnpm's missing manifest.
+- After a `cd` into another repository, project memory commands could act on that repository.
+- A home folder that is itself a git repository was treated as one project for everything below it.
+
 ## 1.2.1
 
 An audit of 1.2.0 found serious defects. Update to this version.

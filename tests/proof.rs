@@ -406,6 +406,35 @@ fn antigravitys_directory_argument_is_read() {
 }
 
 #[test]
+fn each_tools_way_of_saying_wrong_folder_is_understood() {
+    for (command, error) in [
+        ("make check", "make: *** No rule to make target 'check'.  Stop."),
+        ("gradle test", "Directory '/x' does not contain a Gradle build."),
+        ("mvn test", "there is no POM in this directory (/x)."),
+        ("terraform plan", "Error: No configuration files"),
+        (
+            "pnpm test",
+            "ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND  No package.json was found",
+        ),
+        (
+            "cargo test",
+            "error: could not find `Cargo.toml` in `/x` or any parent directory",
+        ),
+        (
+            "go test",
+            "go: go.mod file not found in current directory or any parent directory",
+        ),
+    ] {
+        let env = Env::new();
+        let s = started(&env);
+        s.fail_call("Bash", run(command), &format!("Exit code 2\n{error}"));
+        works(&s, "Bash", run(&format!("cd app && {command}")));
+        s.stop("Done.");
+        assert_eq!(rules(&env, "s1").len(), 1, "{command}: {error}");
+    }
+}
+
+#[test]
 fn a_directory_is_read_from_the_way_each_system_writes_it() {
     use reflector::engine::messages::moved_into;
     let into = |worked: &str, root: &str| moved_into("make", worked, root);

@@ -21,7 +21,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `text.rs` | Regular expressions, redaction, tokenising with stemming and synonyms, fingerprints, argument splitting, timestamps, hashing |
 | `state.rs` | Typed records, `Store` (state directory and environment), locking, atomic writes, corrupt-file recovery, config, latest-session pointer, pruning |
 | `json.rs` | The `record!` and `str_enum!` macros: lenient decoding that keeps unknown fields |
-| `memory.rs` | Opt-in project memory: load at session start, promote and strike at stop |
+| `memory.rs` | Project memory: load at session start, promote and strike at stop. The default `trusted` mode keeps nothing a tool's output could have written; see `keeps()`. |
 | `hooks.rs` | One handler per event. Each returns the output object or nothing. |
 | `cli/` | `run()` returns an exit code and text and never prints. The prompt hook reuses it. |
 | `sync.rs`, `packs.rs`, `analytics.rs` | Managed block in `CLAUDE.md` / `AGENTS.md`, rule import, `verify`, `audit`; starter rule packs; per-project rollup |
@@ -35,7 +35,7 @@ To add a harness: add the entry in `harness.rs` and its files in `install.rs`, r
 
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
-| `session-start` | SessionStart | SessionStart | Loads remembered rules when project memory is on. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
+| `session-start` | SessionStart | SessionStart | Loads remembered rules unless project memory is off. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
 | `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. Runs `/reflector …` prompts itself. |
 | `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects up to two rules that match the call. A rule comes back in the same turn only after 15 more tool calls. |
 | `post-tool` | PostToolUse, PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. A success the harness reports confirms the candidate fix, and a rule is written from it only when the harness also reports exit status 0. |

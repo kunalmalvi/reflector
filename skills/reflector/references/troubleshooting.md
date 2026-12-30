@@ -36,7 +36,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Rules gone after `/clear` | By design: `/clear` ends the session | Use `/reflector export` before clearing to keep a copy. |
+| Rules gone after `/clear` | `/clear` ends the session; only rules kept for the project return | `/reflector remember rN` before clearing, or `/reflector export` for a copy. |
 | Rules still there after `/clear` | The harness does not tell hooks about `/clear` | `/reflector clear` |
 | No rule written from a fix | The harness reports no exit status for a successful command, something other than looking around happened before the retry, the retry used a pipe or `;`, or the change was not a `cd` from the project's root or a renamed program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
@@ -48,7 +48,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Rules did not carry over | Memory is off (the default), the rule never proved itself, or it was learned from one failure or instruction | `/reflector memory` shows the state. Turn it on with `/reflector memory on`, or keep a rule now with `/reflector remember rN`. |
+| Rules did not carry over | By default only rules from a confirmed fix, your standing instruction, or your own `add` and `remember` are kept. Or memory is off, or a `cd` rule was learned below the project's root | `/reflector memory` shows the mode and what is kept. Keep a rule now with `/reflector remember rN`, or keep every proven rule with `/reflector memory on`. |
 | A remembered rule is wrong for this project | It was learned in another context | `/reflector forget kN`. A remembered rule whose mistake comes back in two sessions without a revision is dropped automatically. |
 | Rules load in the wrong project | Both directories share the same nearest `.git` | The project is the nearest `.git` directory. Use separate repositories, or `forget` the rule. |
 
@@ -59,6 +59,6 @@ All state is in the state directory: `$REFLECTOR_DATA_DIR`, or `$XDG_STATE_HOME/
 - `sessions/<id>.json`: one file per conversation. It holds mistakes (prompt and error snippets, truncated, with obvious tokens redacted), patterns and rules.
 - `config.json`: global settings.
 - `latest.json`: the most recent session per directory.
-- `projects/<hash>.json`: remembered rules per project, only when project memory is on.
+- `projects/<hash>.json`: remembered rules per project, unless project memory is off.
 
 Deleting the directory resets everything.

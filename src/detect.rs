@@ -40,6 +40,8 @@ pub struct Detection {
     pub repeat: bool,
     /// The user said how it is to be done from now on.
     pub instruction: bool,
+    /// Short enough, and not wrapped by the harness, to be the user's own words.
+    pub typed: bool,
     pub ordinal: i64,
     /// What the agent said just before the correction.
     pub context: String,
@@ -1185,6 +1187,19 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         instruction: has(re!(
             r"(?-u:\b)(from now on|remember (that|to|this)|we (always|never) |(?:^|[,.;:!] ?|please |you should |to )(always|never) (use|run|do|add|edit|change|commit|push|write|put|name|ask|check|read|touch|create|delete|remove|format|start|call|install|modify)|(do not|don't) use [\w./-]+ here)(?-u:\b)"
         )),
+        typed: {
+            let p = prompt.trim();
+            p.chars().count() <= 300
+                && p.lines().count() <= 3
+                // Harnesses wrap what they send themselves; pasted material is long or fenced.
+                && !p.starts_with(['<', '['])
+                && !p.contains("```")
+                && !re!(r"(?m)Traceback \(most recent call last\)|^\s*[A-Z][A-Za-z0-9_]*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at")
+                    .is_match(p)
+                && !["Another Claude session", "This session is being continued", "Stop hook feedback"]
+                    .iter()
+                    .any(|w| p.starts_with(w))
+        },
         ordinal,
         keywords: tokenize(&stripped, 12),
         ..correction(prompt)

@@ -1,12 +1,17 @@
-//! Opt-in project memory: rules that proved themselves in one session are kept for the project and
-//! loaded into later sessions. Off unless `memory` is `project`.
+//! Project memory: rules are kept for the project and loaded into its later sessions, in whichever
+//! harness they run.
+//!
+//! By default (`memory` is `trusted`) a session keeps the rules that a failing tool's output could
+//! not have written: those from a fix the harness confirmed, from the user's own standing
+//! instruction, and ones the user added and that were applied. With `project` it also keeps the
+//! model's rules that stopped a repeated mistake. `off` keeps and loads nothing.
 //!
 //! `<state dir>/projects/<hash>.json` holds only rule text and counters, never mistake logs. A
 //! remembered rule that fails in two sessions is dropped, and so is one not applied for
 //! `memory_ttl_days`.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -14,10 +19,10 @@ use crate::engine::{verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, Rule, RuleStatus, State,
-    Store,
+    quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, MemoryMode, Rule,
+    RuleStatus, State, Store,
 };
-use crate::text::{ms_from_iso, now_iso, now_ms, redact, sha256_hex};
+use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
 record!(
     pub struct MemoryRule {
@@ -46,9 +51,16 @@ record!(
 /// The project a session belongs to: the nearest directory with `.git`, else the directory itself.
 pub fn project_root(cwd: &str) -> PathBuf {
     let start = resolve(if cwd.is_empty() { "." } else { cwd });
+    // A home directory under git (dotfiles) is not a project: it would share one memory among all
+    // the folders below it.
+    let real = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let home = ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(std::env::var_os)
+        .map(|home| real(Path::new(&home)));
     start
         .ancestors()
-        .find(|dir| dir.join(".git").exists())
+        .find(|dir| dir.join(".git").exists() && home.as_ref() != Some(&real(dir)))
         .map_or_else(|| start.clone(), PathBuf::from)
 }
 
@@ -193,11 +205,16 @@ pub fn forget_rule(store: &Store, cwd: &str, id: &str) -> io::Result<usize> {
 
 /// Copies remembered rules into a session (idempotent). Returns how many were added.
 pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<usize> {
+    let root = project_root(cwd);
     update_memory(store, cwd, |data| {
         prune(data, cfg);
         let mut added = 0;
         for k in &mut data.rules {
             if state.rules.iter().any(|r| r.memory_id.as_deref() == Some(&k.id)) {
+                continue;
+            }
+            // Not on this branch, or gone: do not send commands nowhere, and let the TTL expire it.
+            if named_folder(&k.text).is_some_and(|folder| !root.join(folder).is_dir()) {
                 continue;
             }
             let Some(parsed) = parse_rule(&k.text) else { continue };
@@ -223,17 +240,61 @@ pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Conf
 
 /// End-of-turn bookkeeping for a session that uses memory: keep rules that worked, record use, and
 /// strike remembered rules that failed. Returns notes for the user.
+/// The folder a `cd` rule sends commands to.
+fn named_folder(text: &str) -> Option<&str> {
+    if !text.contains("without a `cd`") {
+        return None;
+    }
+    re!(r"run `cd ([\w./-]+)` first").captures(text).map(|found| found[1])
+}
+
+/// A `cd` rule counts its folder from where the command started. Later sessions can only read it from
+/// the project's root, so one learned further down does not travel.
+fn true_elsewhere(state: &State, rule: &Rule, root: &Path) -> bool {
+    named_folder(&rule.text).is_none()
+        || rule
+            .pattern_id
+            .as_deref()
+            .and_then(|id| state.patterns.iter().find(|p| p.id == id))
+            .and_then(|p| p.fixes.last())
+            .is_some_and(|fix| !fix.dir.is_empty() && resolve(&fix.dir) == root)
+}
+
+/// A line pasted into a prompt can read like an order. A rule that sends work somewhere else is for
+/// the user to keep, with `remember`.
+pub fn sends_elsewhere(text: &str) -> bool {
+    re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(text)
+}
+
+/// Whether a session's rule is to be kept for the project.
+fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
+    if rule.model_revised && mode != MemoryMode::Project {
+        return false;
+    }
+    let verdict = verdict(state, rule);
+    let worked = verdict == Verdict::Worked;
+    // Confirmed already, or asked for by the user: kept at once, unless the mistake came back.
+    let instructed = rule
+        .pattern_id
+        .as_deref()
+        .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
+        .is_some_and(|p| overlap(&tokenize(&rule.text, 40), &p.keywords).shared > 0)
+        && !sends_elsewhere(&rule.text);
+    let certain = (rule.proven || instructed) && matches!(verdict, Verdict::Worked | Verdict::Unproven);
+    certain
+        || worked && (rule.remember || rule.source == "user" && rule.applied > 0)
+        || worked && mode == MemoryMode::Project && rule.baseline >= 2
+}
+
 pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<Vec<String>> {
     let mut notes = Vec::new();
+    let root = project_root(cwd);
     let promote: Vec<usize> = state
         .rules
         .iter()
         .enumerate()
         .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
-        .filter(|(_, r)| {
-            verdict(state, r) == Verdict::Worked
-                && (r.baseline >= 2 || (r.source == "user" && r.applied > 0) || r.remember)
-        })
+        .filter(|(_, r)| keeps(state, r, cfg.memory) && (r.remember || true_elsewhere(state, r, &root)))
         .map(|(i, _)| i)
         .collect();
     for i in promote {
@@ -274,11 +335,24 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
                 r.memory_applied_synced = r.applied;
             }
             if r.revised_text_pending {
-                k.text = redact(&r.text);
-                k.strikes = 0;
-                k.updated_at = now.clone();
                 r.revised_text_pending = false;
-                notes.push(format!("updated remembered rule {}", k.id));
+                // The model's new wording, written after the remembered one failed, is not one to
+                // hand to later sessions unless the user asks or keeps every rule. The wording they
+                // trusted stays, with the failure counted against it.
+                if r.model_revised && cfg.memory != MemoryMode::Project && !r.remember {
+                    k.strikes += 1;
+                    if k.strikes >= 2 {
+                        notes.push(format!("dropped remembered rule {id}: it failed in 2 sessions"));
+                        data.rules.remove(index);
+                        r.memory_id = None;
+                        continue;
+                    }
+                } else {
+                    k.text = redact(&r.text);
+                    k.strikes = 0;
+                    k.updated_at = now.clone();
+                    notes.push(format!("updated remembered rule {}", k.id));
+                }
             }
             let new_recurrences = r.recurrences - r.memory_recurrences_synced;
             if new_recurrences > 0 {
