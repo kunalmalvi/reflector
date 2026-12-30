@@ -75,9 +75,9 @@ How well this works depends on your model. Measured on 105 corrections and stand
 | Who noticed | Corrections saved | Ordinary messages saved as rules |
 |---|---|---|
 | Phrase lists alone (they only ask for a rule, or count towards one) | 29 noticed | |
-| A strong model, two runs | 96 and 97 of 105, all 35 non-English ones | 0 of 177 |
+| A strong model, three runs | 96 to 99 of 105, all 35 non-English ones | 0 of 177 |
 
-The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. Small local models do much worse: in CI, Qwen 2.5 7B saved 1 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests, depending on the wording it was given. With a small model, use `mode confirm`.
+The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. Small local models do much worse. Across CI runs with slightly different wording, Qwen 2.5 7B saved 0 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests. With a small model, use `mode confirm`.
 
 The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 

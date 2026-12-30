@@ -733,6 +733,16 @@ fn a_rule_from_a_question_stays_in_the_session() {
 }
 
 #[test]
+fn a_request_answered_with_the_notes_name_for_it_is_read() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("go");
+    s.three_edit_failures();
+    s.stop(&format!("Reflector rule [p1]: \"{EDIT_RULE}\""));
+    assert_eq!(rules(&s), [EDIT_RULE]);
+}
+
+#[test]
 fn goose_is_not_told_because_it_would_cost_a_refused_call() {
     assert!(!reflector::harness::get("goose").takes_notes());
     for name in ["claude", "codex", "cursor", "openhands", "hermes", "crush", "grok"] {

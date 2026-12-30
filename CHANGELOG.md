@@ -15,6 +15,7 @@
 ### Fixed
 
 - "Ask first" was refused as too thin, and "when fixing a bug" as too broad.
+- A model that answered a rule request with "Reflector rule [p1]" was not read.
 
 ## 1.3.1
 
