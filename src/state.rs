@@ -249,6 +249,8 @@ record!(
         revised_text_pending: bool,
         // Written by Reflector from a fix the harness confirmed.
         proven: bool,
+        // Its present wording is the model's rewrite, not yet seen by the user.
+        model_revised: bool,
         memory_applied_synced: i64,
         memory_recurrences_synced: i64,
         memory_struck: bool,

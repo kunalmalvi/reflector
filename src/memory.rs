@@ -260,6 +260,9 @@ fn true_elsewhere(state: &State, rule: &Rule, root: &Path) -> bool {
 
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
+    if rule.model_revised && !rule.remember && mode != MemoryMode::Project {
+        return false;
+    }
     let verdict = verdict(state, rule);
     let worked = verdict == Verdict::Worked;
     // Confirmed already, or asked for by the user: kept at once, unless the mistake came back.
@@ -322,11 +325,24 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
                 r.memory_applied_synced = r.applied;
             }
             if r.revised_text_pending {
-                k.text = redact(&r.text);
-                k.strikes = 0;
-                k.updated_at = now.clone();
                 r.revised_text_pending = false;
-                notes.push(format!("updated remembered rule {}", k.id));
+                // The model's new wording, written after the remembered one failed, is not one to
+                // hand to later sessions unless the user asks or keeps every rule. The wording they
+                // trusted stays, with the failure counted against it.
+                if r.model_revised && cfg.memory != MemoryMode::Project && !r.remember {
+                    k.strikes += 1;
+                    if k.strikes >= 2 {
+                        notes.push(format!("dropped remembered rule {id}: it failed in 2 sessions"));
+                        data.rules.remove(index);
+                        r.memory_id = None;
+                        continue;
+                    }
+                } else {
+                    k.text = redact(&r.text);
+                    k.strikes = 0;
+                    k.updated_at = now.clone();
+                    notes.push(format!("updated remembered rule {}", k.id));
+                }
             }
             let new_recurrences = r.recurrences - r.memory_recurrences_synced;
             if new_recurrences > 0 {

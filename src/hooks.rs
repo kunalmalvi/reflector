@@ -942,7 +942,11 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         let result = if held {
             propose_revision(state, id, text)
         } else {
-            revise_rule(state, id, text)
+            let result = revise_rule(state, id, text);
+            if let Some(r) = rule_index(state, id).filter(|_| result.is_ok()) {
+                state.rules[r].model_revised = true;
+            }
+            result
         };
         match result {
             Ok(res) if held => saved.push(format!(
