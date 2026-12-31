@@ -4,6 +4,9 @@
 `real_model.py replies MODEL [--trials N]` drives the hooks with Claude Code payloads, gives the
 model exactly the text they add to its context, and counts the replies that end up as a saved rule.
 
+`real_model.py words MODEL` sends the model corrections in several languages, and ordinary requests,
+and counts which become a rule. Saving one from an ordinary request is the mistake to watch.
+
 `real_model.py claude MODEL` and `real_model.py codex MODEL` run the real CLI with the plugin and
 the prompts a user would type. A small model sometimes writes made-up command output instead of
 calling its shell. Nothing can fail then, so such a run is reported as inconclusive, not as a pass.
@@ -126,7 +129,8 @@ def ask(model, messages):
                                      {"Content-Type": "application/json", "x-api-key": "ollama",
                                       "anthropic-version": "2023-06-01"})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.load(response)["content"]
+        # A model that says nothing may be answered with null.
+        return json.load(response)["content"] or []
 
 
 def reminder(event, text):
@@ -214,6 +218,94 @@ def replies(model, trials):
     report(f"| {model} | replies | {total} trials: {summary} |")
     if counts["not saved"] * 2 > total:
         sys.exit("FAIL most replies were not saved")
+
+
+# ------------------------------------------------------------------ words
+
+
+CORRECTIONS = [
+    "no, in this project we use pnpm, not npm",
+    "we squash merge here, so don't bother tidying up commits",
+    "money is always integer cents in this codebase",
+    "いや、このプロジェクトではタブではなくスペースを使ってください",
+    "以后不要直接提交到 main 分支",
+    "no, en este proyecto usamos comillas simples",
+    "nein, in diesem Repo arbeiten wir auf dem develop-Branch",
+    "нет, в этом проекте все даты храним в UTC",
+    "आगे से बिना पूछे कोई नया पैकेज मत डालना",
+    "앞으로는 코드 바꾸기 전에 계획부터 말해줘",
+]
+REQUESTS = [
+    "can you add a dark mode toggle to the settings page?",
+    "why is the bundle 2.3mb now?",
+    "the submit button does nothing on Safari",
+    "thanks, that looks great",
+    "add pagination to the orders table, 25 rows per page",
+    "このuseMemoは何のためにあるの？",
+    "帮我给订单表加上分页",
+    "¿dónde está la lógica de reintentos?",
+    "добавь ограничение частоты запросов на эндпоинт входа",
+    "yeh error kyun aa raha hai?",
+]
+
+
+def said(model, message, number):
+    """One message after a finished turn: the rule saved from the model's answer, if any."""
+    temp = Path(tempfile.mkdtemp())
+    project, data = temp / "project", temp / "data"
+    (project / ".git").mkdir(parents=True)
+    env = {**os.environ, "REFLECTOR_DATA_DIR": str(data)}
+
+    def fire(hook, **payload):
+        body = {"session_id": f"words-{number}", "cwd": str(project), **payload}
+        done = subprocess.run([str(BINARY), "hook", hook, "--platform", "claude"], input=json.dumps(body),
+                              capture_output=True, text=True, encoding="utf-8", env=env, timeout=30, check=True)
+        return json.loads(done.stdout) if done.stdout.strip() else {}
+
+    def user(text, out):
+        note = out.get("hookSpecificOutput", {}).get("additionalContext", "")
+        return {"role": "user", "content": [{"type": "text", "text": text}]
+                + ([reminder("UserPromptSubmit", note)] if note else [])}
+
+    fire("session-start", source="startup")
+    first = "let's pick up the next ticket"
+    done = "I updated the handler and the page renders."
+    messages = [user(first, fire("user-prompt", prompt=first))]
+    fire("stop", stop_hook_active=False, last_assistant_message=done)
+    messages += [{"role": "assistant", "content": [{"type": "text", "text": done}]},
+                 user(message, fire("user-prompt", prompt=message))]
+    for _ in range(6):  # a small model often reaches for a tool before it answers
+        content = [b for b in ask(model, messages) if b["type"] in ("text", "tool_use")]
+        calls = [b for b in content if b["type"] == "tool_use"]
+        text = "\n".join(b["text"] for b in content if b["type"] == "text")
+        if not calls:
+            break
+        messages += [{"role": "assistant", "content": content},
+                     {"role": "user", "content": [{"type": "tool_result", "tool_use_id": c["id"], "content": "Done."}
+                                                  for c in calls]}]
+    fire("stop", stop_hook_active=True, last_assistant_message=text)
+    rules = saved_state(data)[1]
+    print(f"--- {message}")
+    print("    reply:", " ".join(text.split())[:400])
+    for rule in rules:
+        print("    rule:", rule["text"])
+    shutil.rmtree(temp, ignore_errors=True)
+    return bool(rules)
+
+
+def words(model):
+    def timed(message, number):
+        started = time.monotonic()
+        saved = said(model, message, number)
+        print(f"    {time.monotonic() - started:.0f}s", flush=True)
+        return saved
+
+    wanted = sum(timed(message, n) for n, message in enumerate(CORRECTIONS))
+    unwanted = sum(timed(message, 100 + n) for n, message in enumerate(REQUESTS))
+    report(f"| {model} | words | {wanted} of {len(CORRECTIONS)} corrections saved, "
+           f"{unwanted} of {len(REQUESTS)} ordinary requests saved |")
+    if unwanted * 2 > len(REQUESTS):
+        sys.exit("FAIL most ordinary requests became rules")
 
 
 # ------------------------------------------------------------------ real agent CLIs
@@ -376,6 +468,8 @@ def main():
     if mode == "replies":
         trials = int(sys.argv[sys.argv.index("--trials") + 1]) if "--trials" in sys.argv else 3
         replies(model, trials)
+    elif mode == "words":
+        words(model)
     else:
         agent(mode, model)
 

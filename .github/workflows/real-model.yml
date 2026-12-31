@@ -9,6 +9,7 @@ on:
       - .github/workflows/real-model.yml
       - tests/e2e/real_model.py
       - src/engine/messages.rs
+      - src/engine/quoted.rs
       - src/hooks.rs
       - src/rules.rs
 
@@ -48,6 +49,9 @@ jobs:
           ollama pull "$MODEL"
       - name: How often the model's reply becomes a rule
         run: python3 tests/e2e/real_model.py replies "$MODEL"
+      - name: Which messages become a rule
+        if: success() || failure()
+        run: python3 tests/e2e/real_model.py words "$MODEL"
       - name: Claude Code with the real model
         if: success() || failure()
         run: python3 tests/e2e/real_model.py claude "$MODEL"

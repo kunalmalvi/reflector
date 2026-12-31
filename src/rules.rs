@@ -281,8 +281,12 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let universal = re!(
         r"(?i)^(doing |performing |handling |working on |writing |using )?(anything|everything|any (task|tool|request|thing|code|command|change)|all (tasks|tools|requests|code|commands|changes)|always|every(thing| time| task| request)|you (work|respond|answer|code))\.?$"
     );
-    if universal.is_match(parsed.situation.trim()) || situation.is_empty() && short_command(&parsed.situation).is_none()
-    {
+    // The words that are noise when matching corrections are not all noise here: "fixing a bug" names
+    // a situation, and "ask first" is something to do.
+    let named = !situation.is_empty()
+        || short_command(&parsed.situation).is_some()
+        || re!(r"(?i)(?-u:\b)(bugs?|errors?|failures?)(?-u:\b)").is_match(&parsed.situation);
+    if universal.is_match(parsed.situation.trim()) || !named {
         errors.push("Situation is too broad. Name the concrete trigger (tool, command, file type, topic).".to_owned());
     }
     let vague = re!(
@@ -292,7 +296,7 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
         errors.push(
             "Guidance is not actionable. Say exactly what to do (which command, flag, check or question).".to_owned(),
         );
-    } else if guidance.is_empty() {
+    } else if guidance.is_empty() && !re!(r"(?i)^(first )?(ask|confirm|wait)(?-u:\b)").is_match(&parsed.guidance) {
         errors.push("Guidance is too thin. Say exactly what to do.".to_owned());
     }
     let reason_words = parsed

@@ -188,6 +188,8 @@ function register(api) {
       const out = await hook("stop", {
         ...base(ctx),
         last_assistant_message: said.join("\n") || event.lastAssistantMessage || "",
+        // The messages apart too: only the last may speak for the user.
+        turn_messages: said.length ? said : undefined,
         stop_hook_active: state.asked,
       })
       if (out?.systemMessage) api.logger?.info?.(out.systemMessage)

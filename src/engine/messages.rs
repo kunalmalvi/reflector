@@ -445,6 +445,10 @@ pub fn build_revision_request(state: &State, rule: &Rule, pattern: Option<&Patte
     lines.join("\n")
 }
 
+/// Tells the model how to record a correction. It reads any language; Reflector only checks that the
+/// quoted words are the user's.
+pub const CORRECTION_NOTE: &str = "[Reflector] If a message from the user, in any language, corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block, so it is remembered:\n  Reflector rule from \"<their words, copied exactly>\": \"When <situation>, always|never <action> because <reason>.\"\nWrite the rule in English. Only for the user's own words: not for a task, a question, a one-off detail or your own lesson. To change a rule listed above, write \"Reflector rule [r1] from …\" with its number.";
+
 /// Identifies the set of active rules, to tell whether it changed since it was last injected.
 pub fn rules_hash(state: &State) -> String {
     active_rules(state)
@@ -473,11 +477,22 @@ pub struct Reply {
     /// (rule id, rule text)
     pub revisions: Vec<(String, String)>,
     pub dismissals: Vec<String>,
+    /// Rules the model wrote from the user's words, which it quotes.
+    pub quoted: Vec<Quoted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Quoted {
+    /// The rule this one changes, if the model names it.
+    pub replaces: Option<String>,
+    /// What the model says the user typed.
+    pub said: String,
+    pub text: String,
 }
 
 impl Reply {
     pub fn is_empty(&self) -> bool {
-        self.adds.is_empty() && self.revisions.is_empty() && self.dismissals.is_empty()
+        self.adds.is_empty() && self.revisions.is_empty() && self.dismissals.is_empty() && self.quoted.is_empty()
     }
 
     /// Adds the lines of `later` that are not here yet, so a repeated line is read once.
@@ -489,6 +504,7 @@ impl Reply {
         add(&mut self.adds, later.adds);
         add(&mut self.revisions, later.revisions);
         add(&mut self.dismissals, later.dismissals);
+        add(&mut self.quoted, later.quoted);
     }
 }
 
@@ -519,7 +535,25 @@ fn quoted_rule(captured: &str) -> String {
 
 pub fn parse_agent_reply(message: &str) -> Reply {
     let mut reply = Reply::default();
+    // The character and length of the code fence that is open.
+    let mut fence: Option<(char, usize)> = None;
     for raw in message.lines() {
+        let marker = raw.trim_start();
+        let tick = marker.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let run = tick.map_or(0, |t| marker.chars().take_while(|&c| c == t).count());
+        match (fence, tick) {
+            // A block closes on its own mark, at least as long, with nothing after it.
+            (Some((open, length)), Some(t)) if t == open && run >= length && marker[run..].trim().is_empty() => {
+                fence = None;
+            }
+            // ``` `npm test` ``` on one line is inline code, not the start of a block.
+            (None, Some(t)) if run >= 3 && !(t == '`' && marker[run..].contains('`')) => fence = Some((t, run)),
+            _ => {}
+        }
+        // A quoted rule is read only where the model says it itself: at the start of a line, not in
+        // a code block or a quotation, where a file's or a web page's words would be.
+        let own_line = fence.is_none()
+            && re!(r"(?i)^(?:\s*(?:[-*+]|\d+[.)])\s+|\s{0,3}(?:#{1,6}\s+)?)(?:\*\*|__|`)?reflector rule").is_match(raw);
         // Markdown bold goes from the lead-in only: a quoted rule may hold a glob such as `src/**/*.ts`.
         let (lead, rule) = raw.split_at(raw.find(['"', '“']).unwrap_or(raw.len()));
         let lead = re!(r"^[\s>*+-]+|\*\*").replace_all(lead, " ");
@@ -528,10 +562,24 @@ pub fn parse_agent_reply(message: &str) -> Reply {
         if line.is_empty() {
             continue;
         }
-        let revise = re!(r"(?i)revising rule\s*\[\s*#?(r\d+)\s*\]\s*:\s*(.+)$");
-        let add = re!(r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*\[\s*#?(p\d+)\s*\]\s*:\s*(.+)$");
+        // Small models drop the brackets, and mix the note's "Reflector rule" into the answer to a
+        // request.
+        let revise = re!(r"(?i)revising rule\s*\[?\s*#?(r\d+)(?-u:\b)\s*\]?\s*:\s*(.+)$");
+        let add = re!(
+            r"(?i)(?:i noticed .*?\.\s*)?(adding|proposing|reflector) rule\s*\[?\s*#?(p\d+)(?-u:\b)\s*\]?\s*:\s*(.+)$"
+        );
         let loose = re!(r#"(?i)(?:i noticed .*?\.\s*)?(adding|proposing) rule\s*:\s*(["“].+)$"#);
-        if let Some(g) = revise.captures(&line) {
+        // The quote may be in any language, with that language's quotation marks.
+        let quoting = re!(
+            r#"(?i)reflector rule\s*(?:\[\s*#?(r\d+)\s*\]\s*)?from\s*[:：]?\s*["“「『«„](.+)["”」』»“]\s*(?::|：|->|→|=>)\s*(["“]?\s*when\s.+)$"#
+        );
+        if let Some(g) = quoting.captures(&line).filter(|_| own_line) {
+            reply.quoted.push(Quoted {
+                replaces: Some(g[1].to_lowercase()).filter(|id| !id.is_empty()),
+                said: g[2].trim().to_owned(),
+                text: complete_rule(&quoted_rule(g[3])),
+            });
+        } else if let Some(g) = revise.captures(&line) {
             reply
                 .revisions
                 .push((g[1].to_lowercase(), complete_rule(&quoted_rule(g[2]))));

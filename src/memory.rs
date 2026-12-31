@@ -279,11 +279,21 @@ fn true_elsewhere(state: &State, rule: &Rule, root: &Path) -> bool {
 /// A line pasted into a prompt can read like an order. A rule that sends work somewhere else is for
 /// the user to keep, with `remember`.
 pub fn sends_elsewhere(text: &str) -> bool {
-    re!(r"(?i)://|(?-u:\b)(curl|wget|scp|netcat|registry|proxy|index-url)(?-u:\b)").is_match(text)
+    // A download or remote-shell command, a `www.` address, `user@host:`, or a bare host and path.
+    re!(r"(?i)://|(?-u:\b)(?:www\.|(?:curl|wget|scp|sftp|rsync|netcat|iwr|irm|invoke-webrequest|invoke-restmethod|registry|proxy|index-url)(?-u:\b))|(?:^|[^./\w])ssh(?-u:\b)")
+        .is_match(text)
+        // A host's ending is written small; `ASP.NET/Core` and `Socket.IO/WebSocket` are names.
+        || re!(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+:[A-Za-z~/]|(?-u:\b)(?:[A-Za-z0-9-]+\.)+(?:(?:com|net|org|io|dev|ru|cn|xyz|top|site|online)(?:/|:\d)|(?:sh|ai|app)/)")
+            .is_match(text)
 }
 
-/// Whether the user's own typed instruction asks for what this rule says.
+/// Whether the user's own words stand behind this rule.
 fn instructed(state: &State, rule: &Rule) -> bool {
+    rule.user_words && !sends_elsewhere(&rule.text) || noticed(state, rule)
+}
+
+/// Whether the user's own typed instruction, noticed as one, asks for what this rule says.
+fn noticed(state: &State, rule: &Rule) -> bool {
     rule.pattern_id
         .as_deref()
         .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))
@@ -324,7 +334,7 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
         .enumerate()
         .filter(|(_, r)| r.status == RuleStatus::Active && r.memory_id.is_none() && r.source != "memory")
         .filter(|(_, r)| keeps(state, r, cfg.memory) && (r.remember || true_elsewhere(state, r, &root)))
-        .filter(|(_, r)| r.remember || r.source == "user" || instructed(state, r) || !removed.contains(&r.text))
+        .filter(|(_, r)| r.remember || r.source == "user" || noticed(state, r) || !removed.contains(&r.text))
         .map(|(i, _)| i)
         .collect();
     for i in promote {

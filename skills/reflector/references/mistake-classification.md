@@ -83,6 +83,20 @@ Each signal adds weight: 2 for strong phrases, 1.5 for medium, 1 for weak ones s
 
 "For the Nth time" adds recall weight and lifts the pattern's count to at least N, because the user is telling you how many times it has happened.
 
+## Corrections the word lists miss
+
+The word lists are English and cover common phrasings only. Anything else reaches Reflector through the model, which quotes the user:
+
+```
+Reflector rule from "<their words>": "When …, always|never … because …"
+```
+
+The line is read only in the final message, at the start of a line, outside code blocks and quotations. It is accepted only when the quoted words are in the message typed this turn (at most 300 characters and 3 lines, not wrapped or fenced) and not inside quotation marks or backticks there. They must be at least 4 letters or digits (a Chinese, Japanese, Korean or Thai character counts twice). They must be whole words, except in Chinese, Japanese, Korean and Thai, whose words run together or take endings. At most 2 rules are saved this way from one message. Subagents cannot use it. A rule you removed is not brought back.
+
+The rule is kept for the project when the quote is at least half the message, the message does not end in a question mark, no call failed in that turn (a search that found nothing is not a failure), and the rule names nothing that looks like a web address or a download or remote-shell command.
+
+An older rule is replaced only when the model names it and both are about the same situation, or the new rule plainly reverses it. Otherwise both stay, and you are told when the model named one.
+
 ## Grouping into patterns
 
 Two mistakes belong to the same pattern when:

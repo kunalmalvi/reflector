@@ -16,7 +16,8 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `detect.rs` | `detect_tool_failure()` (payload to a typed failure with an error fingerprint) and `detect_correction()` (prompt to a scored correction) |
 | `engine/mod.rs` | `record_mistake()` groups mistakes into patterns and returns the event (`Threshold`, `Recurrence`, `Revise`) with `warn` and `identical` flags. `needed()` sets how much evidence a rule takes, and `learn_from_fixes()` saves the rule a proven fix speaks for. Rule storage, ranking and verdicts. |
 | `engine/guard.rs` | Preflight, stale-edit guard, thrash breaker, and the call log that learns what fixed a failure |
-| `engine/messages.rs` | Request, warning, revision and reminder text, draft rules, and `parse_agent_reply()` for the Stop hook |
+| `engine/messages.rs` | Request, warning, revision and reminder text, draft rules, the note about corrections, and `parse_agent_reply()` for the Stop hook |
+| `engine/quoted.rs` | Rules the model wrote by quoting the user: `heard()` checks the words are in this turn's typed prompt, `save_quoted()` adds or replaces the rule. The check proves whose words they are, not what they mean. |
 | `rules.rs` | `parse_rule()`, `validate_rule()`, `rule_triggers()` (commands, tools, file types, paths) |
 | `text.rs` | Regular expressions, redaction, tokenising with stemming and synonyms, fingerprints, argument splitting, timestamps, hashing |
 | `state.rs` | Typed records, `Store` (state directory and environment), locking, atomic writes, corrupt-file recovery, config, latest-session pointer, pruning |
@@ -36,10 +37,10 @@ To add a harness: add the entry in `harness.rs` and its files in `install.rs`, r
 | Handler | Claude Code event | Codex event | Does |
 |---|---|---|---|
 | `session-start` | SessionStart | SessionStart | Loads remembered rules unless project memory is off. Prunes old sessions. Re-injects rules and pending requests after compact or resume. Deletes state on `clear`. |
-| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules. Runs `/reflector …` prompts itself. |
+| `user-prompt` | UserPromptSubmit | UserPromptSubmit | Ignored inside subagents (`agent_id`). Counts the turn, detects corrections, injects requests, rule changes and relevant rules, and on the first turn and every 20 after tells the model how to record a correction. Runs `/reflector …` prompts itself. |
 | `pre-tool` | PreToolUse | PreToolUse | Counts and notes the tool call, and tracks it as a candidate fix if it retries an open failure. Runs the preflight check, and returns `permissionDecision: deny` in block mode. Injects up to two rules that match the call. A rule comes back in the same turn only after 15 more tool calls. |
 | `post-tool` | PostToolUse, PostToolUseFailure | PostToolUse | Detects the failure (deduplicated by `tool_use_id`) and drops the candidate fix for that call. Injects a warning, request, recurrence or revision text. A success the harness reports confirms the candidate fix, and a rule is written from it only when the harness also reports exit status 0. |
-| `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]` and `Revising rule [rN]` lines and `Reflector: dismiss pN` (nothing but dismissals when the mode is `off`; in confirm mode a revision is held in `pending_revision`). Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
+| `stop` | Stop | Stop | With `agent_id` set it behaves like `subagent-stop`. Records an acknowledged mistake if the reply opens with one. Saves the `Adding rule [pN]`, `Revising rule [rN]` and `Reflector rule from "…"` lines (the last only from the final message) and `Reflector: dismiss pN` (nothing but dismissals when the mode is `off`; in confirm mode a revision is held in `pending_revision`). Blocks once when a rule is invalid or a request was ignored. Never blocks when `stop_hook_active` is set. |
 | `subagent-start` | SubagentStart | SubagentStart | Injects the active rules into the subagent |
 | `subagent-stop` | SubagentStop | SubagentStop | Saves rule lines from the subagent's final report. Never blocks. |
 | `session-end` | SessionEnd | SessionEnd | Deletes state on `clear` or `logout` |

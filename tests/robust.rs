@@ -301,7 +301,7 @@ fn a_payload_with_a_lone_surrogate_is_read() {
 
     // Also when a harness starts the program without arguments.
     let prompt = r#"{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"go \ud83d"}"#;
-    assert_eq!(text(&run(data.path(), &[], prompt)), "");
+    assert!(text(&run(data.path(), &[], prompt)).contains("UserPromptSubmit"));
     assert_eq!(store.load_state("s", &Meta::default()).clock.turn, 1);
 }
 

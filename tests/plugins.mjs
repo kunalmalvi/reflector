@@ -74,3 +74,8 @@ for (const [name, event] of [
 }
 // The one failure was reported first, so it was not lost to the time limit.
 assert.match(readFileSync(join(dir, "slow.log"), "utf8").split("post-tool")[1], /boom 19/)
+
+// The summary of a finished task belongs to the last message, so a line there still counts.
+snapshot.messages.push({ role: "assistant", content: "Reflector rule from here" })
+await cline.hooks.beforeTool({ snapshot, toolCall: { toolCallId: "s", toolName: "submit_and_exit" }, input: { summary: "All done." } })
+assert.match(readFileSync(join(dir, "slow.log"), "utf8"), /"turn_messages":\["Reflector rule from here\\nAll done\."\]/)

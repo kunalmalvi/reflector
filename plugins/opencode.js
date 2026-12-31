@@ -127,7 +127,9 @@ function reflector(directory) {
       if (parents.has(id)) return
       const state = session(id)
       const said = state.said.join("\n") || lastMessage || ""
-      const out = await hook("stop", { ...base(id), last_assistant_message: said, stop_hook_active: state.asked })
+      // The messages apart too: only the last may speak for the user.
+      const turn_messages = state.said.length ? [...state.said] : undefined
+      const out = await hook("stop", { ...base(id), last_assistant_message: said, turn_messages, stop_hook_active: state.asked })
       if (out?.decision !== "block" || state.asked) return
       state.asked = true
       return out.reason
