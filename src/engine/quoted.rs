@@ -89,24 +89,36 @@ fn quotations(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// The lines of a message that are its writer's own: not a quoted line, not indented code, and
+/// nothing between code fences. Fences nest and go unclosed, so only what is before the first one
+/// and, when they pair up, after the last one counts.
+fn own_lines(prompt: &str) -> String {
+    let marks: Vec<usize> = ["```", "~~~"]
+        .iter()
+        .flat_map(|mark| prompt.match_indices(mark).map(|(i, _)| i))
+        .collect();
+    let (first, last) = (marks.iter().min(), marks.iter().max());
+    let mut outside = prompt[..first.copied().unwrap_or(prompt.len())].to_owned();
+    if let Some(&last) = last.filter(|_| marks.len().is_multiple_of(2)) {
+        let after = &prompt[last..];
+        outside.push('\n');
+        outside.push_str(after.split_once('\n').map_or("", |(_, rest)| rest));
+    }
+    outside
+        .lines()
+        .enumerate()
+        .filter(|(n, line)| {
+            !line.trim_start().starts_with('>') && (*n == 0 || !line.starts_with("    ") && !line.starts_with('\t'))
+        })
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `said` is in `prompt`, and if so whether it is at least half of it. Whole words only,
 /// where the script puts spaces between words, and not from a quotation inside the message.
 pub fn heard(said: &str, prompt: &str) -> Option<bool> {
-    // Not from a quotation or a code block inside the message.
-    let mut fenced = false;
-    let unquoted: Vec<&str> = prompt
-        .lines()
-        .filter(|l| {
-            let line = l.trim_start();
-            if line.starts_with("```") || line.starts_with("~~~") {
-                // ``` `code` ``` on one line opens nothing.
-                fenced ^= !line.trim_end()[3..].contains("```");
-                return false;
-            }
-            !fenced && !line.starts_with('>')
-        })
-        .collect();
-    let (said, prompt) = (plain(said), plain(&unquoted.join("\n")));
+    let (said, prompt) = (plain(said), plain(&own_lines(prompt)));
     let said = said.trim_matches(|c: char| !c.is_alphanumeric());
     let weight: usize = said
         .chars()
@@ -220,7 +232,8 @@ pub fn save_quoted(
     if cfg.mode == Mode::Off || !cfg.smart || !cfg.tracks(MistakeType::Recall) || state.last_prompt.turn != turn {
         return None;
     }
-    // A long message may hold pasted text, so what is quoted from it stays in this session.
+    // A long message may hold pasted text. What is quoted from it can only add a rule for this
+    // session: it changes no rule and reaches no other session.
     let typed = state.last_prompt.typed;
     if !typed && !state.last_prompt.pasted {
         return None;
@@ -258,7 +271,16 @@ pub fn save_quoted(
         }
         return None;
     }
-    if live(&state.rules).iter().any(|r| r.text == parsed.text) {
+    if let Some(i) = state
+        .rules
+        .iter()
+        .position(|r| current(r.status) && r.text == parsed.text)
+    {
+        // Said from a long message before, and now in the user's own short one.
+        if keep && state.rules[i].pasted {
+            state.rules[i].pasted = false;
+            state.rules[i].user_words = true;
+        }
         return None;
     }
     let was_removed = removed.contains(&parsed.text)
@@ -276,6 +298,11 @@ pub fn save_quoted(
 
     if let Some(old) = replaced(state, quoted, &parsed) {
         let id = state.rules[old].id.clone();
+        if !typed {
+            return refused(&format!(
+                "it would change {id}, which a long message cannot do; say it again in a short one"
+            ));
+        }
         let before = state.rules[old].text.clone();
         let held = cfg.mode == Mode::Confirm && state.rules[old].status == RuleStatus::Active;
         let result = if held {
@@ -348,6 +375,7 @@ pub fn save_quoted(
             let id = res.rule.id.clone();
             if let Some(i) = rule_index(state, &id) {
                 state.rules[i].user_words = keep;
+                state.rules[i].pasted = !typed;
             }
             state.last_prompt.detected = true;
             // The model said it changes a rule, and Reflector could not be sure enough to overwrite.

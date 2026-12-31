@@ -1331,6 +1331,9 @@ fn subagent_stop(hook: &Hook) -> io::Result<Option<Value>> {
 fn session_end(hook: &Hook) -> io::Result<Option<Value>> {
     if matches!(hook.text("reason"), "clear" | "logout") {
         hook.store.delete_state(&hook.session_id)?;
+    } else if hook.exists() {
+        // A turn that was interrupted never reached Stop.
+        hook.update(|state| state.last_prompt.text = truncate(&state.last_prompt.text, PROMPT_KEPT))?;
     }
     Ok(None)
 }

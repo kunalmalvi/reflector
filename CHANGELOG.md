@@ -7,7 +7,7 @@ Kiro CLI is now tested with the real tool, and corrections work in more places.
 ### Added
 
 - **Kiro CLI** (engine V3) moves from beta to tested: CI runs the real program on Linux and macOS.
-- **Long messages teach too.** A correction in a message over 300 characters or 3 lines is now saved for the session, and `/reflector remember` keeps it. Before, it was refused as a paste. Words in code blocks and quotations still do not count.
+- **Long messages teach too.** A correction in a message over 300 characters or 3 lines is now saved for the session, and `/reflector remember` keeps it. Before, it was refused as a paste. Such a rule never reaches another session on its own and changes no rule you have. Words in code blocks and quotations still do not count.
 - Up to 5 rules can be saved from one message, up from 2.
 
 ### Fixed

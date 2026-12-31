@@ -68,7 +68,7 @@ Agent: Reflector rule from "aquí siempre usamos pnpm": "When installing package
 Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message can be long. Over 300 characters or 3 lines it may hold pasted text, so a rule from it stays in its session until you run `/reflector remember`. So does a rule from a message that ends in a question mark. A short paste without quotation marks looks like typing.
+Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message can be long. Over 300 characters or 3 lines it may hold pasted text, so a rule from it stays in its session until you run `/reflector remember`, and it cannot change a rule you already have. So does a rule from a message that ends in a question mark. A short paste without quotation marks looks like typing.
 
 How well this works depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
 

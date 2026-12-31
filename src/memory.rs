@@ -310,6 +310,9 @@ fn noticed(state: &State, rule: &Rule) -> bool {
 
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
+    if rule.pasted && !rule.remember {
+        return false;
+    }
     if rule.model_revised && mode != MemoryMode::Project {
         return false;
     }

@@ -177,7 +177,8 @@ fn covering_rule(state: &State, det: &Detection) -> Option<usize> {
     state
         .rules
         .iter()
-        .position(|r| r.status == RuleStatus::Active && r.pattern_id.is_none() && covers(r, det))
+        // Not one from a long message: it would take the place of what the user says now.
+        .position(|r| r.status == RuleStatus::Active && !r.pasted && r.pattern_id.is_none() && covers(r, det))
 }
 
 /// How specifically a rule's command names the one run: 4 with the subcommand, 3 without, 0 not at all.
@@ -801,6 +802,7 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
     rule.text = parsed.text;
     rule.proven = false;
     rule.user_words = false;
+    rule.pasted = false;
     rule.model_revised = false;
     rule.pending_revision = None;
     rule.recurrences = 0;

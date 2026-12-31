@@ -259,6 +259,9 @@ record!(
         // Written from words the user typed, which were most of that message, in a turn where
         // nothing had failed: kept for the project like a typed instruction.
         user_words: bool,
+        // Quoted from a message long enough to hold a paste: never kept for the project unless the
+        // user asks with `remember`.
+        pasted: bool,
     }
 );
 
