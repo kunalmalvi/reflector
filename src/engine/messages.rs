@@ -156,7 +156,7 @@ pub fn replaced_program(subtype: &str, error: &str, failed: &str, worked: &str) 
 
 /// Whether two names are one program: a version suffix, or a stand-in that takes the same
 /// arguments. That `node --version` works says nothing about how to run `python --version`.
-fn same_program(old: &str, new: &str) -> bool {
+pub(super) fn same_program(old: &str, new: &str) -> bool {
     fn family(name: &str) -> &str {
         match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
             "py" => "python",

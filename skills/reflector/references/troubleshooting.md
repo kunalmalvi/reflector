@@ -30,7 +30,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | Proposed rules or revisions pile up | Confirm mode | `/reflector approve all`, or `/reflector mode auto` |
 | "No Reflector session found for this directory" | The command changes a session and was run outside the project | Run it from the project directory, or pass `--session <id>`. |
 | A rule keeps being violated | The rule targets the symptom, not the cause | After 2 recurrences the agent is asked to revise it. You can also run `/reflector revise rN "..."`. |
-| Too many rules | More than `max_rules` (12) | The least-applied automatic rule is retired. Remove others with `/reflector remove rN`. |
+| Too many rules | More than `max_rules` (12) | The least-applied rule that Reflector wrote by itself is retired. Rules you typed or said stay, even above the limit. Remove them with `/reflector remove rN`. |
 
 ## Sessions
 
@@ -41,6 +41,9 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | No rule written from a fix | The harness reports no exit status for a successful command, something other than looking around happened before the retry, the retry used a pipe or `;`, or the change was not a `cd` from the project's root or a renamed program | The model is asked for a rule after repeated failures. You can also `/reflector add` one. |
 | Rules gone after compaction | They are not gone. `SessionStart(compact)` injects them again. | Run `/reflector list` to confirm. |
 | A `*.corrupt-<timestamp>` file appeared | A session or project memory file could not be parsed, so it was moved aside and a fresh one started | Fix and rename it back, or delete it. Session files are pruned after `ttl_hours`. |
+| `No session "..."` | The id given to `--session` does not exist | Leave `--session` out, or check the id with `reflector doctor`. |
+| `sync-md` says a code block is never closed | A code fence in the file has no end, so a block added after it would be code | Close the fence, then sync again. |
+| A deleted line comes back in `CLAUDE.md` | The rule is still active | `/reflector remove rN`, then `/reflector sync-md`. |
 | No rules are written and `doctor` says the config is not valid | `config.json` has a typing mistake. It is left as it is, and nothing changes until it is fixed | Fix the file `doctor` names. |
 | `sync-md` says the markers are unbalanced or repeated | The file has a start marker without an end marker, or two blocks | Leave exactly one `<!-- reflector:start -->` line followed by one `<!-- reflector:end -->` line. |
 | CLI shows a different session | Several sessions in one directory | Pass `--session <id>`. The slash command does this for you on Claude Code. |

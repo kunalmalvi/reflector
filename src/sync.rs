@@ -15,7 +15,10 @@ use crate::text::redact;
 pub const MARKER_START: &str = "<!-- reflector:start -->";
 pub const MARKER_END: &str = "<!-- reflector:end -->";
 const HEADING: &str = "## Rules learned by Reflector";
-const NOTE: &str = "<!-- Reflector adds rules here. Delete a line to drop that rule; remove the markers to detach. -->";
+const NOTE: &str = "<!-- Reflector adds rules here. To drop one, use `/reflector remove` and sync again: a line deleted by hand is added back while the rule is active. Remove the markers to detach. -->";
+/// The note of earlier versions, which promised that a deleted line stays deleted.
+const OLD_NOTE: &str =
+    "<!-- Reflector adds rules here. Delete a line to drop that rule; remove the markers to detach. -->";
 const EMPTY: &str = "<!-- No synced rules yet. -->";
 
 pub struct Target {
@@ -128,28 +131,55 @@ pub enum Block {
     Found(usize, usize),
     /// The markers do not pair up.
     Broken,
+    /// No block, and a code fence is left open: one written at the end would be read as code.
+    Open,
+}
+
+/// Whether a line is in an indented code block: four spaces in, and not the content of a list item.
+fn is_code(lines: &[&str], at: usize) -> bool {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let own = indent(lines[at]);
+    own > 3
+        && !lines[..at]
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty() && indent(line) < own)
+            .is_some_and(|line| re!(r"^\s*([-*+]|\d+\.)\s").is_match(line))
+}
+
+/// A code fence: three or more backticks or tildes, and what follows. What follows backticks holds
+/// none, so a line that starts with ```` ```npm test``` ```` is prose.
+fn fence(text: &str) -> Option<(&str, &str)> {
+    let first = text.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let (mark, rest) = text.split_at(text.chars().take_while(|&c| c == first).count());
+    (mark.len() >= 3 && (first == '~' || !rest.contains('`'))).then_some((mark, rest))
 }
 
 /// A marker counts only on a line of its own outside code fences, so prose and examples that
 /// mention the markers are left alone.
 pub fn find_block(lines: &[&str]) -> Block {
     let (mut starts, mut ends) = (Vec::new(), Vec::new());
-    let mut fence: Option<&str> = None;
+    // The open fence, and how far in it started.
+    let mut open: Option<(&str, usize)> = None;
     for (i, line) in lines.iter().enumerate() {
-        let text = line.trim();
-        if let Some(mark) = re!(r"^(`{3,}|~{3,})").find(text) {
-            match fence {
-                None => fence = Some(mark),
-                Some(open) if mark.starts_with(open) && text == mark => fence = None,
-                Some(_) => {}
+        let text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        match (fence(text), open) {
+            // Three spaces in at most, counted from the fence it closes: that one may be in a list.
+            (Some((mark, rest)), Some((opened, from))) => {
+                if mark.starts_with(opened) && rest.trim().is_empty() && indent <= from + 3 {
+                    open = None;
+                }
             }
-        } else if fence.is_none() && text == MARKER_START {
-            starts.push(i);
-        } else if fence.is_none() && text == MARKER_END {
-            ends.push(i);
+            // Four spaces in, a line is code and opens nothing.
+            (Some((mark, _)), None) if indent <= 3 => open = Some((mark, indent)),
+            (_, None) if line.trim() == MARKER_START && !is_code(lines, i) => starts.push(i),
+            (_, None) if line.trim() == MARKER_END && !is_code(lines, i) => ends.push(i),
+            _ => {}
         }
     }
     match (starts.as_slice(), ends.as_slice()) {
+        ([], []) if open.is_some() => Block::Open,
         ([], []) => Block::Absent,
         ([s], [e]) if s < e => Block::Found(*s, *e),
         _ => Block::Broken,
@@ -167,6 +197,8 @@ pub struct SyncResult {
     pub existed: bool,
     pub changed: bool,
     pub added: usize,
+    /// Superseded rules taken out of the block.
+    pub removed: usize,
     /// Rules in the block after the sync.
     pub synced: Vec<String>,
     /// Rules left out, with the reasons.
@@ -197,8 +229,14 @@ pub fn sync_rules(request: &SyncRequest) -> Result<SyncResult, String> {
     let eol = if current.contains("\r\n") { "\r\n" } else { "\n" };
     let lines = split_lines(&current);
     let block = match find_block(&lines) {
-        Block::Absent => None,
         Block::Found(start, end) => Some((start, end)),
+        Block::Open if !request.rules.is_empty() => {
+            return Err(format!(
+                "{} has a code block that is never closed, so rules added at the end would be part of it. Close it first; nothing was changed.",
+                target.relative
+            ))
+        }
+        Block::Absent | Block::Open => None,
         Block::Broken => {
             return Err(format!(
                 "The Reflector markers in {} are unbalanced or repeated. Fix them by hand; nothing was changed.",
@@ -208,18 +246,30 @@ pub fn sync_rules(request: &SyncRequest) -> Result<SyncResult, String> {
     };
 
     let rule_in = |line: &str| extract_rules(line).first().and_then(|r| parse_rule(r)).map(|p| p.text);
-    let old: Vec<String> = request
-        .superseded
-        .iter()
-        .filter_map(|t| parse_rule(t))
-        .map(|p| p.text)
+    let parsed = |texts: &[String]| -> Vec<String> {
+        texts
+            .iter()
+            .filter_map(|t| parse_rule(&redact(t)))
+            .map(|p| p.text)
+            .collect()
+    };
+    let wanted = parsed(request.rules);
+    // A rule that is wanted again is not to be taken out.
+    let old: Vec<String> = parsed(request.superseded)
+        .into_iter()
+        .filter(|t| !wanted.contains(t))
         .collect();
+    let mut removed = 0;
     let mut body: Vec<String> = block
         .map(|(start, end)| &lines[start + 1..end])
         .unwrap_or_default()
         .iter()
-        .filter(|line| !rule_in(line).is_some_and(|r| old.contains(&r)))
-        .map(|line| (*line).to_owned())
+        .filter(|line| {
+            let superseded = rule_in(line).is_some_and(|r| old.contains(&r));
+            removed += usize::from(superseded);
+            !superseded
+        })
+        .map(|line| if line.trim() == OLD_NOTE { NOTE } else { line }.to_owned())
         .collect();
     let kept: Vec<String> = body.iter().filter_map(|l| rule_in(l)).collect();
     let outside: Vec<&str> = match block {
@@ -284,7 +334,8 @@ pub fn sync_rules(request: &SyncRequest) -> Result<SyncResult, String> {
         next = format!("{head}{eol}{eol}{rendered}{eol}");
     }
 
-    let changed = next != current;
+    // With no rule to add or remove, the file is left exactly as it is.
+    let changed = next != current && (!added.is_empty() || removed > 0);
     if !request.dry_run && changed {
         write_text(&target.path, &next).map_err(|e| e.to_string())?;
     }
@@ -298,6 +349,7 @@ pub fn sync_rules(request: &SyncRequest) -> Result<SyncResult, String> {
         existed: exists,
         changed,
         added: added_count,
+        removed,
         synced,
         skipped,
         block: rendered,
@@ -467,11 +519,37 @@ impl Verification {
 /// cross-file duplicates and secrets. Used in CI and pre-commit hooks.
 pub fn verify_workspace(store: &Store, cwd: &str) -> Verification {
     let root = project_root(cwd);
+    let mut issues = Vec::new();
     let mut sources: Vec<(String, Vec<String>)> = DOCS
         .iter()
         .filter_map(|&name| {
             let text = fs::read_to_string(root.join(name)).ok()?;
-            Some((name.to_owned(), extract_rules(&text)))
+            let mut rules = extract_rules(&text);
+            let lines = split_lines(&text);
+            match find_block(&lines) {
+                // A bullet in Reflector's own block is meant as a rule, so one that is not is checked
+                // too, and fails for what it lacks.
+                // Indented lines are notes under a rule, and fenced ones are examples.
+                Block::Found(start, end) => {
+                    let mut fenced = false;
+                    for line in &lines[start + 1..end] {
+                        fenced ^= fence(line.trim_start()).is_some();
+                        let bullet = re!(r"^([-*+]|\d+\.)\s+").find(line).filter(|_| !fenced);
+                        if let Some(bullet) = bullet.filter(|_| extract_rules(line).is_empty()) {
+                            rules.push(line[bullet.len()..].trim().to_owned());
+                        }
+                    }
+                }
+                Block::Broken => issues.push(Issue {
+                    error: true,
+                    source: name.to_owned(),
+                    rule_ref: name.to_owned(),
+                    reason: "the Reflector markers are unbalanced or repeated".to_owned(),
+                    text: String::new(),
+                }),
+                Block::Absent | Block::Open => {}
+            }
+            Some((name.to_owned(), rules))
         })
         .collect();
     let memory = load_memory(store, cwd);
@@ -482,7 +560,6 @@ pub fn verify_workspace(store: &Store, cwd: &str) -> Verification {
         ));
     }
 
-    let mut issues = Vec::new();
     let mut accepted: Vec<(String, String)> = Vec::new();
     for (source, rules) in &sources {
         for (i, raw) in rules.iter().enumerate() {

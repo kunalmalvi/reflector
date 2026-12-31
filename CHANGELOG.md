@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.6.0
+
+A review of 1.5.1 reproduced 22 defects. All are fixed, each with a test.
+
+### Fixed
+
+- A `config.json` saved with a byte order mark or a typing mistake is no longer replaced by the one setting being changed.
+- A token in a tool's `path` argument is redacted.
+- `--help` and `--dry-run` no longer run `clear`, `forget` or `remove`.
+- A mistyped `--session` no longer reports success. A command in a repository nested inside another no longer acts on the outer session.
+- `sync-md`: backticks in a sentence no longer add a second block, a removed or reworded rule leaves the file, and `AGENTS.md` is used when it is the only file.
+- `revise` and `approve` update project memory at once. `import --memory` and `sync-md --memory` work before any session. `enable` sets `auto`.
+- A dismissed correction no longer swallows a later instruction.
+- A failure is no longer blamed on your rule because it names the same command or file type. A rule on `make lint` is no longer blamed for `make docs`.
+- A narrower or weaker command, such as `pytest tests/x.py` or `git commit --no-verify`, is no longer offered as the fix.
+- No "already failed" warning after a build, a fixer or a service start. A test that passed in between is not a blind retry.
+- The stale-edit guard clears after the file is rewritten or searched, or the pattern dismissed. Searches that find nothing no longer trip the thrash breaker.
+- `max_rules` no longer retires a rule you typed or said, and Reflector says which rule it did retire.
+- A rule that nothing has tested is reported as "not tested yet", not "worked".
+
+### Changed
+
+- Unknown options are refused.
+- A retry counts as a fix only if it differs from the failed command in ways known to be harmless, so fewer fixes are reported.
+- Block mode denies a call only in the turn it failed in. After your next message it warns.
+- `verify` fails on a line in Reflector's block that is not a rule, so it may fail where it passed before.
+
 ## 1.5.1
 
 ### Changed

@@ -112,7 +112,9 @@ Every tool call is noted in `PreToolUse`. After a tool failure, the pattern keep
 
 A candidate becomes a fix only when the harness reports that it worked. A call that reports nothing (refused, cancelled, or still running in the background) is dropped at the end of the turn, and a failure reported for it discards it at once. On Codex, whose hooks are not told the exit status, it is read from the session transcript when the turn ends.
 
-A success that neither runs the failed command again nor swaps its program, such as `npm run` after `npm test`, is kept as a hint and leaves the failure open.
+A success that neither runs the failed command again nor swaps its program, such as `npm run` after `npm test`, leaves the failure open.
+
+A fix is shown to you only if it runs what had failed again. It may add a `cd`, a preparing step such as `npm install`, and a few flags and variables that say where to look, such as `-f compose.yml` or `PYTHONPATH=.`. Anything else it adds or leaves out, such as a test file, `--force`, `--no-verify` or `sudo`, means it is not offered.
 
 Fixes are used in three places:
 
@@ -127,14 +129,14 @@ A failure of the same call as the previous failure in its pattern, with no file 
 `PreToolUse` hashes the tool name and input, and looks the hash up in the session's failed calls.
 
 - `tool_usage` failures, such as a wrong flag, a missing command or a wrong path, warn on every identical rerun.
-- `code` failures, such as tests and builds, warn only if nothing changed since the failure. "Changed" means a file tool or `apply_patch`, or a shell command that writes, installs or changes git state (`sed -i`, `>`, `npm install`, `git checkout` ...).
-- With `preflight block`, a call that failed twice identically, with nothing changed since, is denied once when it is made again immediately.
+- `code` failures, such as tests and builds, warn only if nothing changed since the failure. "Changed" means a file tool or `apply_patch`, or any command that does more than look or run checks, such as a build, an install, a fixer (`eslint --fix`) or starting a service.
+- With `preflight block`, a call that failed twice identically, with nothing changed since, is denied once when it is made again immediately, in the same turn. After your next message it only warns.
 
 ## Linking to user rules
 
 A mistake whose pattern has no rule is checked against active rules you added (rules with no pattern).
 
-- **Tool mistakes** match when the command, tool, path or file type matches the rule's triggers and the rule's words overlap the mistake.
+- **Tool mistakes** match when the command, tool, path or file type matches the rule's triggers and the rule shares a word with the mistake, beyond the command's name. A rule that names a file matches only that file, and a command that has every option the rule asks for does not break it.
 - **Corrections** match on keyword overlap.
 
 A match links the pattern to that rule and counts as a recurrence, so your own rules get the same before/after tracking and revision requests.

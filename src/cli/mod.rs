@@ -98,6 +98,29 @@ fn parse_args(argv: &[String]) -> Result<(Flags, Vec<String>), String> {
     Ok((flags, args))
 }
 
+/// Commands whose arguments are prose, in which a word may start with a dash.
+const TAKES_TEXT: &[&str] = &["add", "save-rule", "revise", "validate", "record"];
+
+/// Stops a command that asks for something it would not get: `clear --help` and `forget all
+/// --dry-run` must not delete.
+fn not_understood(name: &str, flags: &Flags, args: &[String]) -> Option<Output> {
+    let help_asked = |a: &String| a == "--help" || a == "-h";
+    let prose = TAKES_TEXT.contains(&name);
+    // Of a command that takes text: an id or a type, and then only the question.
+    let leading = usize::from(matches!(name, "save-rule" | "revise" | "record"));
+    let only_asks = args.len() <= leading + 1 && args.last().is_some_and(help_asked);
+    if args.iter().any(help_asked) && (!prose || only_asks) {
+        return Some(Output::ok(help()));
+    }
+    if let Some(option) = args.iter().find(|a| !prose && a.len() > 1 && a.starts_with('-')) {
+        return Some(Output::usage(format!(
+            "Unknown option \"{option}\". Nothing was changed."
+        )));
+    }
+    let can_preview = matches!(name, "sync-md" | "install" | "uninstall");
+    (flags.dry_run && !can_preview).then(|| Output::usage(format!("\"{name}\" has no --dry-run. Nothing was changed.")))
+}
+
 /// Digits only: "3abc" is a typo, not 3.
 pub(crate) fn to_int(value: &str) -> Option<i64> {
     (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
@@ -254,10 +277,26 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
             return Ok(output);
         }
         cmd.store.check_latest()?;
+        // Project memory can be written into the project's files before any session has run.
+        if cmd.name == "sync-md" && cmd.flags.memory {
+            return session::run_without_session(&cmd);
+        }
         return Ok(Output::failed(
             "No Reflector session found for this directory. Run the command from the project the agent works in, or pass --session <id>. Run \"reflector doctor\" for details.",
         ));
     };
+    // A mistyped id must not look like success, nor start a session that no agent will ever read.
+    // In a folder with no session at all, such as where hooks have not run, an id is taken as given.
+    let typed = cmd.flags.session.as_deref() == Some(session_id.as_str());
+    let unknown = typed
+        && cmd.ctx.session_id.as_deref() != Some(session_id.as_str())
+        && !cmd.store.session_known(&session_id)
+        && (cmd.name == "clear" || cmd.store.resolve_session(None, &cwd, false).is_some());
+    if unknown {
+        return Ok(Output::failed(format!(
+            "No session \"{session_id}\". Nothing was changed. Leave --session out to use this project's latest one."
+        )));
+    }
     cmd.name = match cmd.name.as_str() {
         "rm" | "delete" => "remove".to_owned(),
         _ => cmd.name,
@@ -291,6 +330,9 @@ pub fn run(store: &Store, argv: &[String], ctx: &Context) -> Output {
     } else {
         args.remove(0).to_lowercase()
     };
+    if let Some(output) = not_understood(&name, &flags, &args) {
+        return output;
+    }
     dispatch(Command {
         store,
         ctx,

@@ -15,12 +15,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::engine::{verdict, Verdict};
+use crate::engine::{spoken, verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, MemoryMode, Rule,
-    RuleStatus, State, Store,
+    quarantine_if_corrupt, read_if_present, resolve, with_lock, without_bom, write_json_atomic, Config, MemoryMode,
+    Rule, RuleStatus, State, Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
@@ -36,6 +36,8 @@ record!(
         strikes: i64,
         reason: String,
         origin_session: String,
+        // The user typed it or said it, so no session retires it to make room.
+        spoken: bool,
     }
 );
 
@@ -83,7 +85,7 @@ fn memory_file(store: &Store, root: &str) -> PathBuf {
 fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
     let raw = read_if_present(file)?;
     Ok(raw
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_slice::<Value>(without_bom(&raw)).ok())
         .filter(|v| v.get("rules").is_some_and(Value::is_array))
         .and_then(|v| Memory::decode(&v))
         .unwrap_or_else(|| Memory {
@@ -140,6 +142,7 @@ pub struct Remember<'a> {
     pub memory_id: Option<&'a str>,
     pub session_id: &'a str,
     pub reason: &'a str,
+    pub spoken: bool,
 }
 
 pub enum Remembered {
@@ -180,6 +183,7 @@ pub fn remember_rule(store: &Store, cwd: &str, rule: &Remember, cfg: &Config) ->
                 created_at: now.clone(),
                 reason: rule.reason.to_owned(),
                 origin_session: rule.session_id.to_owned(),
+                spoken: rule.spoken,
                 ..MemoryRule::default()
             });
             data.rules.len() - 1
@@ -210,13 +214,21 @@ pub fn forget_rule(store: &Store, cwd: &str, id: &str) -> io::Result<usize> {
 /// Copies remembered rules into a session (idempotent). Returns how many were added.
 /// Notes that the user does not want this rule, so that no later session brings it back.
 pub fn note_removed(store: &Store, cwd: &str, text: &str) -> io::Result<()> {
+    update_memory(store, cwd, |data| add_removed(&mut data.removed, redact(text)))
+}
+
+fn add_removed(removed: &mut Vec<String>, text: String) {
     const KEPT: usize = 100;
-    update_memory(store, cwd, |data| {
-        data.removed.retain(|gone| gone != text);
-        data.removed.push(redact(text));
-        let extra = data.removed.len().saturating_sub(KEPT);
-        data.removed.drain(..extra);
-    })
+    removed.retain(|gone| *gone != text);
+    removed.push(text);
+    let extra = removed.len().saturating_sub(KEPT);
+    removed.drain(..extra);
+}
+
+/// Notes that `new` took the place of `old`, which may still stand in a project file.
+pub(crate) fn note_replaced(removed: &mut Vec<String>, old: String, new: &str) {
+    removed.retain(|gone| gone != new);
+    add_removed(removed, old);
 }
 
 pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<usize> {
@@ -239,6 +251,7 @@ pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Conf
                 status: RuleStatus::Active,
                 source: "memory".to_owned(),
                 memory_id: Some(k.id.clone()),
+                from_quote: k.spoken,
                 triggers: rule_triggers(&parsed, None),
                 text: parsed.text,
                 created_turn: state.clock.turn,
@@ -347,6 +360,7 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
             memory_id: None,
             session_id: &state.session_id,
             reason: "proven",
+            spoken: spoken(r) || noticed(state, r),
         };
         let (kept, created) = match remember_rule(store, cwd, &candidate, cfg)? {
             Remembered::Created(k) => (k, true),
@@ -391,10 +405,15 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
                         continue;
                     }
                 } else {
-                    k.text = redact(&r.text);
+                    // The wording it replaces is not to stay in the project's files.
+                    let replaced = std::mem::replace(&mut k.text, redact(&r.text));
                     k.strikes = 0;
                     k.updated_at = now.clone();
                     notes.push(format!("updated remembered rule {}", k.id));
+                    if replaced != k.text {
+                        let kept = k.text.clone();
+                        note_replaced(&mut data.removed, replaced, &kept);
+                    }
                 }
             }
             let new_recurrences = r.recurrences - r.memory_recurrences_synced;

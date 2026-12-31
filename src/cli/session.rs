@@ -1,25 +1,26 @@
 //! Commands that read or change one session.
 
-use std::fs;
 use std::io;
 
 use serde_json::{json, Value};
 
-use super::project::installed_message;
+use super::project::{importable, installed_message, Tally};
 use super::{help, mistake_type_list, report, to_int, Command, Output};
 use crate::detect::Detection;
 use crate::engine::messages::build_rule_request;
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, record_mistake, revise_rule, rule_index, set_rule_status, verdict, Event,
-    RuleSource, Saved, Verdict,
+    active_rules, add_rule, dismiss_pattern, record_mistake, revise_rule, rule_index, set_rule_status, spoken,
+    stopped_mistake, Event, RuleSource, Saved,
 };
 use crate::json::Field;
-use crate::memory::{forget_rule, note_removed, remember_rule, try_load_memory, Remember, Remembered};
+use crate::memory::{
+    forget_rule, note_removed, note_replaced, remember_rule, try_load_memory, update_memory, Remember, Remembered,
+};
 use crate::packs;
 use crate::rules::{live, validate_rule};
 use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
-use crate::sync::{extract_rules, resolve_target_file, sync_rules, SyncRequest};
-use crate::text::{redact, tokenize, truncate};
+use crate::sync::{sync_rules, SyncRequest};
+use crate::text::{now_iso, redact, tokenize, truncate};
 
 const COMMANDS: &[&str] = &[
     "add",
@@ -61,6 +62,11 @@ pub(super) fn run(cmd: &Command, session_id: &str) -> io::Result<Output> {
         let cfg = cmd.store.load_config().for_session(state);
         change(cmd, state, &cfg)
     })?
+}
+
+/// `sync-md --memory` in a project where no session has run yet.
+pub(super) fn run_without_session(cmd: &Command) -> io::Result<Output> {
+    sync_markdown(cmd, &State::new("", &cmd.meta("")))
 }
 
 fn view(cmd: &Command, state: &State, cfg: &Config) -> io::Result<Output> {
@@ -140,27 +146,37 @@ fn project_cwd(cmd: &Command, state: &State) -> String {
 fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
     let cwd = project_cwd(cmd, state);
     let mut rules: Vec<String> = active_rules(state)
-        .filter(|r| !cmd.flags.proven || verdict(state, r) == Verdict::Worked)
+        .filter(|r| !cmd.flags.proven || stopped_mistake(state, r))
         .map(|r| r.text.clone())
         .collect();
+    let memory = try_load_memory(cmd.store, &memory_cwd(cmd, state))?;
     if cmd.flags.memory {
-        rules.extend(try_load_memory(cmd.store, &cwd)?.rules.into_iter().map(|k| k.text));
+        rules.extend(memory.rules.iter().map(|k| k.text.clone()));
     }
-    if rules.is_empty() {
-        return Ok(Output::failed(if cmd.flags.proven {
-            "No proven rules to sync yet."
-        } else {
-            "No active rules to sync."
-        }));
-    }
+    // What was reworded or removed, now or in an earlier session, leaves the file too. Project
+    // memory notes removals, and takes a note back when the rule is wanted again; without it, only
+    // this session knows.
+    let remembers = cmd.store.load_config().memory != MemoryMode::Off;
+    let dropped = state
+        .rules
+        .iter()
+        .filter(|r| !remembers && matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
+    // Whatever is in force stays, whichever rules this call was asked to write.
+    let in_force: Vec<String> = active_rules(state)
+        .map(|r| redact(&r.text))
+        .chain(memory.rules.iter().map(|k| k.text.clone()))
+        .collect();
     let superseded: Vec<String> = state
         .rules
         .iter()
         .flat_map(|r| r.history.iter().map(|h| h.text.clone()))
+        .chain(dropped.map(|r| r.text.clone()))
+        .chain(memory.removed)
+        .filter(|text| !in_force.contains(&redact(text)))
         .collect();
     let request = SyncRequest {
         cwd: &cwd,
-        file: if cmd.arg(0).is_empty() { "CLAUDE.md" } else { cmd.arg(0) },
+        file: cmd.arg(0),
         rules: &rules,
         superseded: &superseded,
         dry_run: cmd.flags.dry_run,
@@ -169,6 +185,13 @@ fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
         Ok(res) => res,
         Err(message) => return Ok(Output::failed(format!("Sync failed: {message}"))),
     };
+    if rules.is_empty() && !res.changed {
+        return Ok(Output::failed(if cmd.flags.proven {
+            "No proven rules to sync yet."
+        } else {
+            "No active rules to sync."
+        }));
+    }
     if cmd.flags.json {
         let skipped: Vec<Value> = res
             .skipped
@@ -178,7 +201,8 @@ fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
         let json = json!({
             "root": res.root, "filePath": res.path, "relativePath": res.relative, "existed": res.existed,
             "changed": res.changed, "dryRun": cmd.flags.dry_run, "addedCount": res.added,
-            "syncedCount": res.synced.len(), "syncedRules": res.synced, "skipped": skipped, "block": res.block,
+            "removedCount": res.removed, "syncedCount": res.synced.len(), "syncedRules": res.synced,
+            "skipped": skipped, "block": res.block,
         });
         return Ok(Output::ok(serde_json::to_string_pretty(&json).unwrap_or_default()));
     }
@@ -202,8 +226,12 @@ fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
     } else {
         String::new()
     };
+    let removed = match res.removed {
+        0 => String::new(),
+        n => format!(" and removed {n}"),
+    };
     Ok(Output::ok(format!(
-        "Synced {} rule(s) into {}{unchanged}{note}.",
+        "Synced {} rule(s) into {}{removed}{unchanged}{note}.",
         res.synced.len(),
         res.relative
     )))
@@ -236,7 +264,8 @@ fn saved(result: Result<Saved, Vec<String>>, verb: &str) -> Output {
 fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
     let first = cmd.arg(0).to_owned();
     let rest = cmd.args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
-    Ok(match cmd.name.as_str() {
+    let before: Vec<String> = active_rules(state).map(|r| redact(&r.text)).collect();
+    let output = match cmd.name.as_str() {
         "add" => {
             let text = cmd.args.join(" ");
             if text.is_empty() {
@@ -259,11 +288,23 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
             if first.is_empty() || rest.is_empty() {
                 Output::usage("Usage: revise <rN> \"<rule>\"")
             } else {
-                saved(revise_rule(state, &first, &rest), "Revised")
+                let result = revise_rule(state, &first, &rest);
+                let id = result.as_ref().ok().map(|res| res.rule.id.clone());
+                let mut output = saved(result, "Revised");
+                if let Some(id) = id {
+                    output.out.push_str(&reword_kept(cmd, state, &id)?);
+                }
+                output
             }
         }
         "remove" => remove(cmd, state, &first)?,
-        "approve" => approve(state, &first),
+        "approve" => {
+            let (mut output, revised) = approve(state, &first);
+            for id in revised {
+                output.out.push_str(&reword_kept(cmd, state, &id)?);
+            }
+            output
+        }
         "reject" => reject(state, &first),
         "remember" if first.is_empty() => Output::usage("Usage: remember <rN>"),
         "dismiss" if first.is_empty() => Output::usage("Usage: dismiss <pN>"),
@@ -300,7 +341,7 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         },
         "record" => record(cmd, state, cfg),
         "mode" | "enable" | "disable" => mode(cmd, state, cfg)?,
-        "import" => import(cmd, state, cfg)?,
+        "import" => import(cmd, state, cfg),
         "pack" => {
             let id = cmd.arg(1);
             if first != "install" || id.is_empty() {
@@ -316,7 +357,32 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
             }
         }
         _ => threshold(cmd, state, cfg)?,
-    })
+    };
+    // Only what the user puts back: an agent saving a rule does not undo the user's removal.
+    if matches!(cmd.name.as_str(), "add" | "revise" | "approve" | "import" | "pack") {
+        wanted_again(cmd, state, &before)?;
+    }
+    Ok(output)
+}
+
+/// A rule the user puts back takes back its earlier removal, or a later `sync-md` would still take
+/// it out of the project's files. Only what this command put in force counts.
+fn wanted_again(cmd: &Command, state: &State, before: &[String]) -> io::Result<()> {
+    let added: Vec<String> = active_rules(state)
+        .map(|r| redact(&r.text))
+        .filter(|text| !before.contains(text))
+        .collect();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let cwd = memory_cwd(cmd, state);
+    let noted = try_load_memory(cmd.store, &cwd)?.removed;
+    if noted.iter().any(|gone| added.contains(gone)) {
+        update_memory(cmd.store, &cwd, |data| {
+            data.removed.retain(|gone| !added.contains(gone))
+        })?;
+    }
+    Ok(())
 }
 
 /// With memory off nothing is written for the project, this note included.
@@ -366,7 +432,36 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     Ok(Output::ok(format!("Removed {}: {}{hint}", rule.id, rule.text)))
 }
 
-fn approve(state: &mut State, id: &str) -> Output {
+/// A rule the user rewords is kept for the project in its new words at once: the session may have
+/// ended, and then nothing else would carry them over.
+fn reword_kept(cmd: &Command, state: &mut State, id: &str) -> io::Result<String> {
+    let Some(i) = rule_index(state, id).filter(|&i| state.rules[i].status == RuleStatus::Active) else {
+        return Ok(String::new());
+    };
+    let Some(kept) = state.rules[i].memory_id.clone() else {
+        return Ok(String::new());
+    };
+    let text = redact(&state.rules[i].text);
+    let found = update_memory(cmd.store, &memory_cwd(cmd, state), |data| {
+        let rule = data.rules.iter_mut().find(|x| x.id == kept)?;
+        let replaced = std::mem::replace(&mut rule.text, text);
+        rule.strikes = 0;
+        rule.updated_at = now_iso();
+        let new = rule.text.clone();
+        if replaced != new {
+            note_replaced(&mut data.removed, replaced, &new);
+        }
+        Some(())
+    })?;
+    if found.is_none() {
+        return Ok(String::new());
+    }
+    state.rules[i].revised_text_pending = false;
+    Ok(format!("\n  Updated in project memory ({kept}) too."))
+}
+
+/// What to say, and the rules whose wording changed.
+fn approve(state: &mut State, id: &str) -> (Output, Vec<String>) {
     let all = id.is_empty() || id == "all";
     let wanted = rule_index(state, id);
     let mut done = Vec::new();
@@ -382,20 +477,25 @@ fn approve(state: &mut State, id: &str) -> Output {
             revisions.extend(r.pending_revision.take().map(|text| (r.id.clone(), text)));
         }
     }
+    let mut revised = Vec::new();
     for (rule, text) in revisions {
         match revise_rule(state, &rule, &text) {
-            Ok(res) => done.push(format!("Revised {rule}: {}", res.rule.text)),
+            Ok(res) => {
+                done.push(format!("Revised {rule}: {}", res.rule.text));
+                revised.push(rule);
+            }
             Err(errors) => done.push(format!("Revision of {rule} not applied: {}", errors.join(" "))),
         }
     }
     if done.is_empty() {
-        return Output::failed(if id.is_empty() {
+        let said = if id.is_empty() {
             "No proposed rules.".to_owned()
         } else {
             format!("No proposed rule {id}.")
-        });
+        };
+        return (Output::failed(said), revised);
     }
-    Output::ok(done.join("\n"))
+    (Output::ok(done.join("\n")), revised)
 }
 
 fn reject(state: &mut State, id: &str) -> Output {
@@ -443,6 +543,7 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
         memory_id: None,
         session_id: &state.session_id,
         reason: "manual",
+        spoken: spoken(rule),
     };
     let kept = match remember_rule(cmd.store, &cwd, &candidate, &cfg)? {
         Remembered::Created(k) | Remembered::Kept(k) => k,
@@ -505,11 +606,7 @@ fn record(cmd: &Command, state: &mut State, cfg: &Config) -> Output {
 
 fn mode(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
     let value = match cmd.name.as_str() {
-        "enable" => match cmd.store.load_config().mode {
-            Mode::Off => Mode::Auto,
-            other => other,
-        }
-        .to_string(),
+        "enable" => Mode::Auto.to_string(),
         "disable" => Mode::Off.to_string(),
         _ => cmd.arg(0).to_owned(),
     };
@@ -526,8 +623,9 @@ fn mode(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
         return Ok(Output::usage(format!("Mode must be one of: {}", all.join(", "))));
     };
     if cmd.flags.global {
-        state.settings.mode = None;
+        // First the file: if it cannot be changed, the session keeps its own setting.
         cmd.store.save_config(vec![("mode", mode.encode())])?;
+        state.settings.mode = None;
         return Ok(Output::ok(format!(
             "Mode set to {mode} (global default; current session overrides cleared)."
         )));
@@ -549,8 +647,8 @@ fn threshold(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Outpu
         return Ok(Output::usage("Threshold must be an integer from 2 to 20."));
     };
     if cmd.flags.global {
-        state.settings.threshold = None;
         cmd.store.save_config(vec![("threshold", json!(n))])?;
+        state.settings.threshold = None;
         return Ok(Output::ok(format!(
             "Threshold set to {n} (global default; current session overrides cleared)."
         )));
@@ -559,58 +657,15 @@ fn threshold(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Outpu
     Ok(Output::ok(format!("Threshold for this session: {n}.")))
 }
 
-fn import(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
+fn import(cmd: &Command, state: &mut State, cfg: &Config) -> Output {
     let file = cmd.arg(0);
-    if file.is_empty() {
-        return Ok(Output::usage("Usage: import <file> [--memory]"));
-    }
-    let cwd = project_cwd(cmd, state);
-    let target = match resolve_target_file(&cwd, file) {
-        Ok(target) => target,
-        Err(message) => return Ok(Output::failed(message)),
+    let candidates = match importable(&project_cwd(cmd, state), file) {
+        Ok(candidates) => candidates,
+        Err(output) => return output,
     };
-    if !target.path.is_file() {
-        return Ok(Output::failed(format!("File not found: {file}")));
-    }
-    let candidates = extract_rules(&String::from_utf8_lossy(&fs::read(&target.path)?));
-    if candidates.is_empty() {
-        return Ok(Output::failed(format!("No valid Reflector rules found in {file}.")));
-    }
-    let (mut added, mut skipped, mut secret) = (0, 0, 0);
-    let global = cmd.store.load_config();
-    let home = memory_cwd(cmd, state);
+    let mut tally = Tally::default();
     for text in &candidates {
-        let stored = if cmd.flags.memory {
-            let rule = Remember {
-                text,
-                memory_id: None,
-                session_id: &state.session_id,
-                reason: "import",
-            };
-            matches!(remember_rule(cmd.store, &home, &rule, &global)?, Remembered::Created(_))
-        } else {
-            add_rule(state, text, None, RuleSource::User, cfg).is_ok()
-        };
-        if stored {
-            added += 1;
-        } else if redact(text) != *text || text.contains("[redacted") {
-            secret += 1;
-        } else {
-            skipped += 1;
-        }
+        tally.count(add_rule(state, text, None, RuleSource::User, cfg).is_ok(), text);
     }
-    let target = if cmd.flags.memory { "project memory" } else { "session" };
-    let mut note = if skipped > 0 {
-        format!(" ({skipped} skipped as duplicates/invalid)")
-    } else {
-        String::new()
-    };
-    if secret > 0 {
-        note.push_str(&format!(
-            " ({secret} refused because they contain a secret; name an environment variable instead of the value)"
-        ));
-    }
-    Ok(Output::ok(format!(
-        "Imported {added} rule(s) from {file} into {target}{note}."
-    )))
+    tally.said(file, "session")
 }

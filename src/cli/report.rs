@@ -1,6 +1,9 @@
 //! Text views of one session: status, list, stats, log, export and report.
 
-use crate::engine::{active_rules, latest_mistake, pending_patterns, recurrences_after, verdict, Verdict};
+use crate::engine::guard::is_real_fix;
+use crate::engine::{
+    active_rules, latest_mistake, pending_patterns, recurrences_after, stopped_mistake, verdict, Verdict,
+};
 use crate::state::{Config, MistakeType, Mode, Pattern, PatternStatus, Rule, RuleStatus, Source, State};
 use crate::text::{plural, truncate};
 
@@ -217,9 +220,7 @@ pub(super) fn log(state: &State, limit: usize) -> String {
 }
 
 fn worked(state: &State) -> Vec<&Rule> {
-    active_rules(state)
-        .filter(|r| verdict(state, r) == Verdict::Worked)
-        .collect()
+    active_rules(state).filter(|r| stopped_mistake(state, r)).collect()
 }
 
 pub(super) fn export(state: &State, proven: bool) -> String {
@@ -308,6 +309,8 @@ pub(super) fn report(state: &State, cfg: &Config) -> String {
                 r.status.as_str()
             } else {
                 match verdict(state, r) {
+                    // With no mistake behind it there is nothing it can be said to have stopped.
+                    Verdict::Worked if r.pattern_id.is_none() => "no repeat seen",
                     Verdict::Worked => "worked",
                     Verdict::Unproven => "not tested yet",
                     Verdict::Partly => "recurred",
@@ -345,7 +348,7 @@ pub(super) fn report(state: &State, cfg: &Config) -> String {
     let fixes: Vec<_> = state
         .patterns
         .iter()
-        .flat_map(|p| p.fixes.iter().map(move |f| (p, f)))
+        .flat_map(|p| p.fixes.iter().filter(|f| is_real_fix(p, f)).map(move |f| (p, f)))
         .collect();
     if !fixes.is_empty() {
         out.extend(["", "## Fixes learned", ""].map(str::to_owned));
