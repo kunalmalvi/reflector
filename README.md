@@ -371,7 +371,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `audit` · `analytics` | Project guardrail state · totals across sessions |
 | `config` · `clear` | Show settings · delete this session's mistakes and rules |
 
-`mode` and `threshold` apply to the current session. Add `--global` to change the default. A command that changes a session only acts on the session of the current folder; use `--session <id>` otherwise.
+`mode` and `threshold` apply to the current session. Add `--global` to change the default. A command that changes a session only acts on the session of the current folder, and never on one outside its repository; use `--session <id>` otherwise.
 
 </details>
 
