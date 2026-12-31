@@ -25,6 +25,15 @@ When <situation>, always|never <guidance> because <rationale>.
 
 There is also a warning: if the rule shares no words with the pattern it is meant to fix, the result includes a warning, but the rule is still saved.
 
+## Rules that wait for the user
+
+A valid rule written by the model can still be wrong. With `confirm-risky` on (the default), it is saved as proposed, not applied, when:
+
+- its guidance asks for an act that is hard to undo: `rm`, deleting or dropping data, `git push`, `git reset`, pushing or merging to main, deploying, publishing, `sudo`, `terraform apply` and the like. "Never delete …", "ask before deploying" and "run the tests before deploying" do not count.
+- it says to always use the program the quoted words turn down, such as "always use npm" for "don't use npm here".
+
+A rule the user types with `add` never waits. The words are read in English, so a risk worded another way is not caught; `mode confirm` makes every rule wait.
+
 ## Examples
 
 Accepted:

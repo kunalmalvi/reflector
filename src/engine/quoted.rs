@@ -6,7 +6,7 @@
 use crate::engine::messages::Quoted;
 use crate::engine::{add_rule, propose_revision, retired_note, revise_rule, rule_index, RuleSource};
 use crate::memory::sends_elsewhere;
-use crate::rules::{live, parse_rule, validate_rule, ConflictKind, ParsedRule};
+use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, ConflictKind, ParsedRule};
 use crate::state::{Config, MistakeType, Mode, PatternStatus, RuleStatus, Source, State};
 use crate::text::{overlap, tokenize, truncate};
 
@@ -193,6 +193,98 @@ fn refused(reason: &str) -> Option<Heard> {
     })
 }
 
+/// Names of programs. Code names are written the same in every language, so one in a rule can be
+/// looked for in the user's words.
+// Not `make`, which is an English word first.
+const PROGRAMS: &[&str] = &[
+    "apt",
+    "brew",
+    "bun",
+    "cargo",
+    "composer",
+    "deno",
+    "docker",
+    "gradle",
+    "jest",
+    "kubectl",
+    "mvn",
+    "npm",
+    "npx",
+    "pip",
+    "pnpm",
+    "poetry",
+    "pytest",
+    "ruff",
+    "terraform",
+    "uv",
+    "vitest",
+    "yarn",
+];
+
+/// Whether `word` stands on its own at `at`: `npm` does not in `pnpm`.
+fn whole_at(text: &str, at: usize, word: &str) -> bool {
+    // `pip-sync` is not `pip`.
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    !text[..at].chars().next_back().is_some_and(part) && !text[at + word.len()..].chars().next().is_some_and(part)
+}
+
+/// Programs, options and quoted code that a rule asks for and the message never names. Such a part is
+/// the model's own, and the likeliest to be wrong.
+pub fn unsaid(rule: &ParsedRule, prompt: &str) -> Vec<String> {
+    let prompt = prompt.to_lowercase();
+    let guidance = rule.guidance.to_lowercase();
+    let quoted = guidance.split('`').skip(1).step_by(2);
+    let plain = guidance
+        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        .filter(|w| PROGRAMS.contains(w) || w.len() > 2 && w.starts_with("--"));
+    let said = |word: &str| prompt.match_indices(word).any(|(i, _)| whole_at(&prompt, i, word));
+    let mut named: Vec<String> = Vec::new();
+    for name in quoted.chain(plain) {
+        let known = named.iter().any(|n| n.split_whitespace().any(|w| w == name));
+        if !known && !name.trim().is_empty() && !name.split_whitespace().all(said) {
+            named.push(name.to_owned());
+        }
+    }
+    named.truncate(3);
+    named
+}
+
+/// Whether the rule asks to use the very program the quoted words turn down: "don't use npm" written
+/// as "always use npm". Only English and program names are read, so that nothing else is held up.
+pub fn says_opposite(said: &str, rule: &ParsedRule) -> bool {
+    if rule.polarity != "always" {
+        return false;
+    }
+    let plain = |s: &str| s.to_lowercase().replace('’', "'").replace('`', "");
+    let (said, guidance) = (plain(said), plain(&rule.guidance));
+    let denial = re!(
+        r"(?-u:\b)(?:don't|dont|do not|never|stop|no)\s+(?:(?:use|using|run|running|install|installing)\s+)?([a-z0-9]+)"
+    );
+    // "… rather than npm", "… not npm" and "replace npm with pnpm" agree with the user.
+    let agrees = re!(
+        r"(?-u:\b)(?:not|never|no|don't|avoid|without|instead of|rather than|replace|remove|drop|uninstall)(?-u:\b)[^,;.]{0,30}$"
+    );
+    denial.captures_all(&said).iter().any(|g| {
+        let program = &g[1];
+        // "don't use npm install, use npm ci" keeps npm and says how.
+        let named = said
+            .match_indices(*program)
+            .filter(|(i, _)| whole_at(&said, *i, program))
+            .count();
+        // "no cargo build in debug mode" and "don't use docker without -d" turn down one way of using
+        // it. Only a refusal of the program as such counts.
+        let end = g[0].as_ptr() as usize - said.as_ptr() as usize + g[0].len();
+        let whole = re!(r"^\s*(?:$|[.!,;]|(?:here|anymore|please|again|at all|in this (?:project|repo|repository|codebase))(?-u:\b))")
+            .is_match(&said[end..]);
+        whole
+            && PROGRAMS.contains(program)
+            && named == 1
+            && guidance
+                .match_indices(*program)
+                .any(|(i, _)| whole_at(&guidance, i, program) && !agrees.is_match(&guidance[..i]))
+    })
+}
+
 /// Saves one rule written from the user's words. `removed` is what the user removed from this
 /// project, `mine` the rules already saved from this reply. Says nothing when the words are not
 /// theirs, or the rule is already there.
@@ -275,7 +367,8 @@ pub fn save_quoted(
     if let Some(old) = replaced(state, quoted, &parsed) {
         let id = state.rules[old].id.clone();
         let before = state.rules[old].text.clone();
-        let held = cfg.mode == Mode::Confirm && state.rules[old].status == RuleStatus::Active;
+        let risky = cfg.confirm_risky && (hard_to_undo(&parsed) || says_opposite(&quoted.said, &parsed));
+        let held = (cfg.mode == Mode::Confirm || risky) && state.rules[old].status == RuleStatus::Active;
         let result = if held {
             propose_revision(state, &id, &parsed.text)
         } else {
@@ -341,7 +434,12 @@ pub fn save_quoted(
                 && matches!(p.status, PatternStatus::Tracking | PatternStatus::Pending)
         })
         .map(|p| p.id.clone());
-    match add_rule(state, &parsed.text, pattern.as_deref(), RuleSource::Auto, cfg) {
+    // A rule that seems to say the opposite waits, as every rule does in confirm mode.
+    let mut held = cfg.clone();
+    if cfg.confirm_risky && says_opposite(&quoted.said, &parsed) {
+        held.mode = Mode::Confirm;
+    }
+    match add_rule(state, &parsed.text, pattern.as_deref(), RuleSource::Auto, &held) {
         Ok(res) => {
             let id = res.rule.id.clone();
             if let Some(i) = rule_index(state, &id) {
@@ -363,13 +461,24 @@ pub fn save_quoted(
                     )
                 });
             let how = if res.rule.status == RuleStatus::Proposed {
-                format!("proposed from your words (approve with /reflector approve {id})")
+                let why = match () {
+                    () if cfg.mode == Mode::Confirm => "",
+                    () if says_opposite(&quoted.said, &parsed) => ", which seems to say the opposite of your words",
+                    () => ", which asks for something hard to undo",
+                };
+                format!("proposed from your words{why} (approve with /reflector approve {id})")
             } else {
                 "saved from your words".to_owned()
             };
+            let added = unsaid(&parsed, &state.last_prompt.text);
+            let check = if added.is_empty() {
+                String::new()
+            } else {
+                format!("; check `{}`, which your message did not say", added.join("`, `"))
+            };
             Some(Heard {
                 note: format!(
-                    "{id} {how}: {} (/reflector remove {id} undoes it){other}{}",
+                    "{id} {how}: {} (/reflector remove {id} undoes it){check}{other}{}",
                     truncate(&res.rule.text, 140),
                     retired_note(res.retired.as_deref())
                 ),

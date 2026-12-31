@@ -10,7 +10,7 @@ pub mod quoted;
 
 use self::guard::{changed_since, key_of};
 use crate::detect::{call_targets, Detection};
-use crate::rules::{live, parse_rule, rule_triggers, validate_rule};
+use crate::rules::{hard_to_undo, live, parse_rule, rule_triggers, validate_rule};
 use crate::state::{
     Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
     RuleStatus, Source, State, Triggers,
@@ -891,7 +891,8 @@ pub fn add_rule(
     let Some(parsed) = result.parsed.as_ref().filter(|_| result.ok()) else {
         return Err(result.errors);
     };
-    let proposed = source == RuleSource::Auto && cfg.mode == Mode::Confirm;
+    let proposed =
+        source == RuleSource::Auto && (cfg.mode == Mode::Confirm || cfg.confirm_risky && hard_to_undo(parsed));
     let rule = Rule {
         id: state.next_id('r'),
         text: parsed.text.clone(),

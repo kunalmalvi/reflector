@@ -19,8 +19,8 @@ use crate::engine::{spoken, verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_if_present, resolve, with_lock, without_bom, write_json_atomic, Config, MemoryMode,
-    Rule, RuleStatus, State, Store,
+    quarantine_if_corrupt, read_if_present, replace_file, resolve, with_lock, without_bom, write_json_atomic, Config,
+    MemoryMode, Rule, RuleStatus, State, Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
@@ -82,6 +82,59 @@ fn memory_file(store: &Store, root: &str) -> PathBuf {
     store.dir.join("projects").join(format!("{}.json", &hash[..16]))
 }
 
+/// Where a project's memory is.
+struct Place {
+    /// The project's real folder.
+    root: String,
+    /// The file to read and write.
+    file: PathBuf,
+    /// The file an earlier version wrote for a link to the folder, to be moved to `file`.
+    from: Option<PathBuf>,
+}
+
+/// One file for a project however its folder is reached, through a link or not. Versions before
+/// 1.7.0 named the file after the folder as spelled. Such a file moves over when the real folder has
+/// none. Where both exist they stay as they were: combined, ids would come to name other rules.
+fn place(store: &Store, cwd: &str) -> io::Result<Place> {
+    let spelled = project_root(cwd);
+    // The root is what is resolved: a link to a folder somewhere else, inside a project, is still
+    // part of that project.
+    let real = std::fs::canonicalize(&spelled).map_or_else(|_| spelled.clone(), without_verbatim);
+    let root = project_root(&real.to_string_lossy()).to_string_lossy().into_owned();
+    let file = memory_file(store, &root);
+    let old = memory_file(store, &spelled.to_string_lossy());
+    if old == file {
+        return Ok(Place { root, file, from: None });
+    }
+    // An older version writes an empty file just by starting a session, which counts for nothing. One
+    // that has ever given out an id goes on counting after its last rule is gone.
+    let held = read(&old, &root)?;
+    let unreadable =
+        read_if_present(&old)?.is_some_and(|raw| serde_json::from_slice::<Value>(without_bom(&raw)).is_err());
+    let holds = !held.rules.is_empty() || !held.removed.is_empty() || held.next_id > 1 || unreadable;
+    Ok(match (holds, file.exists()) {
+        (false, _) => Place { root, file, from: None },
+        (true, true) => Place {
+            root,
+            file: old,
+            from: None,
+        },
+        (true, false) => Place {
+            root,
+            file,
+            from: Some(old),
+        },
+    })
+}
+
+/// Windows spells a real path `\\?\C:\…`, which is not what a program's directory looks like.
+fn without_verbatim(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
 fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
     let raw = read_if_present(file)?;
     Ok(raw
@@ -100,18 +153,21 @@ pub fn load_memory(store: &Store, cwd: &str) -> Memory {
 }
 
 pub fn try_load_memory(store: &Store, cwd: &str) -> io::Result<Memory> {
-    let root = project_root(cwd).to_string_lossy().into_owned();
-    read(&memory_file(store, &root), &root)
+    let place = place(store, cwd)?;
+    read(place.from.as_deref().unwrap_or(&place.file), &place.root)
 }
 
 pub fn update_memory<T>(store: &Store, cwd: &str, work: impl FnOnce(&mut Memory) -> T) -> io::Result<T> {
-    let root = project_root(cwd).to_string_lossy().into_owned();
-    let file = memory_file(store, &root);
-    with_lock(&file, || {
-        quarantine_if_corrupt(&file, |v| v.get("rules").is_some_and(Value::is_array));
-        let mut data = read(&file, &root)?;
+    let place = place(store, cwd)?;
+    with_lock(&place.file, || {
+        // Moved as it is, unless another session got there first.
+        if let Some(old) = place.from.as_deref().filter(|old| old.exists() && !place.file.exists()) {
+            replace_file(old, &place.file)?;
+        }
+        quarantine_if_corrupt(&place.file, |v| v.get("rules").is_some_and(Value::is_array));
+        let mut data = read(&place.file, &place.root)?;
         let result = work(&mut data);
-        write_json_atomic(&file, &data.encode())?;
+        write_json_atomic(&place.file, &data.encode())?;
         Ok(result)
     })
 }

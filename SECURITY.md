@@ -19,3 +19,15 @@ We will answer as soon as we can.
 - It runs on your machine and makes no network connections.
 - It stores short snippets of errors and messages in your state folder, after redacting common kinds of secrets, in files that only you can read (Linux and macOS).
 - Redaction is a safety net, not a guarantee. Delete the state folder if in doubt.
+
+## What redaction misses
+
+Redaction recognises a secret by its shape (the prefix of a provider's key, a private key block, a JWT) or by its name (`password=`, `--token`, an `Authorization` header). These are stored as written:
+
+- A random string with no known prefix and nothing naming it, such as one pasted into a message or piped with `echo … | tool`.
+- An encoded secret, for example in base64.
+- A secret split over two lines.
+- A password made only of letters, written in a sentence.
+- A format nobody has added yet.
+
+The state folder is not encrypted. `sync-md` copies rule text into `CLAUDE.md` or `AGENTS.md`, which you may commit.

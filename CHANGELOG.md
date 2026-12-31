@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.0
+
+### Added
+
+- A rule the model wrote waits for your approval when it asks for something hard to undo, or seems to say the opposite of the words it quotes. `confirm-risky off` turns this off.
+- The notice for a rule names any program or option that your message did not.
+- [`docs/capabilities.md`](docs/capabilities.md): what each tool lets Reflector do, written from the code.
+- `scripts/bench.py` times the hooks and prints the machine it ran on. The README now also gives the times through the launcher script that the Claude Code and Codex plugins use, about 3 ms more per step than the figures it gave before.
+
+### Fixed
+
+- A project reached through a symbolic link had its own, separate memory. It now shares the real folder's. Memory already stored under a link moves over if the real folder has none; if both have some, both keep working as before.
+- A long session with many different failures no longer makes every step slower: 200 patterns are kept, the oldest one-off ones going first. With 3,000 failures, recording one took 143 ms and now takes 27 ms (released Linux x86_64 program).
+- More secrets are redacted: keys of Databricks, Doppler, Notion, Supabase, Figma, Postman, Grafana, Airtable, Perplexity, age, Resend, Square and Facebook, a secret in a table or after "API key:", and one piped into `--with-token`.
+
+### Changed
+
+- The real-model tests send 20 corrections and 20 ordinary messages, up from 10 each, and also mix them into one long session.
+- The README separates tests with a scripted model from tests with real models, and lists what redaction misses.
+
 ## 1.6.0
 
 A review of 1.5.1 reproduced 22 defects. All are fixed, each with a test.

@@ -461,6 +461,20 @@ impl State {
         format!("{kind}{n}")
     }
 
+    /// Forgets the oldest mistakes that happened once, then the oldest that happened more often, so
+    /// that a long session stays quick. What a rule, a dismissal or an instruction stands on stays.
+    fn trim_patterns(&mut self, max: usize) {
+        for once in [true, false] {
+            let mut spare = self.patterns.len().saturating_sub(max);
+            self.patterns.retain(|p| {
+                let needed = p.status != PatternStatus::Tracking || p.rule_id.is_some() || p.instructed || p.no_auto;
+                let goes = spare > 0 && !needed && (!once || p.count <= 1);
+                spare -= usize::from(goes);
+                !goes
+            });
+        }
+    }
+
     /// Keeps the file small.
     fn trim(&mut self) {
         fn cap<T>(v: &mut Vec<T>, max: usize) {
@@ -477,6 +491,7 @@ impl State {
                 }
             }
         }
+        self.trim_patterns(200);
         cap(&mut self.seen_tool_use_ids, 300);
         cap(&mut self.mistakes, 500);
         cap(&mut self.recent_calls, 20);
@@ -497,6 +512,9 @@ pub struct Config {
     pub threshold: i64,
     /// Learn sooner when the evidence is strong, and directly from a proven fix.
     pub smart: bool,
+    /// A rule the model wrote that asks for something hard to undo, or seems to say the opposite of
+    /// the words it quotes, waits for the user's approval.
+    pub confirm_risky: bool,
     pub track: BTreeMap<String, bool>,
     /// Per-type overrides of `threshold`.
     pub thresholds: BTreeMap<String, i64>,
@@ -520,6 +538,7 @@ impl Default for Config {
             mode: Mode::Auto,
             threshold: 3,
             smart: true,
+            confirm_risky: true,
             track: MistakeType::ALL.iter().map(|t| (t.as_str().to_owned(), true)).collect(),
             thresholds: BTreeMap::new(),
             reminders: true,
@@ -555,6 +574,7 @@ impl Config {
             thrash_threshold
         );
         read!(max_rules, ttl_hours, memory, memory_max, memory_ttl_days, smart);
+        read!(confirm_risky);
         if let Some(track) = stored.get("track").and_then(BTreeMap::<String, bool>::decode) {
             cfg.track.extend(track);
         }
@@ -576,6 +596,7 @@ impl Config {
             max_rules,
             ttl_hours, memory, memory_max, memory_ttl_days, smart
         );
+        write!(confirm_risky);
         Value::Object(map)
     }
 

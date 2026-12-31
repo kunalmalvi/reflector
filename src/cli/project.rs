@@ -82,6 +82,17 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
             }
             _ => Output::usage("Usage: smart <on|off>"),
         },
+        "confirm-risky" => match cmd.arg(0) {
+            "" => Output::ok(format!(
+                "Approval for risky rules: {}",
+                if store.load_config().confirm_risky { "on" } else { "off" }
+            )),
+            value @ ("on" | "off") => {
+                store.save_config(vec![("confirm_risky", json!(value == "on"))])?;
+                Output::ok(format!("Approval for risky rules {value} (global)."))
+            }
+            _ => Output::usage("Usage: confirm-risky <on|off>"),
+        },
         "stale-guard" => match cmd.arg(0) {
             "" => Output::ok(format!(
                 "Stale-edit guard: {}",

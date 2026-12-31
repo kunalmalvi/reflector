@@ -35,10 +35,10 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h2>24</h2><sub>AI coding tools,<br/>19 tested with the real program</sub></td>
-    <td align="center" width="25%"><h2>1–16&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
-    <td align="center" width="25%"><h2>0</h2><sub>network calls,<br/>API keys or accounts</sub></td>
-    <td align="center" width="25%"><h2>1</h2><sub>program of 3–4 MB,<br/>nothing to compile</sub></td>
+    <td align="center" width="25%"><h2>24</h2><sub>AI coding tools, 19 run for<br/>real with a <a href="#-what-was-tested-and-how">scripted model</a></sub></td>
+    <td align="center" width="25%"><h2>1–20&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
+    <td align="center" width="25%"><h2>0</h2><sub>network calls while it runs,<br/>no API keys or accounts</sub></td>
+    <td align="center" width="25%"><h2>1</h2><sub>program of 3.3–4.4 MiB,<br/>nothing to compile</sub></td>
   </tr>
 </table>
 
@@ -227,7 +227,11 @@ Reflector: r2 saved from your words: … (/reflector remove r2 undoes it)
 | A strong model, three runs | 96 to 99 of 105, all 35 non-English ones | 0 of 177 |
 | A real model inside a real tool, one run | 8 of 8, in 7 languages | 0 of 6 |
 
-The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. The last row is `tests/e2e/live.py` with Kiro CLI and its default model: a new session also followed the saved rule 2 of 2 times. It is a small sample. Small local models do much worse. Across CI runs with slightly different wording, Qwen 2.5 7B saved 0 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests. With a small model, use `mode confirm`.
+The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. The last row is `tests/e2e/live.py` with Kiro CLI and its default model: a new session also followed the saved rule 2 of 2 times. It is a small sample. Small local models do much worse. In the CI run for 1.7.0, with 20 corrections and 20 ordinary messages, Qwen 2.5 7B saved 1 correction and no ordinary message, and Llama 3.1 8B saved 6 corrections and also 2 ordinary messages. In one conversation of 20 messages, neither saved any of the 6 corrections in it: the model stops following the instruction as the conversation goes on. Rules after a repeated failure work far better: 15 of 15 and 13 of 15. With a small model, use `mode confirm`, and add what matters with `/reflector add`.
+
+**Rules that wait for you.** A rule the model wrote is not applied until you run `/reflector approve` when it asks for something hard to undo (deleting data, deploying, publishing, force pushing, running as root), or when it seems to say the opposite of your words ("don't use npm" written as "always use npm"). Both checks read English rule text and known wording, so they catch the plain cases, not every mistake. `/reflector confirm-risky off` turns them off.
+
+If a rule names a program or option that your message did not, the notice says so. You say "don't use npm here", the model writes "always use pnpm", and you are told to check `pnpm`.
 
 The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 
@@ -286,7 +290,22 @@ A single native program, written in Rust, handles every hook. Rules are validate
 
 Details: [when a rule is created and how mistakes are grouped](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
 
+## 🔬 What was tested, and how
+
+Two different kinds of test, which show different things:
+
+| Test | Real tool | Real AI model | What it shows |
+|---|---|---|---|
+| End to end in CI, whenever the program changes | 19 tools | **No.** A script plays the model | Reflector is wired into each tool correctly |
+| Live run, once, on version 1.5.0 | Kiro CLI only | Yes, its default model | 8 of 8 corrections in 7 languages became rules, 0 of 6 ordinary messages did |
+| A strong model given Reflector's text directly | No | Yes | 96 to 99 of 105 corrections became rules, 0 of 177 ordinary messages |
+| Small local models in CI | Claude Code and Codex | Yes, Qwen 2.5 7B and Llama 3.1 8B | 1 and 6 of 20 corrections saved, none in a longer conversation |
+
+The live samples are small. Nobody has yet measured Reflector over weeks of real use.
+
 ## 🤝 Supported harnesses
+
+[What each tool lets Reflector do](docs/capabilities.md), written from the code.
 
 ### ✅ Tested with the real tool
 
@@ -358,6 +377,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `approve <rN>` · `reject <rN>` | Decide on proposed rules (confirm mode) |
 | `threshold <N>` | Occurrences needed when the evidence is ordinary (2–20) |
 | `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
+| `confirm-risky on\|off` | Ask you before a risky rule the model wrote applies (on by default) |
 | `preflight warn\|block\|off` | What to do before re-running a failed call |
 | `export [--proven]` · `sync-md` | Copy rules into `CLAUDE.md` or `AGENTS.md` |
 | `import <file>` · `verify` | Load rules from a file · check rules, for CI |
@@ -398,24 +418,35 @@ A rule the model wrote because something kept failing stays in its session, sinc
 
 ## ⚡ Performance
 
-Medians for the released Linux x86_64 program (1.5.1) on an 8-CPU machine, including starting the program:
+Medians of 100 runs, version 1.7.0, Linux x86_64, Intel Xeon Platinum 8488C with 8 logical processors and 31 GiB of memory, including starting the program:
 
-| Step | Time |
-|---|---|
-| Session start | 1 ms |
-| Your message | 3 ms, or 16 ms when it is a correction |
-| Before a tool call | 4 ms |
-| After a tool call | 3 ms, or 8 ms after a failure |
-| End of a turn | 4 ms |
-| A tool, message or reply of 8 MB | under half a second |
+| Step | The program | Through the plugin's launcher |
+|---|---|---|
+| Session start | 1 ms | 4 ms |
+| Your message | 3 ms | 6 ms |
+| Your message, when it is a correction | 17 ms | 20 ms |
+| Before a tool call | 5 ms | 8 ms |
+| After a tool call | 3 ms | 6 ms |
+| After a failure | 9 ms | 12 ms |
+| End of a turn | 6 ms | 9 ms |
 
-A very large session takes about 50 ms a step.
+Claude Code and Codex start `dist/reflector`, which on Linux and macOS is a shell script that picks the binary: the last column. `reflector install` points other tools at the program itself.
+
+A tool, message or reply of 8 MB takes under 0.6 s. After 500 different failures in one session a step takes about 22 ms.
+
+Times depend on the machine. Measure yours:
+
+```bash
+python3 scripts/bench.py                                # as the plugins run it
+python3 scripts/bench.py dist/reflector-linux-x86_64    # the program alone
+```
 
 ## 🔒 Privacy and security
 
 - **Local only.** The program makes no network connections.
 - **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#-project-memory) outlives a session, and `/reflector memory off` stops that.
-- **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
+- **Secrets are redacted** before anything is written: API keys of many providers, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. On Linux and macOS, only you can read the files.
+- **Redaction misses some secrets.** It goes by shape and by name, so these are stored as written: a random string that nothing names (in a message, or `echo … | tool`), a secret that is encoded, for example as base64, one split over two lines, and a password of letters only in a sentence. `sync-md` writes rules into files you commit, so read them first. See [SECURITY.md](SECURITY.md).
 - **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
 - **Fails open.** A problem inside Reflector never blocks your agent.
 
@@ -446,6 +477,7 @@ Defaults live in `config.json` in the state folder:
   "mode": "auto",
   "threshold": 3,
   "smart": true,
+  "confirm_risky": true,
   "track": { "tool_usage": true, "reasoning": true, "code": true, "recall": true },
   "thresholds": {},
   "reminders": true,
@@ -553,6 +585,7 @@ Good places to help:
 | Read | For |
 |---|---|
 | [Troubleshooting](skills/reflector/references/troubleshooting.md) | When nothing happens, or something odd does |
+| [Capabilities](docs/capabilities.md) | What each tool lets Reflector do |
 | [Mistake classification](skills/reflector/references/mistake-classification.md) | When a rule is created |
 | [Rule validation](skills/reflector/references/rule-validation.md) | What makes a rule valid |
 | [Skill](skills/reflector/SKILL.md) | What the agent is told |
