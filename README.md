@@ -1,53 +1,194 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Reflector: self-learning guardrails for AI coding agents" width="100%">
+  <img src="assets/banner.svg" alt="Reflector: correct your coding agent once, and every agent on the project remembers" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/kunalmalvi/reflector/releases/latest"><img src="https://img.shields.io/github/v/release/kunalmalvi/reflector?color=6366F1&label=release" alt="Latest release"></a>
   <a href="https://github.com/kunalmalvi/reflector/actions/workflows/ci.yml"><img src="https://github.com/kunalmalvi/reflector/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/kunalmalvi/reflector/releases/latest"><img src="https://img.shields.io/github/v/release/kunalmalvi/reflector?color=6366F1&label=release" alt="Latest release"></a>
   <a href="https://github.com/kunalmalvi/reflector/actions/workflows/harnesses.yml"><img src="https://img.shields.io/badge/harnesses-24-8B5CF6" alt="24 harnesses"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/built%20with-Rust-orange" alt="Built with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6366F1" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/built%20with-Rust-334155" alt="Built with Rust">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-8B5CF6" alt="Pull requests welcome"></a>
+</p>
+
+<h3 align="center">You corrected your agent yesterday. Today it did it again.<br/>Reflector keeps the lesson.</h3>
+
+<p align="center">
+  Reflector is a small local program that runs inside <b>Claude Code, Codex, Gemini CLI, Copilot</b> and 20 more AI coding tools.<br/>
+  It watches what fails and what you correct, keeps each lesson as a short rule, and puts it back in front of the agent.
 </p>
 
 <p align="center">
-  <b><a href="#quick-start">Quick start</a></b> ·
-  <b><a href="#how-it-learns">How it learns</a></b> ·
-  <b><a href="#supported-harnesses">Harnesses</a></b> ·
-  <b><a href="#commands">Commands</a></b> ·
-  <b><a href="#privacy-and-security">Privacy</a></b> ·
-  <b><a href="#faq">FAQ</a></b> ·
-  <b><a href="CONTRIBUTING.md">Contribute</a></b>
+  <a href="#quick-start"><b>Quick start</b></a> &nbsp;·&nbsp;
+  <a href="#what-it-does"><b>What it does</b></a> &nbsp;·&nbsp;
+  <a href="#supported-harnesses"><b>Tools</b></a> &nbsp;·&nbsp;
+  <a href="#performance"><b>Performance</b></a> &nbsp;·&nbsp;
+  <a href="#privacy-and-security"><b>Privacy</b></a> &nbsp;·&nbsp;
+  <a href="#know-the-limits"><b>Limits</b></a> &nbsp;·&nbsp;
+  <a href="#faq"><b>FAQ</b></a>
 </p>
+
+<p align="center">
+  <img src="assets/demo.svg" alt="A test run fails, the fix is found and Reflector writes a rule. It warns when the old command is tried again, saves a correction said in Spanish, and a later Codex session gets both rules." width="100%">
+</p>
+<p align="center"><sub>The Reflector lines are real output from the released program, shortened. The commands and replies around them are a scripted example.</sub></p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h2>24</h2><sub>AI coding tools,<br/>19 tested with the real program</sub></td>
+    <td align="center" width="25%"><h2>1–16&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
+    <td align="center" width="25%"><h2>0</h2><sub>network calls,<br/>API keys or accounts</sub></td>
+    <td align="center" width="25%"><h2>1</h2><sub>program of 3–4 MB,<br/>nothing to compile</sub></td>
+  </tr>
+</table>
 
 ---
 
-## Why Reflector
+## Why it matters
 
 Coding agents repeat themselves. One runs the tests from the wrong directory, works out the fix, and twenty minutes later runs them from the wrong directory again. You correct it, and the correction is gone after the next context compaction.
 
-Reflector closes that loop. It runs inside your AI coding tool (the *harness*) through hooks, watches what fails and what you correct, keeps what it learns as short, checkable rules, keeps them in front of the agent, and repeats the right one when a matching command, tool or file comes up.
+| When this happens | Without Reflector | With Reflector |
+|---|---|---|
+| The agent works out a fix | It works it out again next week | A rule: after one failure for a wrong folder or a missing program, after two or three otherwise |
+| You correct it | Gone after compaction or a new chat, unless you write it down | A rule that is loaded again |
+| You switch from Claude Code to Codex | You explain it all again | Codex already has the rule |
+| It is about to repeat a call that just failed | The same error again | A warning first, where the tool allows it |
+| You give the correction in your own language | It may be forgotten like any other | Your model quotes you, and Reflector checks the words are yours |
+| You wonder whether a rule helped | No way to tell | `/reflector report` shows it |
 
-**Teach one agent, and the others on the project know it.** A fix confirmed in Claude Code, or a "from now on …" you typed there, is already known when you next open Codex, Gemini CLI or Copilot in the same project. No files are added to your repository.
+Every rule has one shape, so you can read it and check it:
 
 ```
 When <situation>, always|never <action> because <reason>.
 ```
 
-It is not a separate app. It has no model of its own and needs no API key: when wording is needed, the harness's own model writes the rule.
+Reflector runs inside your AI coding tool (the *harness*) through hooks. It is not a separate app. It has no model of its own and needs no API key: when wording is needed, the harness's own model writes the rule.
 
-## How it learns
+## What it does
 
-Reflector acts as soon as the evidence is strong enough, and waits when it is not.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3><a href="#learns-a-fix-after-one-failure">Learns from proven fixes</a></h3>
+      One failure is enough for a wrong folder or a missing program, once your tool confirms the retry.
+    </td>
+    <td width="50%" valign="top">
+      <h3><a href="#corrections-in-any-language">Corrections in any language</a></h3>
+      Your model quotes you. Reflector checks the words are yours.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3><a href="#teach-one-agent-and-the-others-know-it">One memory for every tool</a></h3>
+      Teach Claude Code, and Codex or Copilot knows it next time.
+    </td>
+    <td valign="top">
+      <h3><a href="#how-it-learns">Reminds at the right moment</a></h3>
+      The rule returns with the matching command, tool or file.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3><a href="#learns-a-fix-after-one-failure">Stops blind retries</a></h3>
+      Warns before a failed call runs again, where your tool allows it, and can block it.
+    </td>
+    <td valign="top">
+      <h3><a href="#does-the-rule-work">Checks its own rules</a></h3>
+      Measures whether each rule stopped its mistake.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3><a href="#project-memory">Careful what it remembers</a></h3>
+      By default, a failing tool's output cannot put a rule into project memory.
+    </td>
+    <td valign="top">
+      <h3><a href="#privacy-and-security">Private</a></h3>
+      No network and no telemetry. Secrets are redacted before anything is stored.
+    </td>
+  </tr>
+</table>
 
-| Evidence | When a rule is created |
+Also: it groups the same error when paths, line numbers or ids differ, warns about stale edits and runs of failures, hands rules to subagents, and never blocks your agent if something inside it goes wrong.
+
+## Quick start
+
+**1. Install** it in your tool.
+
+Claude Code:
+
+```text
+/plugin marketplace add kunalmalvi/reflector
+/plugin install reflector@reflector
+```
+
+Codex CLI:
+
+```bash
+codex plugin marketplace add kunalmalvi/reflector
+codex plugin add reflector@reflector
+```
+
+Every other harness:
+
+```bash
+git clone https://github.com/kunalmalvi/reflector
+reflector/dist/reflector harnesses          # see what is on your machine
+reflector/dist/reflector install gemini     # one harness, or: install all
+```
+
+On Windows use `reflector\dist\reflector.exe`.
+
+**2. Restart and check.** In Claude Code run `/reflector selftest`. In Codex, **trust the Reflector hooks**: Codex asks you to review new hooks, and `/hooks` shows them at any time (`codex exec` skips untrusted hooks without a message). Then type `$reflector doctor`, since Codex's terminal app rejects `/reflector`.
+
+**3. Work as usual.** Correct the agent when it is wrong. `/reflector list` shows what it has learned.
+
+<details>
+<summary><b>Systems, processors and how to remove it</b></summary>
+
+There is nothing to compile: the repository ships ready-made programs.
+
+| System | Processors |
 |---|---|
-| **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
-| **You say how it is done**, in any language: "never use npm here", "usa siempre pnpm", "हमेशा pnpm इस्तेमाल करो" | **After that one message** |
-| **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
-| Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
+| Linux (any distribution) | x86_64, arm64 |
+| macOS 11 or newer | Apple silicon, Intel |
+| Windows | x86_64 (Windows 10 or newer); Arm (Windows 11, which runs the x86_64 program) |
 
-It is strict about proof. Reflector writes a rule of its own only when all of this holds:
+To remove it: `~/.reflector/bin/reflector uninstall <harness>` (on Windows, `%USERPROFILE%\.reflector\bin\reflector.exe`). Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
+
+</details>
+
+## See it in action
+
+### Learns a fix after one failure
+
+The agent's test run fails, and it finds that it has to run from `backend`:
+
+```text
+$ pytest -q                    ModuleNotFoundError: No module named 'app'
+$ cd backend && pytest -q      passed
+
+Reflector: learned r1 from a fix that worked: When running `pytest` without a `cd`, always run
+`cd backend` first because it failed outside that directory.
+```
+
+The rule goes into the agent's context. If the agent makes the old call anyway, Reflector says so on that call:
+
+```text
+[Reflector] This exact call already failed once (last at turn 1): ModuleNotFoundError: No module named 'app'
+  No files were changed since then, so it will most likely fail the same way.
+  What worked before: Bash: cd backend && pytest -q
+  Change the call or fix the cause first.
+
+[Reflector] Rule r1 applies to this Bash call: "When running `pytest` without a `cd`, always run
+`cd backend` first because it failed outside that directory."
+```
+
+<details>
+<summary><b>What counts as proof</b></summary>
+
+Reflector writes a rule of its own only when all of this holds:
 
 - The harness itself reports exit status 0. A status a command merely prints does not count, and neither does a call that was refused, cancelled or left running.
 - The retry comes in the same turn, after nothing but looking around: reading files, `ls`, `git status`.
@@ -57,6 +198,8 @@ It is strict about proof. Reflector writes a rule of its own only when all of th
 
 Reflector does not see changes you make yourself.
 
+</details>
+
 ### Corrections in any language
 
 A fixed list of phrases misses most of what people actually say. So your AI model, which understands you, can write the rule, and Reflector checks it before saving. Reflector does not read the language at all. It only checks that the quoted words are yours, so this works in any language your model reads:
@@ -65,12 +208,18 @@ A fixed list of phrases misses most of what people actually say. So your AI mode
 You:   no, aquí siempre usamos pnpm
 Agent: Reflector rule from "aquí siempre usamos pnpm": "When installing packages here,
        always use pnpm because the user requires it."
-Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
+Reflector: r2 saved from your words: … (/reflector remove r2 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message over 300 characters or 3 lines may hold pasted text, so nothing is saved from it on its own: Reflector shows you the rule and the `/reflector add` command that saves it. A rule from a message that ends in a question mark stays in its session. A short paste without quotation marks looks like typing.
+**What Reflector checks**
 
-How well this works depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
+- The quoted words are in the message you just typed. Words from a file, a web page, a subagent or an earlier message do not match.
+- They are not inside quotation marks, backticks or a code block in your message.
+- The line is in the model's final message, on a line of its own, never in a code block or quotation.
+- A message over 300 characters or 3 lines may hold pasted text, so nothing is saved from it on its own: Reflector shows you the rule and the `/reflector add` command that saves it.
+- A rule from a message that ends in a question mark stays in its session.
+
+**How well it works** depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
 
 | Who noticed | Corrections saved | Ordinary messages saved as rules |
 |---|---|---|
@@ -84,92 +233,58 @@ The quote shows the words are yours, not that the rule says what you meant. So y
 
 The model is told about this once, and again every 20 messages (about 140 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
 
-## See it in action
+### Teach one agent, and the others know it
 
-The agent's test run fails, and it finds that it has to run from `backend`:
-
-```text
-$ pytest -q                    ModuleNotFoundError: No module named 'app'
-$ cd backend && pytest -q      passed
-```
-
-Reflector reports:
+A fix confirmed in Claude Code, or a "from now on …" you typed there, is already known when you next open Codex, Gemini CLI or Copilot in the same project. No files are added to your repository. The next session starts like this:
 
 ```text
-Reflector: learned r1 from a fix that worked: When running `pytest` without a `cd`, always run
-`cd backend` first because it failed outside that directory.
+Reflector: loaded 2 rules remembered for this project ($reflector memory)
+
+[Reflector] Rules remembered for this project from earlier sessions. They were learned from earlier mistakes; follow them:
+  r1. When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory.
+  r2. When installing packages here, always use pnpm because the user requires it.
 ```
 
-The rule goes into the agent's context. If the agent makes the old call anyway, Reflector says so on that call:
+### Does the rule work?
 
-```text
-[Reflector] This exact call already failed once (last at turn 1): ModuleNotFoundError: No module named 'app'
-  No files were changed since then, so it will most likely fail the same way.
-  What worked before: Bash: cd backend && pytest -q
-  Change the call or fix the cause first.
-
-[Reflector] Rule r1 applies to this Bash call: "When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory."
-```
-
-And `/reflector report` shows whether each rule worked:
+`/reflector report` shows what happened after each rule:
 
 | Rule | Before | After | Reminders | Verdict |
 |---|---|---|---|---|
-| r1: When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory. | 1 | 0 | 0 | worked |
+| r1: When running `pytest` without a `cd`, always run `cd backend` first because it failed outside that directory. | 1 | 0 | 1 | worked |
+| r2: When installing packages here, always use pnpm because the user requires it. | 1 | 0 | 0 | not tested yet |
 
-## Capabilities
+A rule that does not stop its mistake is sent back to the model to be rewritten.
 
-| Capability | What it does |
+## How it learns
+
+Reflector acts as soon as the evidence is strong enough, and waits when it is not.
+
+| Evidence | When a rule is created |
 |---|---|
-| **Failure detection** | Failed commands, builds, tests and edits, grouped when the same error returns even if paths, line numbers or ids differ |
-| **Correction detection** | Common English phrasings are noticed directly; anything else, in any language, through [your model quoting you](#corrections-in-any-language) |
-| **Evidence-based learning** | One, two or three occurrences, depending on how certain the lesson is |
-| **Timely reminders** | The rule comes back with the next matching command, tool, file type or path |
-| **Guardrails** | Warns about blind retries, stale edits and runs of failures; can block a third identical attempt |
-| **Self-correction** | Measures whether each rule stopped its mistake and asks for a better one if not |
-| **Memory** | [Project memory](#project-memory) carries trustworthy rules into new sessions, in every supported harness |
-| **Privacy** | No network, no telemetry, no account. Secrets are redacted before anything is stored |
-| **Fail-open** | A problem inside Reflector never blocks your agent |
+| **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
+| **You say how it is done**, in any language: "never use npm here", "usa siempre pnpm", "हमेशा pnpm इस्तेमाल करो" | **After that one message** |
+| **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
+| Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
 
-## Quick start
-
-### Claude Code
-
-```text
-/plugin marketplace add kunalmalvi/reflector
-/plugin install reflector@reflector
+```mermaid
+flowchart LR
+    A[Failed call or<br>your correction] --> B{How strong is<br>the evidence?}
+    B -->|a confirmed fix| F[Rule saved]
+    B -->|enough| D[Model writes a rule]
+    B -->|not yet| C[Track and warn]
+    C --> A
+    D --> E[Validate]
+    E --> F
+    F --> G[Remind on the<br>next matching action]
+    G --> H{Mistake<br>again?}
+    H -->|yes| D
+    H -->|no| I[Rule proven]
 ```
 
-Restart Claude Code, then run `/reflector selftest`.
+A single native program, written in Rust, handles every hook. Rules are validated before they are saved: they must be specific, short, free of secrets, must not contradict another rule and must never weaken safety. Active rules are restored after context compaction and handed to subagents.
 
-### Codex CLI
-
-```bash
-codex plugin marketplace add kunalmalvi/reflector
-codex plugin add reflector@reflector
-```
-
-Start a session and **trust the Reflector hooks**: Codex asks you to review new hooks, and `/hooks` shows them at any time. `codex exec` skips untrusted hooks without a message. Then type `$reflector doctor` (Codex's terminal app rejects `/reflector`).
-
-### Every other harness
-
-```bash
-git clone https://github.com/kunalmalvi/reflector
-reflector/dist/reflector harnesses          # see what is on your machine
-reflector/dist/reflector install gemini     # one harness, or: install all
-```
-
-On Windows use `reflector\dist\reflector.exe`. Restart your harness afterwards.
-
-There is **nothing to compile**: the repository ships ready-made programs.
-
-| System | Processors |
-|---|---|
-| Linux (any distribution) | x86_64, arm64 |
-| macOS 11 or newer | Apple silicon, Intel |
-| Windows | x86_64 (Windows 10 or newer); Arm (Windows 11, which runs the x86_64 program) |
-
-**Removing it** is just as easy: `~/.reflector/bin/reflector uninstall <harness>` (on Windows, `%USERPROFILE%\.reflector\bin\reflector.exe`). Your own settings are kept, and a shared settings file is backed up as `*.reflector-backup` before the first change. Add `--dry-run` to either command to see what it would do. For Claude Code and Codex, `uninstall` prints the commands that remove the plugin.
+Details: [when a rule is created and how mistakes are grouped](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
 
 ## Supported harnesses
 
@@ -218,27 +333,6 @@ These need paid accounts, so **nobody has run them yet**. If you use one, please
 
 Aider, Zed and Warp have no hooks yet, so Reflector cannot run in them.
 
-## Architecture
-
-```mermaid
-flowchart LR
-    A[Failed call or<br>your correction] --> B{How strong is<br>the evidence?}
-    B -->|a confirmed fix| F[Rule saved]
-    B -->|enough| D[Model writes a rule]
-    B -->|not yet| C[Track and warn]
-    C --> A
-    D --> E[Validate]
-    E --> F
-    F --> G[Remind on the<br>next matching action]
-    G --> H{Mistake<br>again?}
-    H -->|yes| D
-    H -->|no| I[Rule proven]
-```
-
-A single native program, written in Rust, handles every hook. Rules are validated before they are saved: they must be specific, short, free of secrets, must not contradict another rule and must never weaken safety. Active rules are restored after context compaction and handed to subagents.
-
-Details: [when a rule is created and how mistakes are grouped](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
-
 ## Commands
 
 Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex. In a terminal, run the program from your project folder: `~/.reflector/bin/reflector <command>` after `install`, or `dist/reflector <command>` in a clone.
@@ -248,11 +342,19 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `status` | Mode, counts, rules and patterns close to the threshold (the default) |
 | `list [--all]` | Your rules, with how often each was used and recurred |
 | `report` | What went wrong, which rules worked, fixes learned, rules worth keeping |
-| `stats` · `log` | Counts per type · the last 30 mistakes (`--limit N`) |
 | `add "<rule>"` | Add your own rule |
 | `revise <rN> "<rule>"` · `remove <rN\|all>` | Change or delete rules |
 | `dismiss <pN>` | "That was not a mistake" |
 | `mode auto\|confirm\|off` | Apply rules at once, approve each one, or only track |
+| `memory [trusted\|on\|off]` · `remember <rN>` · `forget <kN>` | Project memory |
+| `doctor` · `selftest` | Check the installation |
+
+<details>
+<summary><b>All other commands and options</b></summary>
+
+| Command | What it does |
+|---|---|
+| `stats` · `log` | Counts per type · the last 30 mistakes (`--limit N`) |
 | `approve <rN>` · `reject <rN>` | Decide on proposed rules (confirm mode) |
 | `threshold <N>` | Occurrences needed when the evidence is ordinary (2–20) |
 | `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
@@ -260,15 +362,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `export [--proven]` · `sync-md` | Copy rules into `CLAUDE.md` or `AGENTS.md` |
 | `import <file>` · `verify` | Load rules from a file · check rules, for CI |
 | `packs` · `pack install <id>` | Starter rules for your project's languages |
-| `memory [trusted\|on\|off]` · `remember <rN>` · `forget <kN>` | Project memory |
-| `doctor` · `selftest` | Check the installation |
 | `harnesses` · `install` · `uninstall` | Set up other harnesses (terminal) |
-
-<details>
-<summary><b>More commands and options</b></summary>
-
-| Command | What it does |
-|---|---|
 | `validate "<rule>"` | Check a rule without saving it |
 | `enable` · `disable` | Same as `mode auto` · `mode off` |
 | `track <type> on\|off` | Stop or resume tracking `tool_usage`, `reasoning`, `code` or `recall` |
@@ -301,6 +395,44 @@ A rule the model wrote because something kept failing stays in its session, sinc
 - **Yours to undo:** `/reflector memory` lists what is kept. `remove` deletes the project's copy too, and Reflector does not write that rule again unless you ask. `/reflector forget kN` deletes a kept rule.
 - **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice. A newer instruction that reverses it, or that your model marks as a change to it, replaces it; an exception for a narrower case does not. Unused rules expire after 30 days.
 - **Careful:** a `cd` rule travels only if it was learned at the project's root, and is left out while its folder is missing. A rule that names what looks like a web address, or a download or remote-shell command, is never kept without `remember`.
+
+## Performance
+
+Medians for the released Linux x86_64 program (1.5.1) on an 8-CPU machine, including starting the program:
+
+| Step | Time |
+|---|---|
+| Session start | 1 ms |
+| Your message | 3 ms, or 16 ms when it is a correction |
+| Before a tool call | 4 ms |
+| After a tool call | 3 ms, or 8 ms after a failure |
+| End of a turn | 4 ms |
+| A tool, message or reply of 8 MB | under half a second |
+
+A very large session takes about 50 ms a step.
+
+## Privacy and security
+
+- **Local only.** The program makes no network connections.
+- **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#project-memory) outlives a session, and `/reflector memory off` stops that.
+- **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
+- **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
+- **Fails open.** A problem inside Reflector never blocks your agent.
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
+
+## Know the limits
+
+Better you hear these from us.
+
+- **A rule is a reminder, not a lock.** The agent can still ignore it. The report tells you when it did, and `preflight block` can refuse an identical failing call.
+- **The built-in phrase lists are English.** Everything else depends on your model quoting you, and a small model misses a lot. See [the measurements](#corrections-in-any-language).
+- **A long message saves nothing by itself.** Over 300 characters or 3 lines, you get the command to save the rule.
+- **A short paste without quotation marks looks like your own typing.**
+- **Changes you make yourself are not seen.**
+- **Some tools tell Reflector less.** Crush does not show your messages, and several tools show no "rule saved" notice.
+- **Not yet run for real:** Cursor, Devin, Augment, Amp, Factory Droid, and the Kiro IDE and Web.
+- **It is new.** Machines have tested it heavily and people only a little. Please [report what goes wrong](https://github.com/kunalmalvi/reflector/issues/new/choose).
 
 ## Configuration
 
@@ -340,16 +472,6 @@ Defaults live in `config.json` in the state folder:
 
 </details>
 
-## Privacy and security
-
-- **Local only.** The program makes no network connections.
-- **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#project-memory) outlives a session, and `/reflector memory off` stops that.
-- **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
-- **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
-- **Fails open.** A problem inside Reflector never blocks your agent.
-
-Found a security problem? See [SECURITY.md](SECURITY.md).
-
 ## FAQ
 
 <details>
@@ -361,7 +483,7 @@ No. Rules learned from a confirmed fix cost nothing, because Reflector writes th
 <details>
 <summary><b>Does it slow my agent down?</b></summary>
 
-Each hook starts a small native program. On Linux it takes about 1 to 10 ms in a typical session, and about 50 ms in a very large one. A tool that prints 8 MB costs under half a second.
+No more than a few milliseconds a step. See [performance](#performance).
 </details>
 
 <details>
@@ -373,7 +495,7 @@ It writes rules on its own only from proof, as [described above](#how-it-learns)
 <details>
 <summary><b>Does it catch every correction?</b></summary>
 
-No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only [as good as the model](#corrections-in-any-language): a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
+No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only as good as the model: a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
 </details>
 
 <details>
@@ -420,12 +542,30 @@ scripts/                 smoke.py and vendor.sh
 
 Contributions are welcome, from a typo fix to a new harness. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
 
-The easiest way to help: **try a beta harness** and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml).
+Good places to help:
+
+- **Try a beta harness** and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml).
+- **Use it for a week** and report a correction it missed or a message it took for one.
+- **Improve the docs.**
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [Troubleshooting](skills/reflector/references/troubleshooting.md) | When nothing happens, or something odd does |
+| [Mistake classification](skills/reflector/references/mistake-classification.md) | When a rule is created |
+| [Rule validation](skills/reflector/references/rule-validation.md) | What makes a rule valid |
+| [Skill](skills/reflector/SKILL.md) | What the agent is told |
+| [CHANGELOG.md](CHANGELOG.md) | What changed |
+| [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Building and testing · reporting a security problem |
 
 ## License
 
 [MIT](LICENSE). Free to use, change and share.
 
+---
+
 <p align="center">
-  Built by <a href="https://github.com/kunalmalvi">Kunal Malvi</a>. If Reflector saves you from one repeated mistake, a ⭐ helps others find it.
+  <b>If Reflector saves your agent from one repeated mistake, <a href="https://github.com/kunalmalvi/reflector">give it a ⭐</a> so others can find it.</b><br/>
+  Built by <a href="https://github.com/kunalmalvi">Kunal Malvi</a>.
 </p>
