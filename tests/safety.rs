@@ -8,7 +8,7 @@ use common::*;
 use reflector::engine::quoted::{says_opposite, unsaid};
 use reflector::memory::{load_memory, project_root};
 use reflector::rules::{hard_to_undo, parse_rule};
-use reflector::state::{Meta, RuleStatus};
+use reflector::state::RuleStatus;
 use serde_json::json;
 
 fn rule(guidance: &str) -> reflector::rules::ParsedRule {
@@ -298,7 +298,7 @@ fn write_linked_memory(env: &Env, link: &std::path::Path, rules: &[&str], remove
 
 #[cfg(unix)]
 #[test]
-fn memory_kept_under_a_link_moves_over_with_its_ids_and_removals_hold() {
+fn memory_kept_under_a_link_moves_over_with_its_ids() {
     let env = Env::new();
     let outside = TempDir::new();
     let link = outside.join("link");
@@ -307,56 +307,32 @@ fn memory_kept_under_a_link_moves_over_with_its_ids_and_removals_hold() {
     let b = "When adding endpoints, always update openapi.yaml because clients are generated.";
     write_linked_memory(&env, &link, &[a, b], &[]);
     let through = link.to_string_lossy().into_owned();
-    // Nothing stored for the real folder: the link's file is the project's memory, ids and all.
     assert_eq!(load_memory(&env.store, &through).rules.len(), 2);
-    let session = env.session("s1").in_dir(&link);
-    session.start("startup");
+    env.session("s1").in_dir(&link).start("startup");
     env.cli(&["remove", "r1", "--session", "s1", "--cwd", &through]);
-    let kept = load_memory(&env.store, &through).rules;
-    assert_eq!((kept.len(), kept[0].id.as_str()), (1, "k2"));
+    for way in [&through, &env.repo.str()] {
+        let kept = load_memory(&env.store, way).rules;
+        assert_eq!((kept.len(), kept[0].id.as_str()), (1, "k2"), "{way}");
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn an_id_from_the_other_file_never_removes_another_rule() {
+fn where_both_ways_already_have_memory_neither_changes_the_other() {
     let env = Env::new();
     let outside = TempDir::new();
     let link = outside.join("link");
     std::os::unix::fs::symlink(env.repo.path(), &link).unwrap();
     let real = "When adding endpoints, always update openapi.yaml because clients are generated.";
     let linked = "When editing Python files, always run ruff because CI runs it.";
-    // Both hold a k1, and they are different rules.
     env.session("real").prompt("go");
     env.cli(&["add", real, "--session", "real"]);
     env.cli(&["remember", "r1", "--session", "real"]);
     write_linked_memory(&env, &link, &[linked], &[]);
-    env.session("old").prompt("go");
-    env.cli(&["add", linked, "--session", "old"]);
-    env.store
-        .update_state("old", &Meta::default(), |state| {
-            state.rules[0].memory_id = Some("k1".to_owned())
-        })
-        .unwrap();
-    env.cli(&["remove", "r1", "--session", "old"]);
-    let kept = load_memory(&env.store, &env.repo.str()).rules;
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].text, real);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_rule_removed_through_a_link_stays_removed() {
-    let env = Env::new();
-    let outside = TempDir::new();
-    let link = outside.join("link");
-    std::os::unix::fs::symlink(env.repo.path(), &link).unwrap();
-    let rule = "When editing Python files, always run ruff because CI runs it.";
-    env.session("real").prompt("go");
-    env.cli(&["add", rule]);
-    env.cli(&["remember", "r1"]);
-    write_linked_memory(&env, &link, &[], &[rule]);
-    assert!(load_memory(&env.store, &link.to_string_lossy()).rules.is_empty());
-    // A session through the link takes the removal over for every way in.
-    env.session("linked").in_dir(&link).start("startup");
-    assert!(load_memory(&env.store, &env.repo.str()).rules.is_empty());
+    let through = link.to_string_lossy().into_owned();
+    let session = env.session("old").in_dir(&link);
+    session.start("startup");
+    env.cli(&["remove", "r1", "--session", "old", "--cwd", &through]);
+    assert_eq!(load_memory(&env.store, &env.repo.str()).rules[0].text, real);
+    assert!(load_memory(&env.store, &through).rules.is_empty());
 }
