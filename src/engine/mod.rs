@@ -107,10 +107,24 @@ fn doing(head: &str) -> &str {
     }
 }
 
+/// Whether `text` may take the place of a rule made of the user's words: it has to be about the same
+/// thing. Where their words cannot be compared, as in another script, the user must just have spoken
+/// about that rule.
+pub fn may_reword(rule: &Rule, text: &str, turn: i64) -> bool {
+    let Some(words) = words_of(&rule.text) else {
+        return true;
+    };
+    let said = specific(&tokenize(words, 40));
+    if said.is_empty() {
+        return rule.reinstructed_turn == Some(turn);
+    }
+    overlap(&said, &specific(&tokenize(text, 60))).shared > 0
+}
+
 /// Words that any instruction may hold, which say nothing about what it is about.
 fn specific(keywords: &[String]) -> Vec<String> {
     let general = tokenize(
-        "project repo repository codebase code file files always never use using write add make run",
+        "project repo repository codebase code file files always never use using write add make run user ask",
         40,
     );
     keywords.iter().filter(|k| !general.contains(k)).cloned().collect()
@@ -666,7 +680,9 @@ fn advance(state: &mut State, index: usize, needed: i64, cfg: &Config) -> Event 
                 rule.recurrences += 1;
                 rule.last_recurrence_turn = Some(turn);
                 event = Event::Recurrence;
-                if rule.recurrences >= 2 && !rule.needs_revision && cfg.mode != Mode::Off {
+                // The user's own words are not the model's to rewrite.
+                let own = words_of(&rule.text).is_some();
+                if rule.recurrences >= 2 && !rule.needs_revision && cfg.mode != Mode::Off && !own {
                     rule.needs_revision = true;
                     rule.revision_nudged = false;
                     rule.revision_requested_turn = Some(turn);

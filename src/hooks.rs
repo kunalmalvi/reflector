@@ -23,9 +23,10 @@ use crate::engine::messages::{
 };
 use crate::engine::quoted::{narrower, save_quoted};
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, keep_words, learn_from_fixes, mark_injected, normalize_file_key,
-    note_applied, pattern_index, pending_patterns, propose_revision, ran_in, record_mistake, retired_note, revise_rule,
-    rule_index, rules_for_tool_call, rules_relevant_to_prompt, write_plain_rules, Event, RuleSource,
+    active_rules, add_rule, dismiss_pattern, keep_words, learn_from_fixes, mark_injected, may_reword,
+    normalize_file_key, note_applied, pattern_index, pending_patterns, propose_revision, ran_in, record_mistake,
+    retired_note, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, write_plain_rules, Event,
+    RuleSource,
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, words_of};
@@ -317,8 +318,10 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 .rule_id
                 .as_deref()
                 .and_then(|id| rule_index(state, id));
-            // A new instruction about what a rule covers makes a rewrite of it the user's wish.
-            if let Some(r) = rule.filter(|_| det.instruction && det.typed) {
+            // A new instruction about what a rule covers makes a rewrite of it the user's wish. Their
+            // own words stand as they are: new ones are saved beside them, or take their place.
+            let written = |r: &usize| words_of(&state.rules[*r].text).is_none();
+            if let Some(r) = rule.filter(|_| det.instruction && det.typed).filter(written) {
                 state.rules[r].reinstructed_turn = Some(turn);
             }
             match (outcome.event, rule) {
@@ -326,14 +329,16 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 (Event::Revise, Some(r)) => {
                     parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
                 }
-                (Event::Recurrence, Some(r)) if det.instruction && det.typed => {
+                (Event::Recurrence, Some(r))
+                    if det.instruction && det.typed && words_of(&state.rules[r].text).is_none() =>
+                {
                     let rule = &state.rules[r];
                     parts.push(format!(
                         "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"",
                         rule.id, rule.text, rule.id
                     ));
                 }
-                (Event::Recurrence, Some(r)) => {
+                (Event::Recurrence, Some(r)) if !det.instruction => {
                     parts.push(format!(
                         "[Reflector] The user's correction repeats pattern {}, which rule {} should prevent. Re-read it and apply it now:\n  \"{}\"",
                         state.patterns[p].id, state.rules[r].id, state.rules[r].text
@@ -1143,7 +1148,8 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         let same = parse_rule(text).zip(rule_index(state, id)).is_some_and(|(parsed, r)| {
             state.rules[r].text == parsed.text || state.rules[r].pending_revision.as_ref() == Some(&parsed.text)
         });
-        if same {
+        let unrelated = rule_index(state, id).is_some_and(|r| !may_reword(&state.rules[r], text, state.clock.turn));
+        if same || unrelated {
             continue;
         }
         let risky = cfg.confirm_risky && parse_rule(text).is_some_and(|rule| hard_to_undo(&rule));

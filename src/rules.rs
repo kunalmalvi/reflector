@@ -56,16 +56,38 @@ pub fn said_again(a: &str, b: &str) -> bool {
     bare(a) == bare(b)
 }
 
-/// Whether two messages are the same instruction with a detail changed, as "use Postgres 15" and
-/// "use Postgres 16" are: most runs of three letters are shared. The later one takes the place.
-pub fn reworded(a: &str, b: &str) -> bool {
+/// The alternatives a message chooses between, such as `pnpm` and `npm`, or tabs and spaces.
+fn choice(text: &str) -> Vec<&'static str> {
+    const ALTERNATIVES: &[&str] = &[
+        "npm", "pnpm", "yarn", "bun", "pip", "uv", "poetry", "jest", "vitest", "mocha", "tabs", "spaces", "rebase",
+        "squash", "merge",
+    ];
+    let lower = text.to_lowercase();
+    ALTERNATIVES
+        .iter()
+        .copied()
+        .filter(|name| contains_word(&lower, name))
+        .collect()
+}
+
+/// How many of their runs of three letters two messages share, of all they have.
+fn share_most(a: &str, b: &str) -> bool {
     let grams = |s: &str| {
         let letters: Vec<char> = bare(s).chars().collect();
         letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect::<HashSet<_>>()
     };
     let (x, y) = (grams(a), grams(b));
     let shared = x.intersection(&y).count();
-    !said_again(a, b) && shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
+    shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
+}
+
+/// Whether `b` is the instruction `a` changed, so that the later one takes its place: a detail
+/// differs, as in "use Postgres 15" and "use Postgres 16"; it is turned round, as "always" to
+/// "never"; or both choose between the same two things.
+pub fn reworded(a: &str, b: &str) -> bool {
+    let unturned = |s: &str| re!(r"(?i)(?-u:\b)(?:always|never|not|don't|do not)(?-u:\b)").replace_all(s, " ");
+    let both = choice(a);
+    !said_again(a, b) && (share_most(&unturned(a), &unturned(b)) || both.len() == 2 && both == choice(b))
 }
 
 /// What a rule asks. For the user's own words that is all of them, a "because" among them too.

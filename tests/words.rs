@@ -369,3 +369,75 @@ fn any_order_of_events_in_any_harness_is_survived() {
         assert!(state.rules.len() < 500, "{id}: {} rules", state.rules.len());
     }
 }
+
+#[test]
+fn a_later_instruction_takes_the_place_of_the_one_it_changes() {
+    for (first, then) in [
+        (
+            "from now on always use Postgres 15 for tests",
+            "from now on always use Postgres 16 for tests",
+        ),
+        (
+            "from now on always squash commits before merging",
+            "from now on never squash commits before merging",
+        ),
+        ("always use pnpm, never npm", "from now on use npm, not pnpm"),
+        (
+            "we indent with tabs, not spaces, in this repo",
+            "from now on use spaces, no more tabs",
+        ),
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        says(&s, first);
+        says(&s, then);
+        let active: Vec<String> = rules(&s)
+            .into_iter()
+            .filter(|r| r.status == RuleStatus::Active)
+            .filter_map(|r| words_of(&r.text).map(str::to_owned))
+            .collect();
+        assert_eq!(active, [then], "{first} -> {then}");
+        let later = context(&env.session("b").start("startup"));
+        assert!(!later.contains(first) && later.contains(then), "{later}");
+    }
+}
+
+#[test]
+fn repeating_your_own_words_asks_the_model_for_no_rewrite() {
+    let env = Env::new();
+    let s = env.session("a");
+    for _ in 0..5 {
+        let asked = s.prompt("we always use tabs for indentation here");
+        assert!(!asked.contains("did not prevent"), "{asked}");
+        let out = s.stop("Done.");
+        assert!(out.as_ref().is_none_or(|o| o.get("decision").is_none()), "{out:?}");
+    }
+    assert_eq!(rules(&s).len(), 1);
+}
+
+#[test]
+fn a_model_cannot_replace_the_users_words_with_something_else() {
+    let env = Env::new();
+    let s = env.session("a");
+    says(&s, "from now on always use pnpm in this project");
+    let asked = s.prompt("from now on always write tests in this project");
+    assert!(!asked.contains("Revising rule [r1]"), "{asked}");
+    s.stop(
+        "Revising rule [r1]: \"When writing code in this project, always write tests for it because the user asked.\"",
+    );
+    let kept: Vec<Rule> = rules(&s)
+        .into_iter()
+        .filter(|r| r.status == RuleStatus::Active)
+        .collect();
+    assert!(
+        kept.iter()
+            .any(|r| words_of(&r.text) == Some("from now on always use pnpm in this project")),
+        "{kept:?}"
+    );
+    // A revision about the same thing is the model putting it better.
+    s.stop("Revising rule [r1]: \"When installing packages, always use pnpm because the user asked.\"");
+    assert_eq!(
+        rules(&s)[0].text,
+        "When installing packages, always use pnpm because the user asked."
+    );
+}
