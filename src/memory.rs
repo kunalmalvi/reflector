@@ -19,8 +19,8 @@ use crate::engine::{verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_if_present, resolve, with_lock, write_json_atomic, Config, MemoryMode, Rule,
-    RuleStatus, State, Store,
+    quarantine_if_corrupt, read_if_present, resolve, with_lock, without_bom, write_json_atomic, Config, MemoryMode,
+    Rule, RuleStatus, State, Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
@@ -83,7 +83,7 @@ fn memory_file(store: &Store, root: &str) -> PathBuf {
 fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
     let raw = read_if_present(file)?;
     Ok(raw
-        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_slice::<Value>(without_bom(&raw)).ok())
         .filter(|v| v.get("rules").is_some_and(Value::is_array))
         .and_then(|v| Memory::decode(&v))
         .unwrap_or_else(|| Memory {

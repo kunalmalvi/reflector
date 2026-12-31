@@ -8,11 +8,12 @@ pub mod guard;
 pub mod messages;
 pub mod quoted;
 
+use self::guard::changed_since;
 use crate::detect::{call_targets, Detection};
 use crate::rules::{live, rule_triggers, validate_rule};
 use crate::state::{
     Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
-    RuleStatus, Source, State,
+    RuleStatus, Source, State, Triggers,
 };
 use crate::text::{now_iso, overlap, tokenize, truncate};
 
@@ -56,7 +57,57 @@ fn compatible(a: MistakeType, b: MistakeType) -> bool {
     a == b || (is_correction(a) && is_correction(b))
 }
 
-/// Dismissed patterns still match, so a false positive the user dismissed stays silent.
+/// Programs whose second word says what they do: `make lint` and `make docs` are different things,
+/// while `cat a` and `cat b` are the same thing done to different files.
+const SUBCOMMANDS: &[&str] = &[
+    "apt",
+    "apt-get",
+    "brew",
+    "bun",
+    "cargo",
+    "composer",
+    "deno",
+    "docker",
+    "dotnet",
+    "flutter",
+    "gh",
+    "git",
+    "go",
+    "gradle",
+    "just",
+    "kubectl",
+    "make",
+    "mix",
+    "mvn",
+    "npm",
+    "npx",
+    "nx",
+    "pip",
+    "pip3",
+    "pnpm",
+    "poetry",
+    "rails",
+    "rake",
+    "systemctl",
+    "task",
+    "terraform",
+    "turbo",
+    "uv",
+    "yarn",
+];
+
+fn doing(head: &str) -> &str {
+    let program = head.split(' ').next().unwrap_or("");
+    if SUBCOMMANDS.contains(&program) {
+        head
+    } else {
+        program
+    }
+}
+
+/// Dismissed patterns still match, so a false positive the user dismissed stays silent. A dismissal
+/// says that one thing was no mistake: it takes more than a shared word to be the same thing again,
+/// and it never silences an instruction or "I already told you".
 fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
     let patterns = &state.patterns;
     let mut best: Option<(usize, f64)> = None;
@@ -72,12 +123,11 @@ fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
         {
             return Some(i);
         }
-        let exe = |head: &str| head.split(' ').next().unwrap_or("").to_owned();
         for (i, p) in patterns.iter().enumerate() {
             if p.source != Source::Tool || p.kind != det.kind || p.subtype != det.subtype {
                 continue;
             }
-            if !p.tool.eq_ignore_ascii_case(&det.tool) || exe(&p.command_head) != exe(&det.command_head) {
+            if !p.tool.eq_ignore_ascii_case(&det.tool) || doing(&p.command_head) != doing(&det.command_head) {
                 continue;
             }
             let similarity = overlap(&tokenize(&p.fingerprint, 20), &tokenize(&det.fingerprint, 20)).jaccard;
@@ -93,9 +143,15 @@ fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
         }
     }
     let related = |p: &Pattern| p.source != Source::Tool && compatible(p.kind, det.kind);
+    let explicit = det.instruction || det.kind == MistakeType::Recall;
     for (i, p) in patterns.iter().enumerate().filter(|(_, p)| related(p)) {
         let o = overlap(&det.keywords, &p.keywords);
-        if o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.34) {
+        let same = if p.status == PatternStatus::Dismissed {
+            !explicit && (o.shared >= 2 && o.coef >= 0.5 || o.shared >= 1 && o.jaccard >= 1.0)
+        } else {
+            o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.34)
+        };
+        if same {
             consider(i, o.coef);
         }
     }
@@ -110,7 +166,7 @@ fn match_pattern(state: &State, det: &Detection) -> Option<usize> {
     patterns
         .iter()
         .enumerate()
-        .filter(|(_, p)| related(p) && p.last_turn >= state.clock.turn - 6)
+        .filter(|(_, p)| related(p) && p.status != PatternStatus::Dismissed && p.last_turn >= state.clock.turn - 6)
         .rev()
         .max_by_key(|(_, p)| p.last_turn)
         .map(|(i, _)| i)
@@ -199,8 +255,32 @@ fn slashes(path: &str) -> String {
     path.replace('\\', "/")
 }
 
+/// Whether `text` names `path` itself: `api.ts` is not named by `graphapi.ts` or `api.ts.bak`.
 fn mentions(text: &str, path: &str) -> bool {
-    slashes(text).contains(slashes(path).trim_start_matches("./"))
+    let (text, path) = (slashes(text), slashes(path));
+    let path = path.trim_start_matches("./");
+    if path.is_empty() {
+        return false;
+    }
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    text.match_indices(path).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let starts = path.starts_with('/') || before.is_none_or(|c| !part(c) && c != '.');
+        let mut after = text[at + path.len()..].chars();
+        let ends = path.ends_with('/')
+            || match after.next() {
+                None => true,
+                // The full stop of a sentence, not an extension.
+                Some('.') => after.next().is_none_or(|c| !part(c)),
+                Some(c) => !part(c),
+            };
+        starts && ends
+    })
+}
+
+/// Whether a rule is about particular files, so that the file type alone says nothing.
+fn names_files(triggers: &Triggers) -> bool {
+    triggers.paths.iter().any(|p| !p.contains('*'))
 }
 
 fn chose_directory(command: &str) -> bool {
@@ -215,15 +295,19 @@ fn covers(rule: &Rule, det: &Detection) -> bool {
     if det.source == Source::Tool {
         let head_hit = t.command_heads.iter().any(|h| command_score(h, &det.command_head) > 0);
         let tool_hit = t.tools.contains(&det.tool.to_lowercase());
-        let file_hit = det
-            .files
-            .iter()
-            .any(|f| t.paths.iter().any(|p| mentions(f, p)) || t.extensions.contains(&extension(f)));
-        if !head_hit && !tool_hit && !file_hit {
+        let path_hit = det.files.iter().any(|f| t.paths.iter().any(|p| mentions(f, p)));
+        let kind_hit = !names_files(t) && det.files.iter().any(|f| t.extensions.contains(&extension(f)));
+        if !(head_hit || tool_hit || path_hit || kind_hit) || (names_files(t) && !det.files.is_empty() && !path_hit) {
             return false;
         }
-        // Same target is not enough on its own: the mistake must also be about what the rule says.
-        return head_hit || overlap(&tokenize(&rule.text, 40), &det.keywords).shared >= 1;
+        // The same target is not enough: the mistake must also be about what the rule says. A test
+        // that fails under `pytest` does not break a rule on how to run `pytest`.
+        let named = tokenize(&t.command_heads.join(" "), 40);
+        let says: Vec<String> = tokenize(&rule.text, 40)
+            .into_iter()
+            .filter(|word| !named.contains(word))
+            .collect();
+        return overlap(&says, &det.keywords).shared >= 1;
     }
     let o = overlap(&t.keywords, &det.keywords);
     o.shared >= 2 || (o.shared >= 1 && o.coef >= 0.5)
@@ -257,8 +341,11 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
 
     let before = latest_mistake(state, &state.patterns[index]);
     let edited_since = before.is_some_and(|m| state.last_write_call > m.tool_call);
-    let identical =
-        !det.input_hash.is_empty() && !edited_since && before.is_some_and(|m| m.input_hash == det.input_hash);
+    // A call that has since worked and fails again is flaky, not blindly repeated.
+    let identical = !det.input_hash.is_empty()
+        && state.failed_calls.contains_key(&det.input_hash)
+        && before
+            .is_some_and(|m| m.input_hash == det.input_hash && !changed_since(state, m.tool_call, &det.input_hash));
     // Edit, run, fail, edit again is how code gets written: one occurrence per turn.
     let iterating = det.source == Source::Tool
         && det.kind == MistakeType::Code
@@ -400,8 +487,10 @@ fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
         && mistake(state, &ids[ids.len() - 2])
             .is_some_and(|before| before.error == det.error || before.input_hash == det.input_hash);
     let blind_retry = ids.len() >= 2
-        && mistake(state, &ids[ids.len() - 2])
-            .is_some_and(|before| before.input_hash == det.input_hash && state.last_write_call <= before.tool_call);
+        && state.failed_calls.contains_key(&det.input_hash)
+        && mistake(state, &ids[ids.len() - 2]).is_some_and(|before| {
+            before.input_hash == det.input_hash && !changed_since(state, before.tool_call, &det.input_hash)
+        });
     if deterministic && same_thing || blind_retry {
         sooner
     } else {
@@ -461,8 +550,9 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
                 format!("learned {}", saved.rule.id)
             };
             learned.push(format!(
-                "{how} from a fix that worked: {}",
-                truncate(&saved.rule.text, 160)
+                "{how} from a fix that worked: {}{}",
+                truncate(&saved.rule.text, 160),
+                retired_note(saved.retired.as_deref())
             ));
         }
     }
@@ -566,6 +656,7 @@ fn remember_failure(state: &mut State, det: &Detection, index: usize) {
                     count,
                     subtype: det.subtype.clone(),
                     error: det.error.clone(),
+                    pattern_id: state.patterns[index].id.clone(),
                     ..EditFailure::default()
                 },
             );
@@ -648,14 +739,17 @@ pub fn rules_for_tool_call(state: &State, tool: &str, input: &serde_json::Value,
         if t.tools.contains(&tool) {
             score += 1;
         }
-        if target.writes && target.files.iter().any(|f| t.extensions.contains(&extension(f))) {
-            score += 2;
-        }
         let path_hit = t.paths.iter().any(|p| {
             target.files.iter().any(|f| mentions(f, p)) || (!target.command.is_empty() && mentions(&target.command, p))
         });
         if path_hit {
             score += 4;
+        }
+        if target.writes
+            && (path_hit || !names_files(t))
+            && target.files.iter().any(|f| t.extensions.contains(&extension(f)))
+        {
+            score += 2;
         }
         let recently =
             r.last_reminded_turn == Some(turn) && state.clock.tool_calls - r.last_reminded_call.unwrap_or(-99) < 15;
@@ -681,16 +775,34 @@ pub fn note_applied(state: &mut State, rule: usize, via_tool: bool) {
     }
 }
 
-/// Retires the least used automatic rule. The rule just added is never the one.
+/// What to add to a message when saving a rule pushed another one out.
+pub(crate) fn retired_note(retired: Option<&str>) -> String {
+    retired.map_or_else(String::new, |id| {
+        format!(" [{id} retired to stay within max_rules, see /reflector list --all]")
+    })
+}
+
+/// Retires the least used rule that Reflector came up with by itself. What the user said or typed
+/// stays, even above `max_rules`; so does the rule just added.
 fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<String> {
     if active_rules(state).count() as i64 <= max_rules {
         return None;
     }
+    let told: Vec<String> = state
+        .patterns
+        .iter()
+        .filter(|p| p.instructed || p.source == Source::Prompt)
+        .map(|p| p.id.clone())
+        .collect();
+    let spoken = |r: &Rule| {
+        r.source == "user" || r.user_words || r.from_quote || r.pattern_id.as_ref().is_some_and(|p| told.contains(p))
+    };
     let victim = state
         .rules
         .iter_mut()
-        .filter(|r| r.status == RuleStatus::Active && r.source != "user" && r.id != added)
-        .min_by_key(|r| (r.applied, r.created_turn))?;
+        .filter(|r| r.status == RuleStatus::Active && !spoken(r) && r.id != added)
+        // One kept for the project has proven itself before: it goes after the new ones.
+        .min_by_key(|r| (r.source == "memory", r.applied, r.created_turn))?;
     victim.status = RuleStatus::Retired;
     let (id, pattern) = (victim.id.clone(), victim.pattern_id.clone());
     if let Some(p) = pattern.and_then(|p| pattern_index(state, &p)) {
@@ -852,12 +964,21 @@ pub fn verdict(state: &State, rule: &Rule) -> Verdict {
     if recurrences_after(rule) > 0 {
         return Verdict::Partly;
     }
+    // A rule that answers no mistake and was never brought up has shown nothing.
+    if rule.pattern_id.is_none() && rule.applied == 0 {
+        return Verdict::Unproven;
+    }
     let exposure = (state.clock.tool_calls - rule.created_call).max(0) + rule.applied;
     if exposure >= 5 || rule.applied >= 1 {
         Verdict::Worked
     } else {
         Verdict::Unproven
     }
+}
+
+/// Whether a rule has stopped a mistake that was seen.
+pub fn stopped_mistake(state: &State, rule: &Rule) -> bool {
+    rule.pattern_id.is_some() && verdict(state, rule) == Verdict::Worked
 }
 
 pub fn set_rule_status(state: &mut State, index: usize, status: RuleStatus) {
@@ -885,6 +1006,8 @@ pub fn dismiss_pattern(state: &mut State, id: &str) -> Option<usize> {
     let index = pattern_index(state, id)?;
     state.patterns[index].status = PatternStatus::Dismissed;
     state.patterns[index].instructed = false;
+    let dismissed = state.patterns[index].id.clone();
+    state.edit_failures.retain(|_, failure| failure.pattern_id != dismissed);
     let rule = state.patterns[index]
         .rule_id
         .as_deref()

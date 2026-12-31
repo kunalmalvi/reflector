@@ -115,7 +115,7 @@ const READ_ONLY: &[&str] = &[
     "grep", "rg", "ag", "cat", "head", "tail", "less", "more", "ls", "find", "fd", "tree", "wc", "echo", "printf",
     "sed", "awk", "jq", "diff", "file", "stat", "which", "type",
 ];
-const WRAPPERS: &[&str] = &[
+pub(crate) const WRAPPERS: &[&str] = &[
     "sudo", "env", "time", "timeout", "nice", "command", "exec", "xargs", "nohup", "stdbuf",
 ];
 
@@ -380,6 +380,14 @@ fn command_of(input: &Value) -> String {
     }
 }
 
+/// A path as it may be kept. What a tool calls a path can be a URL with a token in it. The end is
+/// what names the file, so that is the part kept of a very long one.
+fn stored_path(path: &str) -> String {
+    const KEPT: usize = 400;
+    // Read well past what is kept, so that a credential across the cut is seen whole.
+    last_chars(&redact(last_chars(path, KEPT + 4_000)), KEPT).to_owned()
+}
+
 pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
     let command = command_of(input);
     let mut files: Vec<String> = ["file_path", "path", "notebook_path", "filename"]
@@ -410,7 +418,7 @@ pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
             command_head(&command)
         },
         command: if is_patch { String::new() } else { command },
-        files: unique(files),
+        files: unique(files.iter().map(|f| stored_path(f))),
         writes,
         reads: re!(r"(?i)^(read|view|notebookread)$").is_match(tool),
         changes,

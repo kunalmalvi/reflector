@@ -23,9 +23,9 @@ use crate::engine::messages::{
 };
 use crate::engine::quoted::{narrower, save_quoted};
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, note_applied, pattern_index,
-    pending_patterns, propose_revision, ran_in, record_mistake, revise_rule, rule_index, rules_for_tool_call,
-    rules_relevant_to_prompt, Event, RuleSource,
+    active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, normalize_file_key, note_applied,
+    pattern_index, pending_patterns, propose_revision, ran_in, record_mistake, retired_note, revise_rule, rule_index,
+    rules_for_tool_call, rules_relevant_to_prompt, Event, RuleSource,
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{live, parse_rule, validate_rule};
@@ -244,14 +244,13 @@ fn user_prompt(hook: &Hook) -> io::Result<Option<Value>> {
     if hook.platform != "unknown" {
         let command = re!(r"(?i)^\s*[/$]reflector(?:-ai-agent)?(?::reflector)?(?:\s+([\s\S]*))?$");
         if let Some(g) = command.captures(prompt) {
-            let mut args = command_args(g[1]);
-            // First, where nothing typed can take it for its own value.
-            args.splice(0..0, ["--session".to_owned(), hook.session_id.clone()]);
+            let args = command_args(g[1]);
             let started = hook.exists().then(|| hook.load().home).filter(|home| !home.is_empty());
             let ctx = cli::Context {
                 cwd: started.unwrap_or_else(|| hook.cwd.clone()),
                 platform: hook.platform.to_owned(),
-                session_id: None,
+                // Not typed, so it need not exist yet; a `--session` in the command still wins.
+                session_id: Some(hook.session_id.clone()),
             };
             let res = cli::run(hook.store, &args, &ctx);
             hook.store.touch_latest(&hook.session_id, &hook.cwd, hook.platform);
@@ -424,6 +423,16 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
 
 // ---------------------------------------------------------------- PreToolUse
 
+/// Whether a search shows the lines it finds, so that the agent has read what is in the file.
+/// Claude Code's `Grep` shows only file names unless asked for content.
+fn shows_lines(tool: &str, input: &Value) -> bool {
+    re!(r"(?i)^(grep|grep_search|search_file_content)$").is_match(tool)
+        && match input.get("output_mode").and_then(Value::as_str) {
+            Some(mode) => mode == "content",
+            None => tool != "Grep",
+        }
+}
+
 fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
     if !hook.exists() {
         return Ok(None);
@@ -457,7 +466,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 dir: &start_dir(&hook.cwd, tool_input),
             },
         );
-        if targets.reads {
+        if targets.reads || shows_lines(tool, tool_input) {
             note_file_read(state, &targets.files);
         } else {
             note_shell_read(state, &targets.command);
@@ -708,7 +717,17 @@ fn on_failure(hook: &Hook, state: &mut State, det: &Detection, id: &str, tool: &
                 ..FailedCall::default()
             };
             state.failed_calls.insert(det.input_hash.clone(), seen);
-            return check_thrash(state, &hook.settings(state), id).unwrap_or_default();
+            let look = state.recent_calls.iter_mut().rev().find(|c| {
+                if id.is_empty() {
+                    c.input_hash == det.input_hash
+                } else {
+                    c.id == id
+                }
+            });
+            if let Some(look) = look {
+                look.probe = true;
+            }
+            return String::new();
         }
     }
     // A call taken for a success until its status was read is no fix after all.
@@ -774,7 +793,16 @@ fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
             let state = hook.load();
             let retried = state.attempts.iter().any(|a| is_about(a, id, &hash));
             let worked = matches!(outcome, Ran::Worked { .. });
-            if !(retried || worked && state.failed_calls.contains_key(&hash)) {
+            // Whoever has just written a file knows what is in it: no edit of it is stale any more.
+            let written: Vec<String> = Some(call_targets(
+                hook.text("tool_name"),
+                hook.input.get("tool_input").unwrap_or(&Value::Null),
+            ))
+            .filter(|t| worked && t.writes)
+            .map(|t| t.files.iter().map(|f| normalize_file_key(f)).collect())
+            .unwrap_or_default();
+            let rewrote = written.iter().any(|f| state.edit_failures.contains_key(f));
+            if !(retried || rewrote || worked && state.failed_calls.contains_key(&hash)) {
                 return Ok(None);
             }
             let learned = hook.update(|state| {
@@ -790,6 +818,9 @@ fn post_tool(hook: &Hook) -> io::Result<Option<Value>> {
                     forget_failures(state, attempt);
                 }
                 state.failed_calls.remove(&hash);
+                for file in &written {
+                    state.edit_failures.remove(file);
+                }
                 let fixed = confirm_attempts(state, |_, a| a.seen);
                 let cfg = hook.settings(state);
                 learn_from_fixes(state, &fixed, &cfg)
@@ -1037,9 +1068,10 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                 };
                 let length = if subagent { 120 } else { 140 };
                 saved.push(format!(
-                    "{} {how}{from}: {}",
+                    "{} {how}{from}: {}{}",
                     res.rule.id,
-                    truncate(&res.rule.text, length)
+                    truncate(&res.rule.text, length),
+                    retired_note(res.retired.as_deref())
                 ));
             }
             Err(errors) => problems.push((

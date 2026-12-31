@@ -8,12 +8,12 @@ use serde_json::{json, Value};
 use super::{mistake_type_list, to_int, Command, Output};
 use crate::analytics;
 use crate::json::Field;
-use crate::memory::{forget_rule, project_root, try_load_memory};
+use crate::memory::{forget_rule, project_root, remember_rule, try_load_memory, Remember, Remembered};
 use crate::packs::{self, detect_repo_stack, RULE_PACKS};
 use crate::selftest::selftest;
-use crate::state::{MemoryMode, MistakeType, Mode, Preflight, Store};
-use crate::sync::{audit_workspace, verify_workspace};
-use crate::text::plural;
+use crate::state::{unreadable_settings, MemoryMode, MistakeType, Mode, Preflight, Store};
+use crate::sync::{audit_workspace, extract_rules, resolve_target_file, verify_workspace};
+use crate::text::{plural, redact};
 use crate::VERSION;
 
 fn pretty(value: &Value) -> String {
@@ -103,6 +103,7 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
         "packs" => list_packs(cmd),
         "analytics" => show_analytics(cmd)?,
         "pack" if cmd.arg(0) == "install" && cmd.flags.memory => install_to_memory(cmd)?,
+        "import" if cmd.flags.memory => import_to_memory(cmd)?,
         _ => return Ok(None),
     };
     Ok(Some(output))
@@ -154,7 +155,7 @@ fn doctor(cmd: &Command) -> Output {
         )),
     }
     let cwd = cmd.flags.cwd.clone().unwrap_or_else(crate::state::current_dir);
-    lines.push(match store.resolve_session(cmd.flags.session.as_deref(), &cwd, false) {
+    lines.push(match cmd.resolve_session(&cwd, false) {
         Some(id) => format!("ok   session: {id}{}", if store.session_exists(&id) { "" } else { " (no state yet)" }),
         None => "warn no session found for this folder yet: hooks have not run here. Check the plugin is enabled (and trusted in /hooks on Codex).".to_owned(),
     });
@@ -164,7 +165,7 @@ fn doctor(cmd: &Command) -> Output {
         Err(e) => lines.push(format!(
             "FAIL {e}. Hooks change nothing until the settings can be read."
         )),
-        Ok(Some(raw)) if serde_json::from_slice::<Value>(&raw).is_err() => lines.push(format!(
+        Ok(Some(raw)) if unreadable_settings(&raw) => lines.push(format!(
             "FAIL config is not valid JSON, so no rule is written and nothing is pruned until it is fixed: {}",
             config.display()
         )),
@@ -454,6 +455,84 @@ fn list_packs(cmd: &Command) -> Output {
     lines.push(String::new());
     lines.push("Install with: /reflector pack install <id|detected> [--memory]".to_owned());
     Output::ok(lines.join("\n"))
+}
+
+fn import_to_memory(cmd: &Command) -> io::Result<Output> {
+    let file = cmd.arg(0);
+    let cwd = cmd.cwd();
+    let candidates = match importable(&cwd, file) {
+        Ok(candidates) => candidates,
+        Err(output) => return Ok(output),
+    };
+    let cfg = cmd.store.load_config();
+    let session_id = cmd.resolve_session(&cwd, false).unwrap_or_default();
+    let mut tally = Tally::default();
+    for text in &candidates {
+        let rule = Remember {
+            text,
+            memory_id: None,
+            session_id: &session_id,
+            reason: "import",
+        };
+        let stored = matches!(remember_rule(cmd.store, &cwd, &rule, &cfg)?, Remembered::Created(_));
+        tally.count(stored, text);
+    }
+    Ok(tally.said(file, "project memory"))
+}
+
+/// The rules in a file to import, or what to say instead.
+pub(super) fn importable(cwd: &str, file: &str) -> Result<Vec<String>, Output> {
+    if file.is_empty() {
+        return Err(Output::usage("Usage: import <file> [--memory]"));
+    }
+    let target = resolve_target_file(cwd, file).map_err(Output::failed)?;
+    if !target.path.is_file() {
+        return Err(Output::failed(format!("File not found: {file}")));
+    }
+    let raw = fs::read(&target.path).map_err(|e| Output::failed(format!("Cannot read {file}: {e}")))?;
+    let candidates = extract_rules(&String::from_utf8_lossy(&raw));
+    if candidates.is_empty() {
+        return Err(Output::failed(format!("No valid Reflector rules found in {file}.")));
+    }
+    Ok(candidates)
+}
+
+/// What became of the rules of an imported file.
+#[derive(Default)]
+pub(super) struct Tally {
+    added: usize,
+    skipped: usize,
+    secret: usize,
+}
+
+impl Tally {
+    pub(super) fn count(&mut self, stored: bool, text: &str) {
+        if stored {
+            self.added += 1;
+        } else if redact(text) != text || text.contains("[redacted") {
+            self.secret += 1;
+        } else {
+            self.skipped += 1;
+        }
+    }
+
+    pub(super) fn said(&self, file: &str, target: &str) -> Output {
+        let mut note = if self.skipped > 0 {
+            format!(" ({} skipped as duplicates/invalid)", self.skipped)
+        } else {
+            String::new()
+        };
+        if self.secret > 0 {
+            note.push_str(&format!(
+                " ({} refused because they contain a secret; name an environment variable instead of the value)",
+                self.secret
+            ));
+        }
+        Output::ok(format!(
+            "Imported {} rule(s) from {file} into {target}{note}.",
+            self.added
+        ))
+    }
 }
 
 fn install_to_memory(cmd: &Command) -> io::Result<Output> {

@@ -119,6 +119,7 @@ fn exit_codes_and_selftest() {
     }
     assert_eq!(run(&data, &["help"], "").status.code(), Some(0));
     assert_eq!(run(&data, &["status"], "").status.code(), Some(1), "no session yet");
+    run(&data, &["hook", "user-prompt"], r#"{"session_id":"s","prompt":"hi"}"#);
     assert_eq!(
         run(&data, &["mode", "banana", "--session", "s"], "").status.code(),
         Some(2)

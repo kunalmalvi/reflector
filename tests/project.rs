@@ -226,24 +226,30 @@ fn verify_flags_duplicates_and_secrets() {
 }
 
 #[test]
-fn damaged_config_and_memory_files_are_set_aside() {
+fn a_damaged_config_is_left_alone_and_damaged_memory_is_set_aside() {
     let env = Env::new();
     env.store
         .save_config(vec![("threshold", serde_json::json!(5))])
         .unwrap();
     fs::write(env.store.config_path(), "{\"threshold\": 5,").unwrap();
     assert_eq!(env.cli(&["doctor"]).code, 1);
-    env.store
-        .save_config(vec![("preflight", serde_json::json!("block"))])
-        .unwrap();
+    // Writing over it would lose what the user set.
+    let said = env.cli(&["preflight", "block"]);
+    assert!(
+        said.code == 1 && said.out.contains("nothing was changed"),
+        "{}",
+        said.out
+    );
+    assert_eq!(
+        fs::read_to_string(env.store.config_path()).unwrap(),
+        "{\"threshold\": 5,"
+    );
     let has = |dir: &std::path::Path, prefix: &str| {
         fs::read_dir(dir)
             .unwrap()
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with(prefix))
     };
-    assert!(has(env.data.path(), "config.json.corrupt-"));
-
     let keep = |text: &str| {
         let rule = Remember {
             text,
@@ -278,6 +284,7 @@ fn numeric_settings_reject_trailing_garbage() {
         &["type-threshold", "recall", "2x"],
         &["thrash", "5z"],
     ] {
+        env.session("s").prompt("go");
         assert_eq!(env.cli(&[args, &["--session", "s"]].concat()).code, 2, "{args:?}");
     }
 }

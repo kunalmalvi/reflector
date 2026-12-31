@@ -6,8 +6,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::messages::same_program;
 use super::normalize_file_key;
-use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets};
+use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets, WRAPPERS};
 use crate::state::{Attempt, Call, Config, Fix, OpenFailure, Pattern, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
@@ -92,15 +93,298 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
     None
 }
 
-/// The latest fix that ran what had failed, not merely another command of the same program.
+/// Whether `fix` ran what had failed: not a narrower thing that happens to pass, another command of
+/// the same program, or the same one told to check less.
+pub fn is_real_fix(pattern: &Pattern, fix: &Fix) -> bool {
+    // The same command with nothing done in between: it is flaky, and nothing fixed it.
+    let flaky = !fix.failed_command.is_empty()
+        && fix.failed_command == fix.worked_command
+        && (fix.clean || fix.between.is_empty());
+    // A tool that is not a shell has no command; `same_target` has seen to it being the same file.
+    !fix.masked
+        && !flaky
+        && (fix.failed_command.is_empty()
+            || reruns(
+                &fix.failed_command,
+                &fix.worked_command,
+                pattern.subtype == "missing_command",
+            ))
+}
+
+/// The latest fix worth telling.
 pub fn last_fix(pattern: &Pattern) -> Option<&Fix> {
-    pattern.fixes.iter().rev().find(|f| {
-        f.failed_command
-            .split_whitespace()
-            .skip(1)
-            .filter(|w| !w.starts_with('-'))
-            .all(|w| f.worked_command.split_whitespace().any(|x| x == w))
-    })
+    pattern.fixes.iter().rev().find(|f| is_real_fix(pattern, f))
+}
+
+/// A command of a line, taken apart.
+struct Step<'a> {
+    env: Vec<&'a str>,
+    /// The program and its arguments, without wrappers such as `sudo` and without redirections.
+    words: Vec<&'a str>,
+}
+
+/// The commands of a line that do its work: `cd` and other setup left out.
+fn steps(line: &str) -> Vec<Step<'_>> {
+    let setup = |word: &str| {
+        matches!(
+            word,
+            "cd" | "pushd" | "popd" | "export" | "source" | "." | "set" | "unset"
+        )
+    };
+    let all: Vec<Step> = re!(r"&&|;|\n")
+        .split(line)
+        .into_iter()
+        .map(|segment| {
+            // Only what runs first in a pipeline is what was being done.
+            let mut words = segment.split('|').next().unwrap_or("").split_whitespace().peekable();
+            let mut env = Vec::new();
+            let mut kept = Vec::new();
+            while let Some(word) = words.next() {
+                if kept.is_empty() {
+                    if re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(word) {
+                        env.push(word);
+                        continue;
+                    }
+                    if WRAPPERS.contains(&word) {
+                        while words
+                            .next_if(|w| w.starts_with('-') || re!(r"^\d+[smh]?$").is_match(w))
+                            .is_some()
+                        {}
+                        continue;
+                    }
+                }
+                if re!(r"^[0-9&]*[<>]").is_match(word) {
+                    // `> log` names its file in the next word.
+                    if word.ends_with(['<', '>']) {
+                        words.next();
+                    }
+                    continue;
+                }
+                kept.push(word);
+            }
+            Step { env, words: kept }
+        })
+        .filter(|step| !step.words.is_empty())
+        .collect();
+    let working = all.iter().any(|s| !setup(s.words[0]));
+    all.into_iter().filter(|s| !working || !setup(s.words[0])).collect()
+}
+
+/// Whether every command of `failed` was run again by `worked`.
+fn reruns(failed: &str, worked: &str, missing: bool) -> bool {
+    let (wanted, run) = (steps(failed), steps(worked));
+    !wanted.is_empty() && wanted.iter().all(|f| run.iter().any(|w| same_step(f, w, missing)))
+}
+
+/// Ways of running a program that do not change what it is asked to do.
+const RUNNERS: &[&[&str]] = &[
+    &["npx"],
+    &["npm", "exec"],
+    &["pnpm", "exec"],
+    &["pnpm", "dlx"],
+    &["yarn"],
+    &["yarn", "dlx"],
+    &["bunx"],
+    &["poetry", "run"],
+    &["uv", "run"],
+    &["pipenv", "run"],
+    &["hatch", "run"],
+    &["pdm", "run"],
+    &["bundle", "exec"],
+    &["python", "-m"],
+    &["python3", "-m"],
+    &["py", "-m"],
+];
+
+fn program(word: &str) -> &str {
+    word.rsplit(['/', '\\']).next().unwrap_or(word)
+}
+
+/// `words` without the runner in front of the program `wanted`.
+fn without_runner<'a, 'b>(words: &'b [&'a str], wanted: &str) -> &'b [&'a str] {
+    RUNNERS
+        .iter()
+        .find(|r| words.len() > r.len() && words.starts_with(r) && program(words[r.len()]) == wanted)
+        .map_or(words, |r| &words[r.len()..])
+}
+
+fn same_step(failed: &Step, worked: &Step, missing: bool) -> bool {
+    let (wanted, run) = (&failed.words, &worked.words);
+    let (old, new) = (program(wanted[0]), program(run[0]));
+    if old != new && !(missing && same_program(old, new)) {
+        return false;
+    }
+    let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
+    let added = |w: &&str| is_flag(w) && !wanted.contains(w);
+    let removed = |w: &&str| is_flag(w) && !run.contains(w);
+    if run[1..].iter().filter(|w| added(w)).any(|w| checks_less(new, w))
+        || wanted[1..].iter().any(|w| removed(w) && demands_more(w))
+    {
+        return false;
+    }
+    let skips = |v: &&str| {
+        re!(r"^(SKIP\w*|HUSKY\w*|NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY|GIT_SSL_NO_VERIFY)=").is_match(v)
+    };
+    if worked.env.iter().any(|v| !failed.env.contains(v) && skips(v)) {
+        return false;
+    }
+    // What the command was asked to work on must be what it was asked before.
+    let targets = |words: &[&str], other: &[&str]| {
+        let mut kept = Vec::new();
+        let mut values = 0;
+        for w in &words[1..] {
+            if is_flag(w) {
+                values = if other.contains(w) { 0 } else { takes(old, w) };
+            } else if values > 0 {
+                values -= 1;
+            } else if !re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(w) || other.contains(w) {
+                kept.push((*w).to_owned());
+            }
+        }
+        kept
+    };
+    targets(wanted, run) == targets(run, wanted)
+}
+
+/// How many words after an added flag belong to it, for flags that say where or how to run.
+fn takes(program: &str, flag: &str) -> usize {
+    match flag {
+        "-u" | "--set-upstream" if program == "git" => 2,
+        "--prefix" | "-C" | "--cwd" | "--rootdir" | "-c" | "--config" | "--workdir" | "--env-file" | "--project" => 1,
+        _ => 0,
+    }
+}
+
+/// Whether a flag makes a command check or protect less, so that passing says nothing.
+fn checks_less(program: &str, flag: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "-f",
+        "-k",
+        "-h",
+        "-V",
+        "--help",
+        "--version",
+        "--dry-run",
+        "--collect-only",
+        "--co",
+        "--lf",
+        "--last-failed",
+        "--exit-zero",
+        "--passWithNoTests",
+        "--insecure",
+        "--privileged",
+        "--break-system-packages",
+    ];
+    const STARTS: &[&str] = &[
+        "--force",
+        "--skip",
+        "--ignore",
+        "--no-verify",
+        "--no-check",
+        "--no-lint",
+        "--no-type",
+        "--no-strict",
+        "--no-test",
+        "--no-error",
+        "--no-sandbox",
+        "--no-deps",
+        "--only",
+        "--filter",
+        "--grep",
+        "--deselect",
+        "--exclude",
+        "--test",
+        "--maxfail",
+        "--allow-failure",
+        "--trusted-host",
+    ];
+    // Among other letters, as in `-rf`.
+    let has = |letter: char| !flag.starts_with("--") && flag.contains(letter);
+    EXACT.contains(&flag)
+        || STARTS.iter().any(|s| flag.starts_with(s))
+        || matches!(program, "rm" | "cp" | "mv" | "ln" | "git" | "docker" | "kubectl") && has('f')
+        || program == "git" && has('n')
+        || program == "curl" && has('k')
+}
+
+/// Whether leaving a flag out makes a command accept more.
+fn demands_more(flag: &str) -> bool {
+    const STARTS: &[&str] = &[
+        "--strict",
+        "--frozen",
+        "--locked",
+        "--check",
+        "--immutable",
+        "--max-warnings",
+        "--fail",
+        "--error-on",
+        "-W",
+    ];
+    STARTS.iter().any(|s| flag.starts_with(s))
+}
+
+/// Runners that read the code and report on it.
+const CHECKERS: &[&[&str]] = &[
+    &["pytest"],
+    &["jest"],
+    &["vitest"],
+    &["mocha"],
+    &["rspec"],
+    &["mypy"],
+    &["pyright"],
+    &["flake8"],
+    &["pylint"],
+    &["eslint"],
+    &["ruff", "check"],
+    &["cargo", "test"],
+    &["cargo", "check"],
+    &["cargo", "clippy"],
+    &["go", "test"],
+    &["go", "vet"],
+    &["npm", "test"],
+    &["pnpm", "test"],
+    &["yarn", "test"],
+];
+
+/// Whether a line only runs checks. Told to fix, write or update, a checker changes things.
+fn only_checks(command: &str) -> bool {
+    let run = steps(command);
+    !run.is_empty()
+        && run.iter().all(|step| {
+            let checks = CHECKERS.iter().any(|checker| {
+                let words = without_runner(&step.words, checker[0]);
+                words.len() >= checker.len()
+                    && program(words[0]) == checker[0]
+                    && words[1..checker.len()] == checker[1..]
+            });
+            checks
+                && !step.words.iter().any(|w| {
+                    matches!(*w, "-u" | "-w" | "--write" | "--apply" | "--in-place")
+                        || ["--fix", "--update", "--snapshot-update"]
+                            .iter()
+                            .any(|f| w.starts_with(f))
+                })
+        })
+}
+
+/// Whether anything that could matter has happened since call number `call`: a file written, or a
+/// command that does more than look. Running the same command again, from another folder or with
+/// its output cut down, changes nothing by itself.
+pub(crate) fn changed_since(state: &State, call: i64, input_hash: &str) -> bool {
+    let own = state.recent_calls.iter().rev().find(|c| c.input_hash == input_hash);
+    let own = own.map_or_else(Vec::new, |c| steps(&c.command));
+    let again = |command: &str| {
+        let run = steps(command);
+        !run.is_empty() && run.iter().all(|s| own.iter().any(|o| o.words == s.words))
+    };
+    state.last_write_call > call
+        || state.recent_calls.iter().any(|c| {
+            c.call > call
+                && c.input_hash != input_hash
+                && !only_looks(&c.tool, &c.command)
+                && !only_checks(&c.command)
+                && !again(&c.command)
+        })
 }
 
 /// Has this exact call already failed, with nothing changed since?
@@ -117,11 +401,11 @@ pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Con
     if pattern.is_some_and(|p| p.status == PatternStatus::Dismissed) {
         return None;
     }
-    let nothing_changed = state.last_write_call <= failed.call;
-    // Running something again after editing is normal; only flag it when no file was written.
-    if !nothing_changed {
+    // Running something again after an edit, a build or an install is normal.
+    if changed_since(state, failed.call, input_hash) {
         return None;
     }
+    let this_turn = failed.turn == state.clock.turn;
     let times = if failed.count == 1 {
         "once".to_owned()
     } else {
@@ -137,7 +421,15 @@ pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Con
         failed.turn,
         truncate(reason, 160)
     )];
-    lines.push("  No files were changed since then, so it will most likely fail the same way.".to_owned());
+    lines.push(
+        if this_turn {
+            "  No files were changed since then, so it will most likely fail the same way."
+        } else {
+            // The user may have started a service or changed something in another window.
+            "  Reflector saw no change since then. Unless something changed outside, it will fail the same way."
+        }
+        .to_owned(),
+    );
     if let Some(fix) = pattern.and_then(last_fix) {
         lines.push(format!("  What worked before: {}", truncate(&fix.worked, 140)));
     }
@@ -145,7 +437,7 @@ pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Con
     let immediate =
         state.recent_calls.len() >= 2 && state.recent_calls[state.recent_calls.len() - 2].call == failed.call;
     // Deny once per failure: the cause may since have been fixed where Reflector cannot see it.
-    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && immediate && !failed.blocked;
+    let block = cfg.preflight == Preflight::Block && failed.count >= 2 && immediate && this_turn && !failed.blocked;
     if block {
         if let Some(failed) = state.failed_calls.get_mut(input_hash) {
             failed.blocked = true;
@@ -159,15 +451,17 @@ pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Con
 
 /// Consecutive failed calls around the one that just failed. Claude Code reports no success events,
 /// so the run is read from the call log: any call without a failure breaks it.
-fn failure_run<'a>(calls: &'a [Call], call_id: &str) -> &'a [Call] {
+fn failure_run<'a>(calls: &'a [Call], call_id: &str) -> Vec<&'a Call> {
+    // A search that found nothing neither adds to a run nor ends it.
+    let calls: Vec<&Call> = calls.iter().filter(|c| !c.probe).collect();
     let found = (!call_id.is_empty())
         .then(|| calls.iter().position(|c| c.id == call_id))
         .flatten();
     let Some(at) = found.or_else(|| calls.iter().rposition(|c| c.failed)) else {
-        return &[];
+        return Vec::new();
     };
     if !calls[at].failed {
-        return &[];
+        return Vec::new();
     }
     let in_run = |c: &Call| c.failed && c.turn == calls[at].turn;
     let from = calls[..at].iter().rposition(|c| !in_run(c)).map_or(0, |i| i + 1);
@@ -175,7 +469,7 @@ fn failure_run<'a>(calls: &'a [Call], call_id: &str) -> &'a [Call] {
         .iter()
         .position(|c| !in_run(c))
         .map_or(calls.len(), |i| at + i);
-    &calls[from..to]
+    calls[from..to].to_vec()
 }
 
 /// Circuit breaker for several tool failures in a row (guessing).
@@ -318,6 +612,14 @@ pub(crate) fn at_root(state: &State, dir: &str) -> bool {
 pub fn drop_call(state: &mut State) {
     if let Some(dropped) = state.recent_calls.pop() {
         state.attempts.retain(|a| a.call != dropped.call);
+        if state.last_unsafe_call == dropped.call {
+            state.last_unsafe_call = state
+                .recent_calls
+                .iter()
+                .rev()
+                .find(|c| !only_looks(&c.tool, &c.command))
+                .map_or(0, |c| c.call);
+        }
     }
 }
 

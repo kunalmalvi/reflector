@@ -266,13 +266,16 @@ fn preflight_block_denies_once_per_failure() {
     };
     s.fail_call("Bash", input.clone(), "Connection refused");
     s.fail_call("Bash", input.clone(), "Connection refused");
-    s.prompt("I started the server, try again");
     assert!(denied("c1"));
     assert!(!denied("c2"), "the same failure does not deny again");
     // It failed once more, so there is a new failure to deny a retry of.
     s.fail("Bash", input.clone(), "Connection refused", "c2");
     assert!(denied("c3"));
     assert!(!denied("c4"));
+    // The user speaks: what failed may work now, so it is only warned about.
+    s.fail("Bash", input.clone(), "Connection refused", "c4");
+    s.prompt("I started the server, try again");
+    assert!(!denied("c5"), "no deny after the user's next message");
 }
 
 // ---------------------------------------------------------------- payloads, input and locks

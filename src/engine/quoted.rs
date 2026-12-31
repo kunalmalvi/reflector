@@ -4,7 +4,7 @@
 //! the user typed this turn, so that text from a tool, a web page or a paste cannot pass as theirs.
 
 use crate::engine::messages::Quoted;
-use crate::engine::{add_rule, propose_revision, revise_rule, rule_index, RuleSource};
+use crate::engine::{add_rule, propose_revision, retired_note, revise_rule, rule_index, RuleSource};
 use crate::memory::sends_elsewhere;
 use crate::rules::{live, parse_rule, validate_rule, ConflictKind, ParsedRule};
 use crate::state::{Config, MistakeType, Mode, PatternStatus, RuleStatus, Source, State};
@@ -346,6 +346,7 @@ pub fn save_quoted(
             let id = res.rule.id.clone();
             if let Some(i) = rule_index(state, &id) {
                 state.rules[i].user_words = keep;
+                state.rules[i].from_quote = true;
             }
             state.last_prompt.detected = true;
             // The model said it changes a rule, and Reflector could not be sure enough to overwrite.
@@ -368,8 +369,9 @@ pub fn save_quoted(
             };
             Some(Heard {
                 note: format!(
-                    "{id} {how}: {} (/reflector remove {id} undoes it){other}",
-                    truncate(&res.rule.text, 140)
+                    "{id} {how}: {} (/reflector remove {id} undoes it){other}{}",
+                    truncate(&res.rule.text, 140),
+                    retired_note(res.retired.as_deref())
                 ),
                 id: Some(id),
             })

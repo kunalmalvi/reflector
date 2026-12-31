@@ -262,6 +262,8 @@ record!(
         // Written while the message held more than the user's own typing: nothing they type later
         // makes it their instruction.
         after_paste: bool,
+        // Written from words quoted out of the user's message.
+        from_quote: bool,
     }
 );
 
@@ -291,6 +293,8 @@ record!(
         dir: String,
         // A shell command before this one changed directory.
         after_cd: bool,
+        // A look that found nothing: an answer, not one of a run of failures.
+        probe: bool,
     }
 );
 
@@ -316,6 +320,7 @@ record!(
         subtype: String,
         error: String,
         blocked: bool,
+        pattern_id: String,
     }
 );
 
@@ -722,8 +727,18 @@ pub fn read_if_present(file: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// Some editors on Windows start a UTF-8 file with a byte order mark, which JSON does not allow.
+pub(crate) fn without_bom(raw: &[u8]) -> &[u8] {
+    raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw)
+}
+
+/// Whether a settings file holds something that cannot be understood. An empty one holds nothing.
+pub(crate) fn unreadable_settings(raw: &[u8]) -> bool {
+    parse_object(raw).is_none() && !without_bom(raw).iter().all(u8::is_ascii_whitespace)
+}
+
 fn parse_object(raw: &[u8]) -> Option<Map<String, Value>> {
-    match serde_json::from_slice(raw) {
+    match serde_json::from_slice(without_bom(raw)) {
         Ok(Value::Object(map)) => Some(map),
         _ => None,
     }
@@ -743,7 +758,7 @@ pub fn read_json_object(file: &Path) -> Option<Map<String, Value>> {
 /// Moves an unparsable file aside before it is written again, so its contents can be recovered.
 pub fn quarantine_if_corrupt(file: &Path, is_valid: impl Fn(&Value) -> bool) {
     let Ok(raw) = fs::read(file) else { return };
-    if serde_json::from_slice::<Value>(&raw).is_ok_and(|v| is_valid(&v)) {
+    if serde_json::from_slice::<Value>(without_bom(&raw)).is_ok_and(|v| is_valid(&v)) {
         return;
     }
     let _ = fs::rename(file, suffixed(file, &format!(".corrupt-{}", now_ms())));
@@ -901,9 +916,8 @@ impl Store {
     /// would turn rules on and a longer `ttl_hours` would be forgotten: until it is fixed, no
     /// rule is written and nothing is pruned.
     fn settings(&self, raw: Option<&[u8]>) -> Config {
-        let text = raw.map(|raw| raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw));
-        let stored = text.and_then(parse_object);
-        let broken = stored.is_none() && text.is_some_and(|t| !t.iter().all(u8::is_ascii_whitespace));
+        let stored = raw.and_then(parse_object);
+        let broken = raw.is_some_and(unreadable_settings);
         let mut cfg = self.effective(&stored.unwrap_or_default());
         if broken {
             cfg.mode = self.mode.unwrap_or(Mode::Off);
@@ -923,11 +937,22 @@ impl Store {
         cfg
     }
 
+    /// Changes some settings and keeps the rest. A file that cannot be understood is left as it is:
+    /// writing over it would lose every setting the user put there.
     pub fn save_config(&self, patch: Vec<(&str, Value)>) -> io::Result<()> {
         let file = self.config_path();
         with_lock(&file, || {
-            quarantine_if_corrupt(&file, Value::is_object);
-            let mut stored = read_object(&file)?;
+            let raw = read_if_present(&file)?.unwrap_or_default();
+            if unreadable_settings(&raw) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} is not valid JSON, so nothing was changed. Fix or delete it, then run this again.",
+                        file.display()
+                    ),
+                ));
+            }
+            let mut stored = parse_object(&raw).unwrap_or_default();
             for (key, value) in patch {
                 stored.insert(key.to_owned(), value);
             }
@@ -961,6 +986,11 @@ impl Store {
         !session_id.trim().is_empty() && self.session_path(session_id).exists()
     }
 
+    /// Whether there is or was such a session: the lock file stays when a session is cleared.
+    pub fn session_known(&self, session_id: &str) -> bool {
+        self.session_exists(session_id) || suffixed(&self.session_path(session_id), ".flock").exists()
+    }
+
     /// The session for reading only: an unreadable file looks like a new session.
     pub fn load_state(&self, session_id: &str, meta: &Meta) -> State {
         self.try_load_state(session_id, meta)
@@ -972,7 +1002,7 @@ impl Store {
         let Some(raw) = read_if_present(&file)? else {
             return Ok(State::new(session_id, meta));
         };
-        let value: Option<Value> = serde_json::from_slice(&raw).ok();
+        let value: Option<Value> = serde_json::from_slice(without_bom(&raw)).ok();
         let valid = value
             .as_ref()
             .is_some_and(|v| v.get("mistakes").is_some_and(Value::is_array));
@@ -1073,8 +1103,8 @@ impl Store {
     }
 
     /// Session resolution for CLI calls: explicit flag, environment, then the latest session for this
-    /// directory (walking up to parent directories). With `anywhere`, the latest session of any
-    /// directory is the last resort; that is for commands that only read.
+    /// directory (walking up to parent directories, but never out of a repository). With `anywhere`,
+    /// the latest session of any directory is the last resort; that is for commands that only read.
     pub fn resolve_session(&self, explicit: Option<&str>, cwd: &str, anywhere: bool) -> Option<String> {
         let explicit = explicit.filter(|s| !(s.is_empty() || s.starts_with("${") && s.ends_with('}')));
         if let Some(id) = explicit.map(str::to_owned).or_else(|| self.session.clone()) {
@@ -1098,6 +1128,10 @@ impl Store {
             });
             if let Some(id) = found.and_then(id_of) {
                 return Some(id);
+            }
+            // A repository is a project of its own: the session above it belongs to another.
+            if current.join(".git").exists() {
+                break;
             }
             dir = current.parent().map(Path::to_path_buf);
         }
