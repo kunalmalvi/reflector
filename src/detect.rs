@@ -213,6 +213,88 @@ pub fn changes_directory(command: &str) -> bool {
 /// Whether a call can only look, so that it cannot be why a later retry worked. What is not known
 /// to be harmless counts as a change.
 pub fn only_looks(tool: &str, command: &str) -> bool {
+    every_part(tool, command, looks_only)
+}
+
+/// Whether a call leaves the files and services as they were: it only looks, or only runs checks.
+pub fn leaves_unchanged(tool: &str, command: &str) -> bool {
+    every_part(tool, command, |part| looks_only(part) || only_checks(part))
+}
+
+/// Runners that read the code and report on it.
+const CHECKERS: &[&[&str]] = &[
+    &["pytest"],
+    &["jest"],
+    &["vitest"],
+    &["mocha"],
+    &["rspec"],
+    &["mypy"],
+    &["pyright"],
+    &["flake8"],
+    &["pylint"],
+    &["eslint"],
+    &["ruff", "check"],
+    &["cargo", "test"],
+    &["cargo", "check"],
+    &["cargo", "clippy"],
+    &["go", "test"],
+    &["go", "vet"],
+    &["npm", "test"],
+    &["pnpm", "test"],
+    &["yarn", "test"],
+];
+
+/// Ways of running a program that do not change what it is asked to do.
+const RUNNERS: &[&[&str]] = &[
+    &["npx"],
+    &["npm", "exec"],
+    &["pnpm", "exec"],
+    &["yarn"],
+    &["bunx"],
+    &["poetry", "run"],
+    &["uv", "run"],
+    &["pipenv", "run"],
+    &["bundle", "exec"],
+    &["python", "-m"],
+    &["python3", "-m"],
+    &["py", "-m"],
+];
+
+/// Whether a command only runs checks. A variable set for it, or a flag that says to fix, write or
+/// update, can make a checker change things.
+fn only_checks(part: &str) -> bool {
+    let words: Vec<&str> = part.split_whitespace().collect();
+    let checks = |words: &[&str]| {
+        CHECKERS.iter().any(|checker| {
+            words.len() >= checker.len() && base_name(words[0]) == checker[0] && words[1..checker.len()] == checker[1..]
+        })
+    };
+    let runs_checker = checks(&words)
+        || RUNNERS
+            .iter()
+            .any(|r| words.len() > r.len() && words.starts_with(r) && checks(&words[r.len()..]));
+    let writes = |w: &&str| {
+        matches!(*w, "-u" | "-w" | "-update")
+            || [
+                "--fix",
+                "--write",
+                "--apply",
+                "--update",
+                "--snapshot-update",
+                "--force",
+                "--regen",
+                "--bless",
+                "--accept",
+            ]
+            .iter()
+            .any(|flag| w.starts_with(flag))
+    };
+    runs_checker && !words.iter().any(writes)
+}
+
+/// Whether `ok` holds for each command of a shell line that writes to no file, or whether the tool,
+/// having no command, is one that only looks.
+fn every_part(tool: &str, command: &str, ok: impl Fn(&str) -> bool) -> bool {
     if command.is_empty() {
         return re!(r"(?i)^(read|notebookread|grep|glob|ls|list_dir|list_directory|list_files|read_many_files|search|search_files|search_file_content|grep_search|find_by_name|codebase_search|webfetch|websearch|web_fetch|web_search|fetch|todowrite|todoread|update_plan|think|taskcreate|taskupdate|tasklist|taskget|toolsearch)$")
             .is_match(tool);
@@ -228,7 +310,101 @@ pub fn only_looks(tool: &str, command: &str) -> bool {
     if bare.contains('>') {
         return false;
     }
-    re!(r"&&|\|\||[;|&\n]").split(&bare).iter().all(|part| looks_only(part))
+    re!(r"&&|\|\||[;|&\n]").split(&bare).iter().all(|part| ok(part))
+}
+
+/// What joins a command to the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joint {
+    Start,
+    /// `&&`
+    And,
+    /// `;` or a new line
+    Then,
+    /// `||`
+    Or,
+    Pipe,
+    /// `&`
+    Back,
+}
+
+/// The commands of a shell line as words, split where the shell splits them: never inside quotes.
+/// `None` for what cannot be followed by reading it: substitutions, here-documents, subshells and
+/// quotes left open.
+pub fn shell_commands(line: &str) -> Option<Vec<(Joint, Vec<String>)>> {
+    let mut commands = Vec::new();
+    let (mut words, mut word, mut joint) = (Vec::new(), String::new(), Joint::Start);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        let joins = match c {
+            '\'' | '"' => {
+                word.push(c);
+                loop {
+                    let inner = chars.next()?;
+                    word.push(inner);
+                    if inner == c {
+                        break;
+                    }
+                    if c == '"' && inner == '\\' {
+                        word.push(chars.next()?);
+                    }
+                    if c == '"' && (inner == '`' || inner == '$' && chars.peek() == Some(&'(')) {
+                        return None;
+                    }
+                }
+                continue;
+            }
+            '\\' => {
+                word.push(c);
+                word.extend(chars.next());
+                continue;
+            }
+            '`' | '(' | ')' => return None,
+            '<' if next == Some('<') => return None,
+            '#' if word.is_empty() => {
+                while chars.next_if(|&c| c != '\n').is_some() {}
+                continue;
+            }
+            '&' if next == Some('&') => {
+                chars.next();
+                Some(Joint::And)
+            }
+            // `2>&1` and `&>` redirect.
+            '&' if word.ends_with('>') || next == Some('>') => None,
+            '&' => Some(Joint::Back),
+            '|' if next == Some('|') => {
+                chars.next();
+                Some(Joint::Or)
+            }
+            '|' => {
+                chars.next_if_eq(&'&');
+                Some(Joint::Pipe)
+            }
+            ';' | '\n' => Some(Joint::Then),
+            _ => None,
+        };
+        if joins.is_none() && !c.is_whitespace() {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        if let Some(joins) = joins {
+            if !words.is_empty() {
+                commands.push((joint, std::mem::take(&mut words)));
+            }
+            joint = joins;
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    if !words.is_empty() {
+        commands.push((joint, words));
+    }
+    Some(commands)
 }
 
 fn looks_only(part: &str) -> bool {
@@ -296,6 +472,14 @@ pub fn start_dir(cwd: &str, input: &Value) -> String {
     };
     let trimmed = joined.trim_end_matches(['/', '\\']);
     trimmed.strip_suffix("/.").unwrap_or(trimmed).to_owned()
+}
+
+/// A command as it is stored, on one line: a new line that ends a command stays visible as `;`, or
+/// `cd web` on one line and `npm test` on the next would read as one command.
+pub fn on_one_line(command: &str) -> String {
+    let joined = re!(r"\\\r?\n").replace_all(command, " ");
+    let joined = re!(r"(&&|\|\||\||;)[ \t\r]*\n").replace_all(&joined, "${1} ");
+    one_line(&re!(r"[ \t\r]*\n\s*").replace_all(joined.trim(), "; "))
 }
 
 /// First meaningful words of a shell command: `cd app && npm run test -- -x` -> `npm run test`.
@@ -385,7 +569,19 @@ fn command_of(input: &Value) -> String {
 fn stored_path(path: &str) -> String {
     const KEPT: usize = 400;
     // Read well past what is kept, so that a credential across the cut is seen whole.
-    last_chars(&redact(last_chars(path, KEPT + 4_000)), KEPT).to_owned()
+    let path = last_chars(path, KEPT + 4_000);
+    let clean = if path.contains("://") || path.contains('?') {
+        redact(path)
+    } else {
+        // Name by name, so that `[token=uuid]` in a folder's name does not swallow the file's.
+        path.split_inclusive(['/', '\\'])
+            .map(|piece| {
+                let name = piece.trim_end_matches(['/', '\\']);
+                format!("{}{}", redact(name), &piece[name.len()..])
+            })
+            .collect()
+    };
+    last_chars(&clean, KEPT).to_owned()
 }
 
 pub fn call_targets(tool: &str, input: &Value) -> CallTargets {
@@ -767,7 +963,7 @@ pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     };
     let words = subtype.replace('_', " ");
     let shown = redact_start(&targets.command, COMMAND_WINDOW);
-    let command = truncate(&one_line(&shown), 200);
+    let command = truncate(&on_one_line(&shown), 200);
     let evidence = [shown.as_str(), target.as_str(), error.as_str()]
         .iter()
         .filter(|s| !s.is_empty())

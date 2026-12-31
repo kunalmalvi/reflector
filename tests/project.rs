@@ -256,6 +256,7 @@ fn a_damaged_config_is_left_alone_and_damaged_memory_is_set_aside() {
             memory_id: None,
             session_id: "",
             reason: "test",
+            spoken: false,
         };
         remember_rule(&env.store, &env.repo.str(), &rule, &env.store.load_config()).unwrap();
     };

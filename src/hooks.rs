@@ -10,12 +10,12 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, only_reads,
-    start_dir, summarize_call, Detection,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed,
+    leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
-    note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
+    note_change, note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
 };
 use crate::engine::messages::{
     build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
@@ -451,7 +451,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         let command = if targets.command.is_empty() {
             String::new()
         } else {
-            truncate(&one_line(&redact_start(&targets.command, 400)), 200)
+            truncate(&on_one_line(&redact_start(&targets.command, 400)), 200)
         };
         let hash = hash_input(tool, tool_input);
         note_call(
@@ -494,8 +494,14 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         }
         if blocked {
             drop_call(state);
-        } else if targets.changes {
-            state.last_write_call = state.clock.tool_calls;
+        } else {
+            if targets.changes {
+                state.last_write_call = state.clock.tool_calls;
+            }
+            // Judged from the command as given: the stored copy is cut short and on one line.
+            if targets.changes || !leaves_unchanged(tool, &targets.command) {
+                note_change(state, &hash);
+            }
         }
         if cfg.reminders {
             for i in rules_for_tool_call(state, tool, tool_input, 2) {

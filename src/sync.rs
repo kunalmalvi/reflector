@@ -135,37 +135,35 @@ pub enum Block {
     Open,
 }
 
-/// A code fence: three or more backticks or tildes, at most three spaces in, and what follows. What
-/// follows backticks holds none, so a line that starts with ```` ```npm test``` ```` is prose.
-fn fence(line: &str) -> Option<(&str, &str)> {
-    let text = line.trim_start_matches(' ');
+/// A code fence: three or more backticks or tildes, and what follows. What follows backticks holds
+/// none, so a line that starts with ```` ```npm test``` ```` is prose.
+fn fence(text: &str) -> Option<(&str, &str)> {
     let first = text.chars().next().filter(|&c| c == '`' || c == '~')?;
     let (mark, rest) = text.split_at(text.chars().take_while(|&c| c == first).count());
-    (line.len() - text.len() <= 3 && mark.len() >= 3 && (first == '~' || !rest.contains('`'))).then_some((mark, rest))
+    (mark.len() >= 3 && (first == '~' || !rest.contains('`'))).then_some((mark, rest))
 }
 
 /// A marker counts only on a line of its own outside code fences, so prose and examples that
 /// mention the markers are left alone.
 pub fn find_block(lines: &[&str]) -> Block {
     let (mut starts, mut ends) = (Vec::new(), Vec::new());
-    let mut open: Option<&str> = None;
+    // The open fence, and how far in it started.
+    let mut open: Option<(&str, usize)> = None;
     for (i, line) in lines.iter().enumerate() {
-        // Four spaces in, a line is code.
-        let marker = if line.len() - line.trim_start().len() <= 3 {
-            line.trim()
-        } else {
-            ""
-        };
-        if let Some((mark, rest)) = fence(line) {
-            match open {
-                None => open = Some(mark),
-                Some(opened) if mark.starts_with(opened) && rest.trim().is_empty() => open = None,
-                Some(_) => {}
+        let text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        match (fence(text), open) {
+            // Three spaces in at most, counted from the fence it closes: that one may be in a list.
+            (Some((mark, rest)), Some((opened, from))) => {
+                if mark.starts_with(opened) && rest.trim().is_empty() && indent <= from + 3 {
+                    open = None;
+                }
             }
-        } else if open.is_none() && marker == MARKER_START {
-            starts.push(i);
-        } else if open.is_none() && marker == MARKER_END {
-            ends.push(i);
+            // Four spaces in, a line is code and opens nothing.
+            (Some((mark, _)), None) if indent <= 3 => open = Some((mark, indent)),
+            (_, None) if line.trim() == MARKER_START => starts.push(i),
+            (_, None) if line.trim() == MARKER_END => ends.push(i),
+            _ => {}
         }
     }
     match (starts.as_slice(), ends.as_slice()) {
@@ -324,7 +322,8 @@ pub fn sync_rules(request: &SyncRequest) -> Result<SyncResult, String> {
         next = format!("{head}{eol}{eol}{rendered}{eol}");
     }
 
-    let changed = next != current;
+    // With no rule to add or remove, the file is left exactly as it is.
+    let changed = next != current && (!added.is_empty() || removed > 0);
     if !request.dry_run && changed {
         write_text(&target.path, &next).map_err(|e| e.to_string())?;
     }
@@ -518,12 +517,17 @@ pub fn verify_workspace(store: &Store, cwd: &str) -> Verification {
             match find_block(&lines) {
                 // A bullet in Reflector's own block is meant as a rule, so one that is not is checked
                 // too, and fails for what it lacks.
-                Block::Found(start, end) => rules.extend(lines[start + 1..end].iter().filter_map(|line| {
-                    let bullet = re!(r"^([-*+]|\d+\.)\s+").find(line.trim())?;
-                    extract_rules(line)
-                        .is_empty()
-                        .then(|| line.trim()[bullet.len()..].trim().to_owned())
-                })),
+                // Indented lines are notes under a rule, and fenced ones are examples.
+                Block::Found(start, end) => {
+                    let mut fenced = false;
+                    for line in &lines[start + 1..end] {
+                        fenced ^= fence(line.trim_start()).is_some();
+                        let bullet = re!(r"^([-*+]|\d+\.)\s+").find(line).filter(|_| !fenced);
+                        if let Some(bullet) = bullet.filter(|_| extract_rules(line).is_empty()) {
+                            rules.push(line[bullet.len()..].trim().to_owned());
+                        }
+                    }
+                }
                 Block::Broken => issues.push(Issue {
                     error: true,
                     source: name.to_owned(),

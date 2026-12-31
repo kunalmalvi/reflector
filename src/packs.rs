@@ -225,6 +225,7 @@ pub fn install_into_memory(store: &Store, cwd: &str, packs: &[&RulePack]) -> io:
                 memory_id: None,
                 session_id: "",
                 reason: &reason,
+                spoken: true,
             };
             match remember_rule(store, cwd, &rule, &cfg)? {
                 Remembered::Created(_) => result.added += 1,

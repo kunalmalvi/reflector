@@ -10,7 +10,7 @@ pub mod quoted;
 
 use self::guard::changed_since;
 use crate::detect::{call_targets, Detection};
-use crate::rules::{live, rule_triggers, validate_rule};
+use crate::rules::{live, parse_rule, rule_triggers, validate_rule};
 use crate::state::{
     Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
     RuleStatus, Source, State, Triggers,
@@ -280,7 +280,29 @@ fn mentions(text: &str, path: &str) -> bool {
 
 /// Whether a rule is about particular files, so that the file type alone says nothing.
 fn names_files(triggers: &Triggers) -> bool {
-    triggers.paths.iter().any(|p| !p.contains('*'))
+    // `Node.js` is a name, not a file.
+    let product = re!(r"(?i)^(node|next|nuxt|vue|react|express|nest|three|d3|chart)\.js$");
+    triggers.paths.iter().any(|p| !p.contains('*') && !product.is_match(p))
+}
+
+/// Whether a command already has every option the rule says to always use.
+fn followed(rule: &str, command: &str) -> bool {
+    let Some(parsed) = parse_rule(rule) else { return false };
+    if !parsed.text.contains(", always ") {
+        return false;
+    }
+    let asked: Vec<&str> = parsed
+        .text
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .flat_map(str::split_whitespace)
+        .filter(|w| w.len() > 1 && w.starts_with('-'))
+        .collect();
+    !asked.is_empty()
+        && asked
+            .iter()
+            .all(|option| command.split_whitespace().any(|w| w == *option))
 }
 
 fn chose_directory(command: &str) -> bool {
@@ -301,11 +323,17 @@ fn covers(rule: &Rule, det: &Detection) -> bool {
             return false;
         }
         // The same target is not enough: the mistake must also be about what the rule says. A test
-        // that fails under `pytest` does not break a rule on how to run `pytest`.
-        let named = tokenize(&t.command_heads.join(" "), 40);
+        // that fails under `pytest` does not break a rule on how to run `pytest`, and neither does a
+        // command that did what the rule asks.
+        if followed(&rule.text, &det.command) {
+            return false;
+        }
+        // Words that name the command, or that any failure would bring, say nothing.
+        let mut generic = tokenize(&t.command_heads.join(" "), 40);
+        generic.extend(tokenize("test build run command tool file error failure", 40));
         let says: Vec<String> = tokenize(&rule.text, 40)
             .into_iter()
-            .filter(|word| !named.contains(word))
+            .filter(|word| !generic.contains(word))
             .collect();
         return overlap(&says, &det.keywords).shared >= 1;
     }
@@ -782,6 +810,11 @@ pub(crate) fn retired_note(retired: Option<&str>) -> String {
     })
 }
 
+/// Whether the rule itself says that the user's words are behind it.
+pub(crate) fn spoken(rule: &Rule) -> bool {
+    rule.source == "user" || rule.user_words || rule.from_quote
+}
+
 /// Retires the least used rule that Reflector came up with by itself. What the user said or typed
 /// stays, even above `max_rules`; so does the rule just added.
 fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<String> {
@@ -794,9 +827,7 @@ fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<Str
         .filter(|p| p.instructed || p.source == Source::Prompt)
         .map(|p| p.id.clone())
         .collect();
-    let spoken = |r: &Rule| {
-        r.source == "user" || r.user_words || r.from_quote || r.pattern_id.as_ref().is_some_and(|p| told.contains(p))
-    };
+    let spoken = |r: &Rule| spoken(r) || r.pattern_id.as_ref().is_some_and(|p| told.contains(p));
     let victim = state
         .rules
         .iter_mut()

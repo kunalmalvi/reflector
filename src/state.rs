@@ -401,6 +401,11 @@ record!(
     last_write_call: i64,
     // The last call that could have changed something.
     last_unsafe_call: i64,
+    // The last call that may have changed files or services, which command it ran, and the last such
+    // call by any other command. Kept apart from `recent_calls`, which holds only a few.
+    last_change_call: i64,
+    last_change_hash: String,
+    other_change_call: i64,
     // The directory the session started in.
     home: String,
     // Rules the user removed in this project before: Reflector does not write them again.
@@ -988,7 +993,17 @@ impl Store {
 
     /// Whether there is or was such a session: the lock file stays when a session is cleared.
     pub fn session_known(&self, session_id: &str) -> bool {
-        self.session_exists(session_id) || suffixed(&self.session_path(session_id), ".flock").exists()
+        // A session that has started but saved nothing yet is named among the latest ones.
+        let latest = || {
+            let data = read_json_object(&self.latest_path()).unwrap_or_default();
+            let by_cwd = data.get("by_cwd").and_then(Value::as_object);
+            by_cwd
+                .into_iter()
+                .flat_map(Map::values)
+                .chain(data.get("any"))
+                .any(|entry| entry.get("session_id").and_then(Value::as_str) == Some(session_id))
+        };
+        self.session_exists(session_id) || suffixed(&self.session_path(session_id), ".flock").exists() || latest()
     }
 
     /// The session for reading only: an unreadable file looks like a new session.

@@ -106,7 +106,10 @@ const TAKES_TEXT: &[&str] = &["add", "save-rule", "revise", "validate", "record"
 fn not_understood(name: &str, flags: &Flags, args: &[String]) -> Option<Output> {
     let help_asked = |a: &String| a == "--help" || a == "-h";
     let prose = TAKES_TEXT.contains(&name);
-    if args.iter().any(help_asked) && (!prose || args.len() == 1) {
+    // Of a command that takes text: an id or a type, and then only the question.
+    let leading = usize::from(matches!(name, "save-rule" | "revise" | "record"));
+    let only_asks = args.len() <= leading + 1 && args.last().is_some_and(help_asked);
+    if args.iter().any(help_asked) && (!prose || only_asks) {
         return Some(Output::ok(help()));
     }
     if let Some(option) = args.iter().find(|a| !prose && a.len() > 1 && a.starts_with('-')) {
@@ -283,8 +286,13 @@ fn dispatch(mut cmd: Command) -> io::Result<Output> {
         ));
     };
     // A mistyped id must not look like success, nor start a session that no agent will ever read.
+    // In a folder with no session at all, such as where hooks have not run, an id is taken as given.
     let typed = cmd.flags.session.as_deref() == Some(session_id.as_str());
-    if typed && cmd.ctx.session_id.as_deref() != Some(session_id.as_str()) && !cmd.store.session_known(&session_id) {
+    let unknown = typed
+        && cmd.ctx.session_id.as_deref() != Some(session_id.as_str())
+        && !cmd.store.session_known(&session_id)
+        && (cmd.name == "clear" || cmd.store.resolve_session(None, &cwd, false).is_some());
+    if unknown {
         return Ok(Output::failed(format!(
             "No session \"{session_id}\". Nothing was changed. Leave --session out to use this project's latest one."
         )));

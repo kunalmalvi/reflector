@@ -473,6 +473,7 @@ fn import_to_memory(cmd: &Command) -> io::Result<Output> {
             memory_id: None,
             session_id: &session_id,
             reason: "import",
+            spoken: true,
         };
         let stored = matches!(remember_rule(cmd.store, &cwd, &rule, &cfg)?, Remembered::Created(_));
         tally.count(stored, text);

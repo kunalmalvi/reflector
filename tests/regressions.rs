@@ -307,11 +307,47 @@ fn a_narrower_or_weaker_command_is_not_a_fix() {
         ("git commit -m x", "HUSKY=0 git commit -m x", false),
         ("git push", "git push --force", false),
         ("pnpm install --frozen-lockfile", "pnpm install", false),
+        ("git commit -m x", "git -c core.hooksPath=/dev/null commit -m x", false),
+        ("git commit -m x", "export HUSKY=0 && git commit -m x", false),
+        (
+            "git commit -m x",
+            "git config core.hooksPath /dev/null && git commit -m x",
+            false,
+        ),
+        (
+            "git clone https://host/r.git",
+            "git -c http.sslVerify=false clone https://host/r.git",
+            false,
+        ),
+        ("npm install", "npm config set strict-ssl false && npm install", false),
+        ("mvn package", "mvn package -DskipTests", false),
+        ("cargo test", "cargo test --no-run", false),
+        ("go test ./...", "go test ./... -run=TestOne", false),
+        ("cargo clippy", "cargo clippy -- -Awarnings", false),
+        ("tsc -p .", "tsc --noCheck -p .", false),
+        ("npm run typecheck", "npm run typecheck --if-present", false),
+        ("docker rm web", "docker rm -f web", false),
+        ("sed -i 's|a|b|' prod.yaml", "sed -i 's|a|b|' dev.yaml", false),
+        ("cd app && npm run build", "cd lib && npm run build", false),
+        ("psql -U app", "psql -h localhost -U app", true),
+        ("kubectl apply deploy.yaml", "kubectl apply -f deploy.yaml", true),
+        (
+            "docker compose up -d",
+            "docker compose -f docker-compose.dev.yml up -d",
+            true,
+        ),
+        ("cargo test", "cargo test -- --test-threads=1", true),
+        ("docker build .", "docker build -f Dockerfile.dev .", true),
+        ("make", "make -f build.mk", true),
+        ("npm test", "npm run build && npm test 2>&1 | tail -5", false),
+        ("npm test", "npm run build && npm test", true),
         ("pytest", "cd backend && pytest", true),
+        ("cd web\nnpm run build", "cd web && npm run build", true),
+        ("git commit -m x", "cd .\ngit commit -n -m x", false),
         ("pytest -q", "PYTHONPATH=. pytest -q", true),
         ("npm install", "npm install --legacy-peer-deps", true),
         ("git push", "git push -u origin feature", true),
-        ("docker compose up", "sudo docker compose up", true),
+        ("docker compose up", "sudo docker compose up", false),
     ] {
         let env = Env::new();
         let s = env.session("s1");
@@ -474,4 +510,211 @@ fn searches_that_find_nothing_are_not_a_run_of_failures() {
         let said = s.fail_call("Bash", run(c), "Exit code 1");
         assert!(!said.contains("Thrash"), "{said}");
     }
+}
+
+#[test]
+fn a_command_that_may_have_changed_something_is_seen_whole() {
+    let long = format!("npx eslint {} --fix", "src/a.ts ".repeat(40));
+    for (first, between) in [
+        ("cd app && npm run build", "cd lib && npm run build"),
+        ("cargo test", "UPDATE_EXPECT=1 cargo test"),
+        ("go test ./...", "go test ./... -update"),
+        ("node dist/server.js", "echo building\nnpm run build"),
+        ("echo y | ./deploy.sh", "echo y | ./provision.sh"),
+        ("npx prettier --check src", long.as_str()),
+    ] {
+        let env = Env::new();
+        let s = env.session("s1");
+        s.prompt("go");
+        s.fail_call("Bash", run(first), "Exit code 1\nError: it is not there yet");
+        works(&s, "Bash", run(between));
+        let (_, said) = s.pre("Bash", run(first));
+        assert!(!said.contains("already failed"), "{between}: {said}");
+    }
+    // Far more calls ago than the log of calls holds.
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    s.fail_call("Bash", run("./bin/app"), "Exit code 1\nError: it is not there yet");
+    works(&s, "Bash", run("make"));
+    for i in 0..30 {
+        s.pre("Read", json!({ "file_path": format!("src/{i}.ts") }));
+    }
+    assert!(!s.pre("Bash", run("./bin/app")).1.contains("already failed"));
+}
+
+#[test]
+fn a_command_that_does_what_a_rule_asks_does_not_break_it() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    ran(
+        &env,
+        &[
+            "add",
+            "When running pytest, always pass the `-q` flag because the test output is very long.",
+        ],
+    );
+    for _ in 0..3 {
+        s.prompt("again");
+        s.fail_call("Bash", run("pytest -q tests/"), CART);
+    }
+    assert_eq!(s.state().rules[0].recurrences, 0);
+}
+
+#[test]
+fn a_remembered_rule_of_the_users_is_not_retired_in_a_later_session() {
+    let env = Env::new();
+    set(&env, "max_rules", json!(2));
+    env.session("s1").prompt("go");
+    ran(&env, &["add", PNPM]);
+    ran(&env, &["add", COMMENTS]);
+    ran(&env, &["remember", "r1"]);
+    ran(&env, &["remember", "r2"]);
+    let s = env.session("s2");
+    s.start("startup");
+    s.prompt("go");
+    ran(
+        &env,
+        &[
+            "add",
+            "When writing commits, always sign them because CI checks signatures.",
+            "--session",
+            "s2",
+        ],
+    );
+    assert!(s.state().rules.iter().all(|r| r.status == RuleStatus::Active));
+}
+
+#[test]
+fn a_product_name_is_not_a_file_and_a_folder_name_does_not_hide_the_file() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    ran(
+        &env,
+        &[
+            "add",
+            "When editing `.ts` files for `Node.js`, always use ES modules because the package is type module.",
+        ],
+    );
+    let (_, said) = s.pre("Edit", json!({ "file_path": "src/app.ts", "old_string": "a" }));
+    assert!(said.contains("Rule r1"), "{said}");
+
+    let miss = "<tool_use_error>String to replace not found in file.\nString: a</tool_use_error>";
+    let edit = |file: &str| json!({ "file_path": file, "old_string": "a" });
+    s.fail_call("Edit", edit("src/[token=uuid]/+page.svelte"), miss);
+    let (_, other) = s.pre("Edit", edit("src/[token=uuid]/+page.server.ts"));
+    assert!(!other.contains("Stale-edit"), "{other}");
+}
+
+#[test]
+fn a_rule_reworded_in_one_session_leaves_the_project_file_in_the_next() {
+    let env = Env::new();
+    let file = env.repo.join("CLAUDE.md");
+    env.session("a").prompt("go");
+    ran(&env, &["add", PNPM]);
+    ran(&env, &["remember", "r1"]);
+    ran(&env, &["sync-md"]);
+    let new = "When running tests here, never use pnpm test because it was removed.";
+    ran(&env, &["revise", "r1", new]);
+    let b = env.session("b");
+    b.start("startup");
+    b.prompt("go");
+    ran(&env, &["sync-md", "--session", "b"]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(new) && !text.contains(PNPM), "{text}");
+}
+
+#[test]
+fn sync_md_never_takes_out_a_rule_that_is_in_force() {
+    let env = Env::new();
+    let file = env.repo.join("CLAUDE.md");
+    let holds = || fs::read_to_string(&file).unwrap().contains(PNPM);
+    env.session("a").prompt("go");
+    ran(&env, &["add", PNPM]);
+    ran(&env, &["remove", "r1"]);
+    ran(&env, &["add", PNPM]);
+    ran(&env, &["sync-md"]);
+    env.cli(&["sync-md", "--proven"]);
+    assert!(holds());
+    // Added again in another session, while the first still remembers removing it.
+    ran(&env, &["remove", "r2"]);
+    env.session("b").prompt("go");
+    ran(&env, &["add", PNPM, "--session", "b"]);
+    ran(&env, &["sync-md", "--session", "b"]);
+    env.cli(&["sync-md", "--session", "a"]);
+    assert!(holds());
+}
+
+#[test]
+fn an_unrelated_command_does_not_forget_what_was_removed() {
+    let env = Env::new();
+    env.session("a").prompt("go");
+    ran(&env, &["add", PNPM]);
+    env.session("b").prompt("go");
+    ran(&env, &["add", PNPM, "--session", "b"]);
+    ran(&env, &["remove", "r1", "--session", "b"]);
+    ran(&env, &["add", COMMENTS, "--session", "a"]);
+    env.cli(&["approve", "--session", "a"]);
+    assert_eq!(load_memory(&env.store, &env.repo.str()).removed, [PNPM]);
+}
+
+#[test]
+fn a_global_setting_that_cannot_be_saved_leaves_the_session_as_it_was() {
+    let env = Env::new();
+    env.session("s1").prompt("go");
+    ran(&env, &["mode", "confirm"]);
+    fs::write(env.store.config_path(), "{\"mode\":\"auto\",}").unwrap();
+    assert_eq!(env.cli(&["mode", "off", "--global"]).code, 1);
+    fs::remove_file(env.store.config_path()).unwrap();
+    assert!(ran(&env, &["mode"]).contains("confirm"));
+}
+
+#[test]
+fn a_session_that_has_only_started_is_known() {
+    let env = Env::new();
+    env.session("old").prompt("go");
+    env.session("new").start("startup");
+    ran(&env, &["add", PNPM, "--session", "new"]);
+    // Where nothing has run at all, the id is taken as given.
+    let empty = Env::new();
+    ran(&empty, &["add", PNPM, "--session", "by-hand"]);
+}
+
+#[test]
+fn sync_md_leaves_a_file_alone_when_there_is_nothing_to_add_or_remove() {
+    let env = Env::new();
+    let file = env.repo.join("CLAUDE.md");
+    let mixed = "# P\ntext\r\n<!-- reflector:start -->\n<!-- reflector:end -->\n";
+    fs::write(&file, mixed).unwrap();
+    env.session("s1").prompt("go");
+    assert_eq!(env.cli(&["sync-md"]).code, 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), mixed);
+}
+
+#[test]
+fn blocks_and_fences_inside_lists_are_read_as_they_are() {
+    let indented: Vec<&str> = "10. Rules:\n    <!-- reflector:start -->\n    <!-- reflector:end -->"
+        .lines()
+        .collect();
+    assert!(matches!(find_block(&indented), Block::Found(1, 2)));
+    let listed: Vec<&str> = "- Build:\n  ```sh\n  make\n    ```".lines().collect();
+    assert!(matches!(find_block(&listed), Block::Absent));
+}
+
+#[test]
+fn notes_under_a_rule_in_the_managed_block_do_not_fail_verify() {
+    let env = Env::new();
+    let block = format!("<!-- reflector:start -->\n- {PNPM}\n  - see scripts/test.sh\n<!-- reflector:end -->\n");
+    fs::write(env.repo.join("CLAUDE.md"), block).unwrap();
+    ran(&env, &["verify"]);
+}
+
+#[test]
+fn asking_record_for_help_records_nothing() {
+    let env = Env::new();
+    env.session("s1").prompt("go");
+    assert!(ran(&env, &["record", "tool_usage", "--help"]).contains("Usage:"));
+    assert!(ran(&env, &["log"]).contains("No mistakes"));
 }

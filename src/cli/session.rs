@@ -9,11 +9,13 @@ use super::{help, mistake_type_list, report, to_int, Command, Output};
 use crate::detect::Detection;
 use crate::engine::messages::build_rule_request;
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, record_mistake, revise_rule, rule_index, set_rule_status, stopped_mistake,
-    Event, RuleSource, Saved,
+    active_rules, add_rule, dismiss_pattern, record_mistake, revise_rule, rule_index, set_rule_status, spoken,
+    stopped_mistake, Event, RuleSource, Saved,
 };
 use crate::json::Field;
-use crate::memory::{forget_rule, note_removed, remember_rule, try_load_memory, update_memory, Remember, Remembered};
+use crate::memory::{
+    forget_rule, note_removed, note_replaced, remember_rule, try_load_memory, update_memory, Remember, Remembered,
+};
 use crate::packs;
 use crate::rules::{live, validate_rule};
 use crate::state::{Config, MemoryMode, MistakeType, Mode, RuleStatus, Source, State};
@@ -149,19 +151,28 @@ fn sync_markdown(cmd: &Command, state: &State) -> io::Result<Output> {
         .collect();
     let memory = try_load_memory(cmd.store, &memory_cwd(cmd, state))?;
     if cmd.flags.memory {
-        rules.extend(memory.rules.into_iter().map(|k| k.text));
+        rules.extend(memory.rules.iter().map(|k| k.text.clone()));
     }
-    // What was reworded, removed or rejected, now or in an earlier session, leaves the file too.
+    // What was reworded or removed, now or in an earlier session, leaves the file too. Project
+    // memory notes removals, and takes a note back when the rule is wanted again; without it, only
+    // this session knows.
+    let remembers = cmd.store.load_config().memory != MemoryMode::Off;
     let dropped = state
         .rules
         .iter()
-        .filter(|r| matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
+        .filter(|r| !remembers && matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
+    // Whatever is in force stays, whichever rules this call was asked to write.
+    let in_force: Vec<String> = active_rules(state)
+        .map(|r| redact(&r.text))
+        .chain(memory.rules.iter().map(|k| k.text.clone()))
+        .collect();
     let superseded: Vec<String> = state
         .rules
         .iter()
         .flat_map(|r| r.history.iter().map(|h| h.text.clone()))
         .chain(dropped.map(|r| r.text.clone()))
         .chain(memory.removed)
+        .filter(|text| !in_force.contains(&redact(text)))
         .collect();
     let request = SyncRequest {
         cwd: &cwd,
@@ -253,6 +264,7 @@ fn saved(result: Result<Saved, Vec<String>>, verb: &str) -> Output {
 fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
     let first = cmd.arg(0).to_owned();
     let rest = cmd.args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
+    let before: Vec<String> = active_rules(state).map(|r| redact(&r.text)).collect();
     let output = match cmd.name.as_str() {
         "add" => {
             let text = cmd.args.join(" ");
@@ -346,24 +358,25 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         }
         _ => threshold(cmd, state, cfg)?,
     };
-    if matches!(cmd.name.as_str(), "add" | "revise" | "approve" | "import" | "pack") {
-        wanted_again(cmd, state)?;
-    }
+    wanted_again(cmd, state, &before)?;
     Ok(output)
 }
 
 /// A rule the user puts back takes back its earlier removal, or a later `sync-md` would still take
-/// it out of the project's files.
-fn wanted_again(cmd: &Command, state: &State) -> io::Result<()> {
+/// it out of the project's files. Only what this command put in force counts.
+fn wanted_again(cmd: &Command, state: &State, before: &[String]) -> io::Result<()> {
+    let added: Vec<String> = active_rules(state)
+        .map(|r| redact(&r.text))
+        .filter(|text| !before.contains(text))
+        .collect();
+    if added.is_empty() {
+        return Ok(());
+    }
     let cwd = memory_cwd(cmd, state);
-    let active: Vec<String> = active_rules(state).map(|r| redact(&r.text)).collect();
-    if try_load_memory(cmd.store, &cwd)?
-        .removed
-        .iter()
-        .any(|gone| active.contains(gone))
-    {
+    let noted = try_load_memory(cmd.store, &cwd)?.removed;
+    if noted.iter().any(|gone| added.contains(gone)) {
         update_memory(cmd.store, &cwd, |data| {
-            data.removed.retain(|gone| !active.contains(gone))
+            data.removed.retain(|gone| !added.contains(gone))
         })?;
     }
     Ok(())
@@ -427,12 +440,15 @@ fn reword_kept(cmd: &Command, state: &mut State, id: &str) -> io::Result<String>
     };
     let text = redact(&state.rules[i].text);
     let found = update_memory(cmd.store, &memory_cwd(cmd, state), |data| {
-        let rule = data.rules.iter_mut().find(|x| x.id == kept);
-        rule.map(|x| {
-            x.text = text;
-            x.strikes = 0;
-            x.updated_at = now_iso();
-        })
+        let rule = data.rules.iter_mut().find(|x| x.id == kept)?;
+        let replaced = std::mem::replace(&mut rule.text, text);
+        rule.strikes = 0;
+        rule.updated_at = now_iso();
+        let new = rule.text.clone();
+        if replaced != new {
+            note_replaced(&mut data.removed, replaced, &new);
+        }
+        Some(())
     })?;
     if found.is_none() {
         return Ok(String::new());
@@ -524,6 +540,7 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
         memory_id: None,
         session_id: &state.session_id,
         reason: "manual",
+        spoken: spoken(rule),
     };
     let kept = match remember_rule(cmd.store, &cwd, &candidate, &cfg)? {
         Remembered::Created(k) | Remembered::Kept(k) => k,
@@ -603,8 +620,9 @@ fn mode(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> {
         return Ok(Output::usage(format!("Mode must be one of: {}", all.join(", "))));
     };
     if cmd.flags.global {
-        state.settings.mode = None;
+        // First the file: if it cannot be changed, the session keeps its own setting.
         cmd.store.save_config(vec![("mode", mode.encode())])?;
+        state.settings.mode = None;
         return Ok(Output::ok(format!(
             "Mode set to {mode} (global default; current session overrides cleared)."
         )));
@@ -626,8 +644,8 @@ fn threshold(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Outpu
         return Ok(Output::usage("Threshold must be an integer from 2 to 20."));
     };
     if cmd.flags.global {
-        state.settings.threshold = None;
         cmd.store.save_config(vec![("threshold", json!(n))])?;
+        state.settings.threshold = None;
         return Ok(Output::ok(format!(
             "Threshold set to {n} (global default; current session overrides cleared)."
         )));

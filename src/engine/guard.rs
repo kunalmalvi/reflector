@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use super::messages::same_program;
 use super::normalize_file_key;
-use crate::detect::{call_targets, changes_directory, only_looks, own_status, CallTargets, WRAPPERS};
+use crate::detect::{
+    call_targets, changes_directory, only_looks, own_status, shell_commands, CallTargets, Joint, WRAPPERS,
+};
 use crate::state::{Attempt, Call, Config, Fix, OpenFailure, Pattern, PatternStatus, Preflight, State};
 use crate::text::{plural, truncate};
 
@@ -93,22 +95,15 @@ pub fn stale_edit_guard(state: &mut State, tool: &str, input: &Value, cfg: &Conf
     None
 }
 
-/// Whether `fix` ran what had failed: not a narrower thing that happens to pass, another command of
-/// the same program, or the same one told to check less.
+/// Whether `fix` ran what had failed: not a narrower thing that happens to pass, another command,
+/// or the same one told to check or protect less.
 pub fn is_real_fix(pattern: &Pattern, fix: &Fix) -> bool {
     // The same command with nothing done in between: it is flaky, and nothing fixed it.
     let flaky = !fix.failed_command.is_empty()
         && fix.failed_command == fix.worked_command
         && (fix.clean || fix.between.is_empty());
     // A tool that is not a shell has no command; `same_target` has seen to it being the same file.
-    !fix.masked
-        && !flaky
-        && (fix.failed_command.is_empty()
-            || reruns(
-                &fix.failed_command,
-                &fix.worked_command,
-                pattern.subtype == "missing_command",
-            ))
+    !fix.masked && !flaky && (fix.failed_command.is_empty() || reruns(pattern, fix))
 }
 
 /// The latest fix worth telling.
@@ -117,274 +112,249 @@ pub fn last_fix(pattern: &Pattern) -> Option<&Fix> {
 }
 
 /// A command of a line, taken apart.
-struct Step<'a> {
-    env: Vec<&'a str>,
-    /// The program and its arguments, without wrappers such as `sudo` and without redirections.
-    words: Vec<&'a str>,
+struct Step {
+    env: Vec<String>,
+    /// The program and its arguments, without wrappers such as `time` and without redirections.
+    words: Vec<String>,
+    /// Run as another user.
+    raised: bool,
 }
 
-/// The commands of a line that do its work: `cd` and other setup left out.
-fn steps(line: &str) -> Vec<Step<'_>> {
-    let setup = |word: &str| {
+impl Step {
+    fn program(&self) -> &str {
+        let first = self.words.first().map_or("", String::as_str);
+        first.rsplit(['/', '\\']).next().unwrap_or(first)
+    }
+
+    /// `cd` and the like, which say where and with what the next command runs.
+    fn is_setup(&self) -> bool {
         matches!(
-            word,
-            "cd" | "pushd" | "popd" | "export" | "source" | "." | "set" | "unset"
+            self.words.first().map(String::as_str),
+            Some("cd" | "pushd" | "popd" | "export" | "source" | "." | "set" | "unset")
         )
-    };
-    let all: Vec<Step> = re!(r"&&|;|\n")
-        .split(line)
-        .into_iter()
-        .map(|segment| {
-            // Only what runs first in a pipeline is what was being done.
-            let mut words = segment.split('|').next().unwrap_or("").split_whitespace().peekable();
-            let mut env = Vec::new();
-            let mut kept = Vec::new();
-            while let Some(word) = words.next() {
-                if kept.is_empty() {
-                    if re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(word) {
-                        env.push(word);
-                        continue;
-                    }
-                    if WRAPPERS.contains(&word) {
-                        while words
-                            .next_if(|w| w.starts_with('-') || re!(r"^\d+[smh]?$").is_match(w))
-                            .is_some()
-                        {}
-                        continue;
-                    }
-                }
-                if re!(r"^[0-9&]*[<>]").is_match(word) {
-                    // `> log` names its file in the next word.
-                    if word.ends_with(['<', '>']) {
-                        words.next();
-                    }
-                    continue;
-                }
-                kept.push(word);
-            }
-            Step { env, words: kept }
-        })
-        .filter(|step| !step.words.is_empty())
-        .collect();
-    let working = all.iter().any(|s| !setup(s.words[0]));
-    all.into_iter().filter(|s| !working || !setup(s.words[0])).collect()
+    }
 }
 
-/// Whether every command of `failed` was run again by `worked`.
-fn reruns(failed: &str, worked: &str, missing: bool) -> bool {
-    let (wanted, run) = (steps(failed), steps(worked));
-    !wanted.is_empty() && wanted.iter().all(|f| run.iter().any(|w| same_step(f, w, missing)))
-}
-
-/// Ways of running a program that do not change what it is asked to do.
-const RUNNERS: &[&[&str]] = &[
-    &["npx"],
-    &["npm", "exec"],
-    &["pnpm", "exec"],
-    &["pnpm", "dlx"],
-    &["yarn"],
-    &["yarn", "dlx"],
-    &["bunx"],
-    &["poetry", "run"],
-    &["uv", "run"],
-    &["pipenv", "run"],
-    &["hatch", "run"],
-    &["pdm", "run"],
-    &["bundle", "exec"],
-    &["python", "-m"],
-    &["python3", "-m"],
-    &["py", "-m"],
+/// Programs a pipeline may end in that only cut down what was printed.
+const FILTERS: &[&str] = &[
+    "tail", "head", "grep", "tee", "cat", "less", "more", "wc", "sed", "awk", "sort", "uniq",
 ];
 
-fn program(word: &str) -> &str {
-    word.rsplit(['/', '\\']).next().unwrap_or(word)
+/// The commands of a line that do something, with what only shapes the output left out. `None` if
+/// the line cannot be read, or was cut short when stored.
+fn steps(line: &str) -> Option<Vec<Step>> {
+    if line.ends_with('…') {
+        return None;
+    }
+    let mut steps = Vec::new();
+    for (joint, words) in shell_commands(line)? {
+        // What follows `||` runs only if this failed.
+        if joint == Joint::Or {
+            break;
+        }
+        let mut words = words.into_iter().peekable();
+        let mut step = Step {
+            env: Vec::new(),
+            words: Vec::new(),
+            raised: false,
+        };
+        while let Some(word) = words.next() {
+            if step.words.is_empty() {
+                if re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(&word) {
+                    step.env.push(word);
+                    continue;
+                }
+                step.raised |= matches!(word.as_str(), "sudo" | "doas");
+                if WRAPPERS.contains(&word.as_str()) || word == "doas" {
+                    while words
+                        .next_if(|w| w.starts_with('-') || re!(r"^\d+[smh]?$").is_match(w))
+                        .is_some()
+                    {}
+                    continue;
+                }
+            }
+            if re!(r"^[0-9&]*[<>]").is_match(&word) {
+                // `> log` names its file in the next word.
+                if word.ends_with(['<', '>']) {
+                    words.next();
+                }
+                continue;
+            }
+            step.words.push(word);
+        }
+        let filter = joint == Joint::Pipe && FILTERS.contains(&step.program());
+        if !(filter || step.words.is_empty() && step.env.is_empty()) {
+            steps.push(step);
+        }
+    }
+    Some(steps)
 }
 
-/// `words` without the runner in front of the program `wanted`.
-fn without_runner<'a, 'b>(words: &'b [&'a str], wanted: &str) -> &'b [&'a str] {
-    RUNNERS
-        .iter()
-        .find(|r| words.len() > r.len() && words.starts_with(r) && program(words[r.len()]) == wanted)
-        .map_or(words, |r| &words[r.len()..])
+/// Words that switch off a check or a protection. Nothing with one of them in it is offered as a fix.
+fn lowers_guard(word: &str) -> bool {
+    re!(r"(?i)ssl|tls|verif|husky|skip|insecure|ignore|force|unsafe|disable|no-?check|trusted-host|certificate|hookspath|allow")
+        .is_match(word)
 }
 
+/// A variable that may be added to a command. `make ENV=ci` is one too.
+fn harmless_setting(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| !lowers_guard(name))
+}
+
+/// What a command may need done before it can work.
+const PREREQUISITES: &[&[&str]] = &[
+    &["npm", "install"],
+    &["npm", "ci"],
+    &["npm", "run", "build"],
+    &["pnpm", "install"],
+    &["pnpm", "build"],
+    &["pnpm", "run", "build"],
+    &["yarn", "install"],
+    &["yarn", "build"],
+    &["bun", "install"],
+    &["pip", "install", "-r"],
+    &["pip3", "install", "-r"],
+    &["uv", "sync"],
+    &["poetry", "install"],
+    &["bundle", "install"],
+    &["composer", "install"],
+    &["go", "mod", "download"],
+    &["go", "build"],
+    &["cargo", "build"],
+    &["mkdir"],
+    &["docker", "compose", "up"],
+    &["docker-compose", "up"],
+];
+
+fn prerequisite(step: &Step) -> bool {
+    // A make target can be anything, so only the usual ways of preparing count.
+    let prepares = match step.words.split_first() {
+        Some((make, targets)) if make == "make" => targets
+            .iter()
+            .all(|t| matches!(t.as_str(), "build" | "deps" | "setup" | "install" | "generate")),
+        _ => PREREQUISITES
+            .iter()
+            .any(|p| step.words.len() >= p.len() && step.words.iter().zip(*p).all(|(a, b)| a == b)),
+    };
+    prepares && !step.raised && !step.env.iter().chain(&step.words).any(|w| lowers_guard(w))
+}
+
+/// The number of words that belong to a flag that may be added to `program` when running a command
+/// again: flags that say where to look or how long to wait. `None` for any other flag.
+fn addable(program: &str, flag: &str) -> Option<usize> {
+    let (name, given) = flag.split_once('=').map_or((flag, false), |(name, _)| (name, true));
+    let values = match (program, name) {
+        (_, "-v" | "--verbose" | "--no-cache" | "--no-color" | "--no-pager" | "--no-daemon" | "--")
+        | (_, "--legacy-peer-deps" | "--prefer-offline" | "--offline")
+        | ("pip" | "pip3", "--user")
+        | ("mkdir", "-p" | "--parents")
+        | ("cp", "-r" | "-R" | "--recursive") => 0,
+        (_, "--prefix" | "--cwd" | "--rootdir" | "--config" | "--workdir" | "--env-file" | "--directory")
+        | (_, "--color" | "--timeout" | "--testTimeout" | "--test-threads")
+        | ("git" | "make", "-C")
+        | ("make" | "docker-compose" | "kubectl", "-f")
+        | ("docker-compose", "--file")
+        | ("kubectl", "-n" | "--namespace" | "--context")
+        | ("psql", "-h" | "-p" | "-U" | "-d")
+        | ("mysql", "-h" | "-P" | "-u") => 1,
+        ("git", "-u" | "--set-upstream") => 2,
+        _ => return None,
+    };
+    Some(if given { 0 } else { values })
+}
+
+/// `-f` names a file to these; elsewhere in Docker it means "by force".
+fn docker_file(step: &Step, flag: &str) -> bool {
+    step.program() == "docker"
+        && matches!(step.words.get(1).map(String::as_str), Some("build" | "compose"))
+        && matches!(flag, "-f" | "--file")
+}
+
+/// Whether `worked` asks of the program what `failed` asked, with at most harmless additions.
 fn same_step(failed: &Step, worked: &Step, missing: bool) -> bool {
-    let (wanted, run) = (&failed.words, &worked.words);
-    let (old, new) = (program(wanted[0]), program(run[0]));
+    let (old, new) = (failed.program(), worked.program());
     if old != new && !(missing && same_program(old, new)) {
         return false;
     }
-    let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
-    let added = |w: &&str| is_flag(w) && !wanted.contains(w);
-    let removed = |w: &&str| is_flag(w) && !run.contains(w);
-    if run[1..].iter().filter(|w| added(w)).any(|w| checks_less(new, w))
-        || wanted[1..].iter().any(|w| removed(w) && demands_more(w))
+    if worked.raised && !failed.raised
+        || failed.env.iter().any(|v| !worked.env.contains(v))
+        || worked
+            .env
+            .iter()
+            .any(|v| !failed.env.contains(v) && !harmless_setting(v))
     {
         return false;
     }
-    let skips = |v: &&str| {
-        re!(r"^(SKIP\w*|HUSKY\w*|NODE_TLS_REJECT_UNAUTHORIZED|PYTHONHTTPSVERIFY|GIT_SSL_NO_VERIFY)=").is_match(v)
+    // Every word of the failed command again and in order; whatever else is there must be harmless.
+    let mut wanted = failed.words.iter().skip(1).peekable();
+    let mut run = worked.words.iter().skip(1).peekable();
+    while let Some(word) = run.next() {
+        if wanted.next_if(|w| *w == word).is_some() {
+            continue;
+        }
+        if word.starts_with('-') {
+            let Some(values) = addable(old, word).or_else(|| docker_file(failed, word).then_some(1)) else {
+                return false;
+            };
+            for _ in 0..values {
+                if run
+                    .next_if(|v| wanted.peek() != Some(v) && !v.starts_with('-') && !lowers_guard(v))
+                    .is_none()
+                {
+                    break;
+                }
+            }
+        } else if !harmless_setting(word) {
+            return false;
+        }
+    }
+    wanted.next().is_none()
+}
+
+fn reruns(pattern: &Pattern, fix: &Fix) -> bool {
+    let (Some(failed), Some(worked)) = (steps(&fix.failed_command), steps(&fix.worked_command)) else {
+        return false;
     };
-    if worked.env.iter().any(|v| !failed.env.contains(v) && skips(v)) {
+    let (setup, work): (Vec<&Step>, Vec<&Step>) = failed.iter().partition(|s| s.is_setup());
+    let (new_setup, new_work): (Vec<&Step>, Vec<&Step>) = worked.iter().partition(|s| s.is_setup());
+    let same = |a: &Step, b: &Step| a.words == b.words && a.env == b.env;
+    // Another folder is another target, unless the folder was what was wrong.
+    if pattern.subtype != "wrong_path" && !setup.iter().all(|s| new_setup.iter().any(|n| same(s, n))) {
         return false;
     }
-    // What the command was asked to work on must be what it was asked before.
-    let targets = |words: &[&str], other: &[&str]| {
-        let mut kept = Vec::new();
-        let mut values = 0;
-        for w in &words[1..] {
-            if is_flag(w) {
-                values = if other.contains(w) { 0 } else { takes(old, w) };
-            } else if values > 0 {
-                values -= 1;
-            } else if !re!(r"^[A-Za-z_][A-Za-z0-9_]*=").is_match(w) || other.contains(w) {
-                kept.push((*w).to_owned());
-            }
-        }
-        kept
+    let added_setup = new_setup.iter().filter(|n| !setup.iter().any(|s| same(s, n)));
+    let safe_setup = |s: &Step| match s.words.first().map(String::as_str) {
+        Some("export") => s.words[1..].iter().all(|w| harmless_setting(w)),
+        Some("set" | "unset") => false,
+        _ => true,
     };
-    targets(wanted, run) == targets(run, wanted)
+    let missing = pattern.subtype == "missing_command";
+    !work.is_empty()
+        && added_setup.into_iter().all(|s| safe_setup(s))
+        && work.iter().all(|f| new_work.iter().any(|w| same_step(f, w, missing)))
+        && new_work
+            .iter()
+            .all(|w| prerequisite(w) || work.iter().any(|f| same_step(f, w, missing)))
 }
 
-/// How many words after an added flag belong to it, for flags that say where or how to run.
-fn takes(program: &str, flag: &str) -> usize {
-    match flag {
-        "-u" | "--set-upstream" if program == "git" => 2,
-        "--prefix" | "-C" | "--cwd" | "--rootdir" | "-c" | "--config" | "--workdir" | "--env-file" | "--project" => 1,
-        _ => 0,
+/// Notes that the call about to run may change files or services.
+pub(crate) fn note_change(state: &mut State, input_hash: &str) {
+    if state.last_change_hash != input_hash {
+        state.other_change_call = state.last_change_call;
+        input_hash.clone_into(&mut state.last_change_hash);
     }
+    state.last_change_call = state.clock.tool_calls;
 }
 
-/// Whether a flag makes a command check or protect less, so that passing says nothing.
-fn checks_less(program: &str, flag: &str) -> bool {
-    const EXACT: &[&str] = &[
-        "-f",
-        "-k",
-        "-h",
-        "-V",
-        "--help",
-        "--version",
-        "--dry-run",
-        "--collect-only",
-        "--co",
-        "--lf",
-        "--last-failed",
-        "--exit-zero",
-        "--passWithNoTests",
-        "--insecure",
-        "--privileged",
-        "--break-system-packages",
-    ];
-    const STARTS: &[&str] = &[
-        "--force",
-        "--skip",
-        "--ignore",
-        "--no-verify",
-        "--no-check",
-        "--no-lint",
-        "--no-type",
-        "--no-strict",
-        "--no-test",
-        "--no-error",
-        "--no-sandbox",
-        "--no-deps",
-        "--only",
-        "--filter",
-        "--grep",
-        "--deselect",
-        "--exclude",
-        "--test",
-        "--maxfail",
-        "--allow-failure",
-        "--trusted-host",
-    ];
-    // Among other letters, as in `-rf`.
-    let has = |letter: char| !flag.starts_with("--") && flag.contains(letter);
-    EXACT.contains(&flag)
-        || STARTS.iter().any(|s| flag.starts_with(s))
-        || matches!(program, "rm" | "cp" | "mv" | "ln" | "git" | "docker" | "kubectl") && has('f')
-        || program == "git" && has('n')
-        || program == "curl" && has('k')
-}
-
-/// Whether leaving a flag out makes a command accept more.
-fn demands_more(flag: &str) -> bool {
-    const STARTS: &[&str] = &[
-        "--strict",
-        "--frozen",
-        "--locked",
-        "--check",
-        "--immutable",
-        "--max-warnings",
-        "--fail",
-        "--error-on",
-        "-W",
-    ];
-    STARTS.iter().any(|s| flag.starts_with(s))
-}
-
-/// Runners that read the code and report on it.
-const CHECKERS: &[&[&str]] = &[
-    &["pytest"],
-    &["jest"],
-    &["vitest"],
-    &["mocha"],
-    &["rspec"],
-    &["mypy"],
-    &["pyright"],
-    &["flake8"],
-    &["pylint"],
-    &["eslint"],
-    &["ruff", "check"],
-    &["cargo", "test"],
-    &["cargo", "check"],
-    &["cargo", "clippy"],
-    &["go", "test"],
-    &["go", "vet"],
-    &["npm", "test"],
-    &["pnpm", "test"],
-    &["yarn", "test"],
-];
-
-/// Whether a line only runs checks. Told to fix, write or update, a checker changes things.
-fn only_checks(command: &str) -> bool {
-    let run = steps(command);
-    !run.is_empty()
-        && run.iter().all(|step| {
-            let checks = CHECKERS.iter().any(|checker| {
-                let words = without_runner(&step.words, checker[0]);
-                words.len() >= checker.len()
-                    && program(words[0]) == checker[0]
-                    && words[1..checker.len()] == checker[1..]
-            });
-            checks
-                && !step.words.iter().any(|w| {
-                    matches!(*w, "-u" | "-w" | "--write" | "--apply" | "--in-place")
-                        || ["--fix", "--update", "--snapshot-update"]
-                            .iter()
-                            .any(|f| w.starts_with(f))
-                })
-        })
-}
-
-/// Whether anything that could matter has happened since call number `call`: a file written, or a
-/// command that does more than look. Running the same command again, from another folder or with
-/// its output cut down, changes nothing by itself.
+/// Whether anything that could matter has happened since call number `call`. Running `input_hash`
+/// again changes nothing by itself.
 pub(crate) fn changed_since(state: &State, call: i64, input_hash: &str) -> bool {
-    let own = state.recent_calls.iter().rev().find(|c| c.input_hash == input_hash);
-    let own = own.map_or_else(Vec::new, |c| steps(&c.command));
-    let again = |command: &str| {
-        let run = steps(command);
-        !run.is_empty() && run.iter().all(|s| own.iter().any(|o| o.words == s.words))
+    let other = if state.last_change_hash == input_hash {
+        state.other_change_call
+    } else {
+        state.last_change_call
     };
-    state.last_write_call > call
-        || state.recent_calls.iter().any(|c| {
-            c.call > call
-                && c.input_hash != input_hash
-                && !only_looks(&c.tool, &c.command)
-                && !only_checks(&c.command)
-                && !again(&c.command)
-        })
+    state.last_write_call > call || other > call
 }
 
 /// Has this exact call already failed, with nothing changed since?
