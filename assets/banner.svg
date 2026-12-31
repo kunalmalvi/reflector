@@ -1,52 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="Reflector: self-learning guardrails for AI coding agents">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0B0D17"/>
-      <stop offset="100%" stop-color="#151330"/>
-    </linearGradient>
-    <linearGradient id="mark" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#8B5CF6"/>
-    </linearGradient>
-  </defs>
-  <rect x="0.5" y="0.5" width="1279" height="359" rx="20" fill="url(#bg)" stroke="#2A2F4C"/>
-
-  <g transform="translate(72 64) scale(0.15625)">
-    <rect width="512" height="512" rx="112" fill="url(#mark)"/>
-    <g fill="#fff">
-      <circle cx="180" cy="180" r="44"/>
-      <circle cx="332" cy="180" r="44"/>
-      <circle cx="180" cy="332" r="44"/>
-      <circle cx="332" cy="332" r="44"/>
-    </g>
-    <g stroke="#fff" stroke-width="24" fill="none" stroke-linecap="round">
-      <path d="M180 180 L256 256 L332 180"/>
-      <path d="M180 332 L256 256 L332 332"/>
-    </g>
-  </g>
-
-  <g font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
-    <text x="176" y="119" font-size="54" font-weight="650" letter-spacing="-0.5" fill="#F5F6FF">Reflector</text>
-    <text x="72" y="194" font-size="30" fill="#C9CCE8">Self-learning guardrails for AI coding agents.</text>
-
-    <line x1="72" y1="232" x2="1208" y2="232" stroke="#2A2F4C"/>
-
-    <g font-size="21">
-      <text x="72" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">OBSERVE</text>
-      <text x="72" y="305" fill="#E4E6F7">Failed calls and your corrections</text>
-
-      <text x="480" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">LEARN</text>
-      <text x="480" y="305" fill="#E4E6F7">A validated rule, once proven</text>
-
-      <text x="868" y="274" fill="#8B8FF8" font-weight="600" letter-spacing="2" font-size="15">PREVENT</text>
-      <text x="868" y="305" fill="#E4E6F7">A reminder before the next time</text>
-    </g>
-
-    <g stroke="#4B4F7A" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M428 285 l10 9 l-10 9"/>
-      <path d="M818 285 l10 9 l-10 9"/>
-    </g>
-
-    <text x="1208" y="119" text-anchor="end" font-size="17" fill="#8E93B8">24 harnesses  ·  runs locally  ·  no API key  ·  MIT</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Reflector. Correct your coding agent once, and every agent on the project remembers. 24 harnesses, runs locally, no API key.">
+<style>.flow{stroke-dasharray:10 210;animation:flow 3.2s linear infinite}@keyframes flow{from{stroke-dashoffset:220}to{stroke-dashoffset:0}}.ring{transform-origin:985px 200px;animation:ring 3.2s ease-out infinite}@keyframes ring{0%{transform:scale(1);opacity:.7}70%,100%{transform:scale(1.5);opacity:0}}@media (prefers-reduced-motion:reduce){.flow,.ring{animation:none;opacity:0}}</style>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B0D17"/><stop offset="1" stop-color="#151330"/></linearGradient>
+<linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366F1"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+</defs>
+<rect width="1200" height="400" rx="20" fill="url(#bg)"/>
+<g stroke="#1B1F3A" stroke-width="1" opacity=".55"><path d="M40 0V400"/><path d="M80 0V400"/><path d="M120 0V400"/><path d="M160 0V400"/><path d="M200 0V400"/><path d="M240 0V400"/><path d="M280 0V400"/><path d="M320 0V400"/><path d="M360 0V400"/><path d="M400 0V400"/><path d="M440 0V400"/><path d="M480 0V400"/><path d="M520 0V400"/><path d="M560 0V400"/><path d="M600 0V400"/><path d="M640 0V400"/><path d="M680 0V400"/><path d="M720 0V400"/><path d="M760 0V400"/><path d="M800 0V400"/><path d="M840 0V400"/><path d="M880 0V400"/><path d="M920 0V400"/><path d="M960 0V400"/><path d="M1000 0V400"/><path d="M1040 0V400"/><path d="M1080 0V400"/><path d="M1120 0V400"/><path d="M1160 0V400"/><path d="M0 40H1200"/><path d="M0 80H1200"/><path d="M0 120H1200"/><path d="M0 160H1200"/><path d="M0 200H1200"/><path d="M0 240H1200"/><path d="M0 280H1200"/><path d="M0 320H1200"/><path d="M0 360H1200"/></g>
+<rect x=".75" y=".75" width="1198.5" height="398.5" rx="19.25" fill="none" stroke="#2A2F4C" stroke-width="1.5"/>
+<g font-family="system-ui,-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<g transform="translate(64 52) scale(0.125)"><rect width="512" height="512" rx="112" fill="url(#mark)"/><g fill="#fff"><circle cx="180" cy="180" r="44"/><circle cx="332" cy="180" r="44"/><circle cx="180" cy="332" r="44"/><circle cx="332" cy="332" r="44"/></g><g stroke="#fff" stroke-width="24" fill="none" stroke-linecap="round"><path d="M180 180L256 256L332 180"/><path d="M180 332L256 256L332 332"/></g></g>
+<text x="146" y="98" font-size="44" font-weight="800" letter-spacing="-1" fill="#F5F6FF">Reflector</text>
+<text x="64" y="186" font-size="36" font-weight="700" letter-spacing="-.6" fill="#F5F6FF">Correct your coding agent once.</text>
+<text x="64" y="232" font-size="36" font-weight="700" letter-spacing="-.6" fill="#9D9FFB">Every agent on the project remembers.</text>
+<text x="64" y="280" font-size="19" fill="#B9BDE0">Rules from fixes that worked and from your own words, in any language.</text>
+<rect x="64" y="322" width="138" height="34" rx="17" fill="#141733" stroke="#2F3560"/><text x="133.0" y="344" text-anchor="middle" font-size="15" fill="#B9BDE0">24 harnesses</text><rect x="214" y="322" width="126" height="34" rx="17" fill="#141733" stroke="#2F3560"/><text x="277.0" y="344" text-anchor="middle" font-size="15" fill="#B9BDE0">runs locally</text><rect x="352" y="322" width="118" height="34" rx="17" fill="#141733" stroke="#2F3560"/><text x="411.0" y="344" text-anchor="middle" font-size="15" fill="#B9BDE0">no API key</text><rect x="482" y="322" width="62" height="34" rx="17" fill="#141733" stroke="#2F3560"/><text x="513.0" y="344" text-anchor="middle" font-size="15" fill="#B9BDE0">MIT</text>
+<g fill="none"><path d="M870 102 C 870 200, 870 200, 933 200" stroke="#2A2F4C" stroke-width="2"/><path class="flow" style="animation-delay:-0.0s" d="M870 102 C 870 200, 870 200, 933 200" stroke="#8B8FF8" stroke-width="2.5" stroke-linecap="round"/><path d="M1110 102 C 1110 200, 1110 200, 1037 200" stroke="#2A2F4C" stroke-width="2"/><path class="flow" style="animation-delay:-0.8s" d="M1110 102 C 1110 200, 1110 200, 1037 200" stroke="#8B8FF8" stroke-width="2.5" stroke-linecap="round"/><path d="M870 298 C 870 200, 870 200, 933 200" stroke="#2A2F4C" stroke-width="2"/><path class="flow" style="animation-delay:-1.6s" d="M870 298 C 870 200, 870 200, 933 200" stroke="#8B8FF8" stroke-width="2.5" stroke-linecap="round"/><path d="M1110 298 C 1110 200, 1110 200, 1037 200" stroke="#2A2F4C" stroke-width="2"/><path class="flow" style="animation-delay:-2.4000000000000004s" d="M1110 298 C 1110 200, 1110 200, 1037 200" stroke="#8B8FF8" stroke-width="2.5" stroke-linecap="round"/></g>
+<circle class="ring" cx="985" cy="200" r="50" fill="none" stroke="#8B5CF6" stroke-width="2"/>
+<circle cx="985" cy="200" r="52" fill="url(#mark)"/>
+<text x="985" y="196" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">project</text>
+<text x="985" y="218" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">rules</text>
+<rect x="800" y="62" width="140" height="40" rx="20" fill="#171A30" stroke="#3A4072"/><text x="870" y="88" text-anchor="middle" font-size="16" font-weight="600" fill="#E4E6F7">Claude Code</text><rect x="1040" y="62" width="140" height="40" rx="20" fill="#171A30" stroke="#3A4072"/><text x="1110" y="88" text-anchor="middle" font-size="16" font-weight="600" fill="#E4E6F7">Codex CLI</text><rect x="800" y="298" width="140" height="40" rx="20" fill="#171A30" stroke="#3A4072"/><text x="870" y="324" text-anchor="middle" font-size="16" font-weight="600" fill="#E4E6F7">Gemini CLI</text><rect x="1040" y="298" width="140" height="40" rx="20" fill="#171A30" stroke="#3A4072"/><text x="1110" y="324" text-anchor="middle" font-size="16" font-weight="600" fill="#E4E6F7">Copilot CLI</text>
+<text x="985" y="376" text-anchor="middle" font-size="14" fill="#8E93B8">and 20 more</text>
+</g>
 </svg>
