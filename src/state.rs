@@ -325,7 +325,7 @@ record!(
     instruction: bool,
     // Short and unwrapped enough to be the user's own words.
     typed: bool,
-    // Too long or too wrapped for that.
+    // Too long for that: it may hold pasted material.
     pasted: bool,
 }
 );

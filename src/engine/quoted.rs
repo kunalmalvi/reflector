@@ -11,7 +11,7 @@ use crate::state::{Config, MistakeType, Mode, PatternStatus, RuleStatus, Source,
 use crate::text::{overlap, tokenize, truncate};
 
 /// More rules than this from one message are not one person's instructions.
-const PER_TURN: usize = 2;
+const PER_TURN: usize = 5;
 /// Less than this says nothing about what was asked. A Chinese or Japanese character counts twice.
 const SHORTEST_QUOTE: usize = 4;
 
@@ -92,7 +92,20 @@ fn quotations(text: &str) -> Vec<(usize, usize)> {
 /// Whether `said` is in `prompt`, and if so whether it is at least half of it. Whole words only,
 /// where the script puts spaces between words, and not from a quotation inside the message.
 pub fn heard(said: &str, prompt: &str) -> Option<bool> {
-    let unquoted: Vec<&str> = prompt.lines().filter(|l| !l.trim_start().starts_with('>')).collect();
+    // Not from a quotation or a code block inside the message.
+    let mut fenced = false;
+    let unquoted: Vec<&str> = prompt
+        .lines()
+        .filter(|l| {
+            let line = l.trim_start();
+            if line.starts_with("```") || line.starts_with("~~~") {
+                // ``` `code` ``` on one line opens nothing.
+                fenced ^= !line.trim_end()[3..].contains("```");
+                return false;
+            }
+            !fenced && !line.starts_with('>')
+        })
+        .collect();
     let (said, prompt) = (plain(said), plain(&unquoted.join("\n")));
     let said = said.trim_matches(|c: char| !c.is_alphanumeric());
     let weight: usize = said
@@ -207,16 +220,12 @@ pub fn save_quoted(
     if cfg.mode == Mode::Off || !cfg.smart || !cfg.tracks(MistakeType::Recall) || state.last_prompt.turn != turn {
         return None;
     }
-    let mostly = heard(&quoted.said, &state.last_prompt.text);
-    if !state.last_prompt.typed {
-        return match mostly.filter(|_| state.last_prompt.pasted) {
-            Some(_) => {
-                refused("your message looks pasted (over 300 characters or 3 lines, or wrapped or fenced); /reflector add saves it")
-            }
-            None => None,
-        };
+    // A long message may hold pasted text, so what is quoted from it stays in this session.
+    let typed = state.last_prompt.typed;
+    if !typed && !state.last_prompt.pasted {
+        return None;
     }
-    let mostly = mostly?;
+    let mostly = heard(&quoted.said, &state.last_prompt.text)?;
     let Some(parsed) = parse_rule(&quoted.text) else {
         let errors = validate_rule(&quoted.text, &[], None).errors;
         return refused(errors.first().map_or("", String::as_str));
@@ -229,7 +238,7 @@ pub fn save_quoted(
             .any(|m| m.turn == turn && m.source == Source::Tool);
     // A question is rarely a standing instruction.
     let asked = state.last_prompt.text.trim_end().ends_with(['?', '？', '؟']);
-    let keep = mostly && !failed && !asked && !sends_elsewhere(&parsed.text);
+    let keep = typed && mostly && !failed && !asked && !sends_elsewhere(&parsed.text);
 
     // The same instruction, already written this turn: the user's words now stand behind it. Two
     // lines quoting the user are one only when both the situation and the action agree.
@@ -262,7 +271,7 @@ pub fn save_quoted(
         return refused("you removed this rule before; /reflector add brings it back");
     }
     if mine.len() >= PER_TURN {
-        return refused("only two rules are saved from one message; /reflector add saves another");
+        return refused("only five rules are saved from one message; /reflector add saves another");
     }
 
     if let Some(old) = replaced(state, quoted, &parsed) {

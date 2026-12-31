@@ -43,7 +43,7 @@ Reflector acts as soon as the evidence is strong enough, and waits when it is no
 | Evidence | When a rule is created |
 |---|---|
 | **A fix the harness confirms**: the retry ends with exit status 0 from another directory (`cd backend && …`), or with a missing program under another name (`python3` for `python`) | **After one failure.** Reflector writes the rule itself, with no extra model call |
-| **You say how it is done**, in any language: "never use npm here", "pnpm を使って" | **After that one message** |
+| **You say how it is done**, in any language: "never use npm here", "usa siempre pnpm", "हमेशा pnpm इस्तेमाल करो" | **After that one message** |
 | **A command that cannot work as run** (missing program, unknown option, missing module, permission, port in use), an identical retry, or "I already told you" | **Second occurrence** |
 | Anything less certain, such as failing tests or failed edits | Third occurrence (configurable) |
 
@@ -59,16 +59,16 @@ Reflector does not see changes you make yourself.
 
 ### Corrections in any language
 
-A fixed list of phrases misses most of what people actually say. So your AI model, which understands you, can write the rule, and Reflector checks it before saving:
+A fixed list of phrases misses most of what people actually say. So your AI model, which understands you, can write the rule, and Reflector checks it before saving. Reflector does not read the language at all. It only checks that the quoted words are yours, so this works in any language your model reads:
 
 ```text
-You:   いや、このプロジェクトでは必ず pnpm を使ってください
-Agent: Reflector rule from "このプロジェクトでは必ず pnpm を使ってください": "When installing
-       packages here, always use pnpm because the user requires it."
+You:   no, aquí siempre usamos pnpm
+Agent: Reflector rule from "aquí siempre usamos pnpm": "When installing packages here,
+       always use pnpm because the user requires it."
 Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks or backticks in your message, and a message over 300 characters or 3 lines counts as a paste. A short paste without quotation marks looks like typing. A rule from a message that ends in a question mark stays in its session.
+Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message can be long. Over 300 characters or 3 lines it may hold pasted text, so a rule from it stays in its session until you run `/reflector remember`. So does a rule from a message that ends in a question mark. A short paste without quotation marks looks like typing.
 
 How well this works depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
 
@@ -186,6 +186,7 @@ When the program changes, CI installs Reflector into the real tool, has it work 
 | **Qwen Code** | `qwen` | |
 | **JetBrains Junie CLI** | `junie` | Reads rules written in the final answer. Not tested on Windows |
 | **Goose** | `goose` | A reminder refuses the call once, which is how Goose takes text before a call. Only common English corrections are noticed |
+| **Kiro** CLI | `kiro` | Engine V3 (`--v3`). Tested with 3.14.0 on Linux and macOS. The IDE and Kiro Web are not tested |
 | **Crush** | `crush` | Cannot see your messages, so no corrections are learned |
 | **OpenCode** 1 and 2 | `opencode` | |
 | **Kilo Code** | `kilo` | |
@@ -199,7 +200,7 @@ When the program changes, CI installs Reflector into the real tool, has it work 
 
 Two things differ between tools:
 
-- **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not, so there the model is asked for a rule after repeated failures. The same is expected of Devin, Factory Droid, Kiro and Augment.
+- **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not, so there the model is asked for a rule after repeated failures. The same is expected of Devin, Factory Droid and Augment.
 - **No "rule saved" notice** appears in Antigravity, OpenCode, Kilo Code, Cline, DeepSeek, OpenClaw, Goose, Crush, OpenHands, Hermes, Cursor, Devin or Kiro. `/reflector list` shows the rules there.
 
 ### Beta: built from the docs, help wanted
@@ -210,7 +211,6 @@ These need paid accounts, so **nobody has run them yet**. If you use one, please
 |---|---|---|
 | **Cursor** | `cursor` | No text can be added with a message or before a tool call |
 | **Devin** CLI and Desktop (was Windsurf) | `devin` | Failed file reads and edits are not reported |
-| **Kiro** | `kiro` | CLI engine V3. The IDE reads hooks only from the project folder |
 | **Augment** (Auggie) | `augment` | Text arrives only after tool calls |
 | **Amp** | `amp` | Text for a call arrives with its result |
 | **Factory Droid** | `droid` | Droid reports no failed calls, so only your corrections are learned |
@@ -290,7 +290,7 @@ By default Reflector keeps only rules that a failing tool's output could not hav
 |---|---|
 | A rule written from a fix the harness confirmed | Built from the agent's command and fixed phrases |
 | A rule for something you told it to do from now on | Your own instruction: a short message you typed, about what the rule says |
-| A rule your model wrote by quoting you | The words are in what you typed, they are at least half of that message, the message is not a question and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
+| A rule your model wrote by quoting you | The words are in what you typed, the message is short (up to 300 characters and 3 lines), they are at least half of it, it is not a question and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
 | A rule you added yourself, once it has been applied | You wrote it |
 | A rule you keep with `/reflector remember rN` | You asked |
 

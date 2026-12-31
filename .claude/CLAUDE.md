@@ -47,6 +47,8 @@ To add a harness: add the entry in `harness.rs` and its files in `install.rs`, r
 
 Platform differences to keep in mind:
 
+- Kiro CLI (V3) says whether a call worked in `tool_response_details`, runs Stop once a turn (so a held turn's answer is read with the next message), and hands Stop no reply: it is read from `~/.kiro/sessions/`. `tests/e2e/model.py` speaks its service, through `KIRO_KAS_ENDPOINT`, which Kiro honours only for this machine.
+
 - Codex has no `PostToolUseFailure`. Its shell `tool_response` is the raw output text with no exit code, so failures are recognised by error signatures. The exit status is read from the session transcript.
 - Codex rejects some universal output fields on some events. For example, `suppressOutput` is rejected on PreToolUse and PostToolUse. Only emit `hookSpecificOutput.additionalContext`, `systemMessage`, and `decision`/`reason`.
 - Codex exports `PLUGIN_ROOT` (and `CLAUDE_PLUGIN_ROOT`) to hooks. Claude Code exports `CLAUDE_PLUGIN_ROOT`.

@@ -15,7 +15,7 @@ use crate::engine::guard::drop_call;
 use crate::hooks::{read_tail, run_hook, turn_from_transcript};
 use crate::install::{hooks_installed, Places};
 use crate::state::{current_dir, Meta, Store};
-use crate::text::{fnv1a_hex, redact, Re};
+use crate::text::{fnv1a_hex, ms_from_iso, redact, Re};
 
 /// What a harness lets a hook do.
 #[derive(Debug, Clone, Copy)]
@@ -254,6 +254,9 @@ fn respond(store: &Store, hook: &str, payload: &Value, platform: &str) -> io::Re
             state.replies.clear()
         })?;
     }
+    if harness.name == "kiro" && hook == "user-prompt" {
+        read_held_turn(store, &input, platform)?;
+    }
     if hook == "stop" {
         before_stop(store, harness, &mut input);
     }
@@ -487,9 +490,12 @@ fn flagged_result(response: &Value) -> (String, bool) {
     (or_failed(output.to_owned(), failed), failed)
 }
 
-/// Kiro's CLI sends `{"success": bool, "result": ...}`; its IDE sends a string.
-fn kiro_result(response: &Value) -> (String, bool) {
-    let failed = response.get("success") == Some(&Value::Bool(false));
+/// Kiro's CLI (from 3.x) sends the text in `tool_response` and says in `tool_response_details`
+/// whether the call worked. Its IDE sends only a string; older builds sent one object.
+fn kiro_result(payload: &Value) -> (String, bool) {
+    let response = payload.get("tool_response").unwrap_or(&Value::Null);
+    let said = |value: Option<&Value>| value.and_then(|v| v.get("success")) == Some(&Value::Bool(false));
+    let failed = said(Some(response)) || said(payload.get("tool_response_details"));
     let result = if response.is_object() {
         response.get("result")
     } else {
@@ -508,6 +514,10 @@ fn kiro_result(response: &Value) -> (String, bool) {
             .join("\n"),
         Some(other) => other.to_string(),
     };
+    // The heading and the note about its own sandbox say nothing about what failed.
+    let report =
+        re!(r"(?m)\A[ \t]*Output:[ \t]*\r?\n|^This command failed while running with the OS sandbox enabled\..*$");
+    let output = report.split(&output).concat().trim().to_owned();
     (or_failed(output, failed), failed)
 }
 
@@ -533,7 +543,7 @@ fn result_of(harness: Harness, payload: &Value) -> (String, bool) {
         "openhands" => return openhands_result(payload.get("tool_response").unwrap_or(&null)),
         "hermes" => return hermes_result(payload.get("extra").unwrap_or(&null)),
         "devin" | "droid" => return flagged_result(payload.get("tool_response").unwrap_or(&null)),
-        "kiro" => return kiro_result(payload.get("tool_response").unwrap_or(&null)),
+        "kiro" => return kiro_result(payload),
         "augment" => return augment_result(payload),
         "cursor" => {
             let message = text(payload, "error_message");
@@ -588,8 +598,8 @@ enum Stated {
 
 /// Reads only the place where the harness itself reports the status. A command can print anything,
 /// a status line or JSON holding `exit_code` included, so what it printed is never taken for that.
-/// Gemini CLI and Crush report no status for a success, nor do Devin, Droid, Kiro or Augment as
-/// far as their documentation says, so for them nothing printed can stand in for one.
+/// Gemini CLI and Crush report no status for a success, nor do Devin, Droid or Augment as far as
+/// their documentation says, so for them nothing printed can stand in for one.
 fn stated(harness: Harness, payload: &Value, output: &str) -> Stated {
     use Stated::{Nothing, Unfinished, Zero};
     let null = Value::Null;
@@ -659,6 +669,12 @@ fn stated(harness: Harness, payload: &Value, output: &str) -> Stated {
             }
         }
         "cursor" => when(zero(&parsed(at("tool_output")), "exitCode")),
+        "kiro" => when(
+            payload
+                .pointer("/tool_response_details/result/exit_code")
+                .and_then(Value::as_i64)
+                == Some(0),
+        ),
         // Reflector's own plugins say what the harness told them.
         "opencode" | "kilo" | "pi" | "openclaw" | "cline" | "deepseek" | "amp" => {
             let response = at("tool_response");
@@ -695,6 +711,17 @@ fn outcome(harness: Harness, payload: &Value, input: &mut Map<String, Value>) {
         input.insert("tool_response".to_owned(), response);
         input.remove("error");
     }
+}
+
+/// `opencode run` and `kilo run` hand over a message with spaces in quotation marks, with its own
+/// marks escaped. Left so, everything the user says would read as a quotation.
+fn run_argument(harness: Harness, prompt: &str) -> Option<String> {
+    if !matches!(harness.name, "opencode" | "kilo") {
+        return None;
+    }
+    let inner = prompt.strip_prefix('"')?.strip_suffix('"')?;
+    let wrapped = inner.match_indices('"').all(|(i, _)| inner[..i].ends_with('\\'));
+    wrapped.then(|| inner.replace("\\\"", "\""))
 }
 
 /// Text Reflector itself put into the conversation, which some harnesses report as a new prompt.
@@ -849,8 +876,29 @@ fn kiro_turn(session: &str) -> Vec<String> {
         .flatten()
         .map(|project| project.path().join(session).join("messages.jsonl"))
         .find(|log| log.is_file());
-    let tail = log.and_then(|log| read_tail(&log).ok()).unwrap_or_default();
+    let Some(log) = log else {
+        return Vec::new();
+    };
+    // Kiro can run Stop a moment before the reply reaches its log: wait until the turn ends with
+    // words and nothing more is being written.
+    const LONGEST: Duration = Duration::from_millis(1500);
+    let started = Instant::now();
+    let mut before = None;
+    loop {
+        let size = fs::metadata(&log).map_or(0, |m| m.len());
+        let (said, answered) = kiro_said(&read_tail(&log).unwrap_or_default());
+        if (answered && before == Some(size)) || started.elapsed() >= LONGEST {
+            return said;
+        }
+        before = Some(size);
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The words of the newest turn in a Kiro log, and whether they are the last thing in it.
+fn kiro_said(tail: &str) -> (Vec<String>, bool) {
     let mut said = Vec::new();
+    let mut answered = None;
     for line in tail.lines().rev() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -860,13 +908,19 @@ fn kiro_turn(session: &str) -> Vec<String> {
         };
         match (text(payload, "type"), text(payload, "operationType")) {
             ("turn_start", _) => break,
-            ("assistant", "Say") => said.extend(payload.get("content").map(parts_text)),
+            ("assistant", "Say") => {
+                answered.get_or_insert(true);
+                said.extend(payload.get("content").map(parts_text));
+            }
+            ("user" | "agent_note" | "tool_call" | "tool_result", _) => {
+                answered.get_or_insert(false);
+            }
             _ => {}
         }
     }
     said.retain(|s| !s.trim().is_empty());
     said.reverse();
-    said
+    (said, answered == Some(true))
 }
 
 /// The payload in Claude Code's shape and the hook that should read it.
@@ -1041,13 +1095,9 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
         "user-prompt" => {
             let added = re!(r"(?s)<hook_context>.*?</hook_context>");
             let prompt = added.replace_all(input.get("prompt").and_then(Value::as_str).unwrap_or(""), "");
-            let mut prompt = prompt.trim();
-            // `opencode run` hands over an argument with spaces in quotes.
-            if let Some(inner) = prompt.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
-                if inner.starts_with('/') {
-                    prompt = inner;
-                }
-            }
+            let prompt = prompt.trim();
+            let unwrapped = run_argument(harness, prompt);
+            let prompt = unwrapped.as_deref().unwrap_or(prompt);
             if own_words(prompt) {
                 return None;
             }
@@ -1083,9 +1133,31 @@ fn incoming(harness: Harness, hook: &str, payload: &Value) -> Option<(&'static s
     Some((hook, Value::Object(input)))
 }
 
-/// Copilot writes its transcript a moment after the turn ends. On the first turn of a session the
-/// session folder exists when Stop runs, and the file may not yet.
-fn wait_for_transcript(path: &str) {
+/// Kiro runs Stop once in a turn. What its agent answered when Reflector held the turn is read when
+/// the next message is sent.
+fn read_held_turn(store: &Store, input: &Value, platform: &str) -> io::Result<()> {
+    let session = text(input, "session_id");
+    if !store.session_exists(session) {
+        return Ok(());
+    }
+    let state = store.load_state(session, &Meta::default());
+    if state.continued_turn != state.clock.turn {
+        return Ok(());
+    }
+    let said = kiro_turn(session);
+    if said.is_empty() {
+        return Ok(());
+    }
+    let mut stop = input.clone();
+    stop["turn_messages"] = json!(said);
+    stop["stop_hook_active"] = json!(true);
+    run_hook(store, "stop", &stop, platform)?;
+    store.update_state(session, &Meta::default(), |state| state.continued_turn = -1)
+}
+
+/// Copilot writes its transcript a moment after the turn ends: the file may not exist yet, or may
+/// still end with the turn before. `ended` is when this turn's Stop began, in milliseconds.
+fn wait_for_transcript(path: &str, ended: Option<i64>) {
     const LONGEST: Duration = Duration::from_millis(1500);
     const TAIL: u64 = 64 * 1024;
     if !Path::new(path).parent().is_some_and(Path::is_dir) {
@@ -1107,11 +1179,7 @@ fn wait_for_transcript(path: &str) {
                 {
                     return;
                 }
-                let tail = String::from_utf8_lossy(&bytes);
-                let written = tail
-                    .rfind("\"agentStop\"")
-                    .is_some_and(|stop| tail.rfind("\"user.message\"").is_none_or(|prompt| stop > prompt));
-                if written {
+                if turn_written(&String::from_utf8_lossy(&bytes), ended) {
                     return;
                 }
             }
@@ -1119,14 +1187,35 @@ fn wait_for_transcript(path: &str) {
         if started.elapsed() >= LONGEST {
             return;
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether the transcript already holds the Stop of this turn.
+fn turn_written(tail: &str, ended: Option<i64>) -> bool {
+    let Some(stop) = tail.rfind("\"agentStop\"") else {
+        return false;
+    };
+    if tail.rfind("\"user.message\"").is_some_and(|prompt| prompt > stop) {
+        return false;
+    }
+    let Some(ended) = ended else { return true };
+    // The Stop of the turn before looks the same: only its time tells them apart.
+    let line = &tail[tail[..stop].rfind('\n').map_or(0, |i| i + 1)..];
+    let line = line.lines().next().unwrap_or("");
+    let written = serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|entry| entry.get("timestamp").and_then(Value::as_str).and_then(ms_from_iso));
+    written.is_none_or(|at| at + 20 >= ended)
 }
 
 fn before_stop(store: &Store, harness: Harness, input: &mut Value) {
     // Without a session there is nothing the transcript could add to.
     if harness.name == "copilot" && store.session_exists(text(input, "session_id")) {
-        wait_for_transcript(text(input, "transcript_path"));
+        let ended = input
+            .get("timestamp")
+            .and_then(|at| at.as_i64().or_else(|| ms_from_iso(at.as_str()?)));
+        wait_for_transcript(text(input, "transcript_path"), ended);
     }
     if harness.name == "openhands" {
         let said = openhands_turn(text(input, "session_id"));

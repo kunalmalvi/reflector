@@ -193,22 +193,26 @@ fn redaction_takes_linear_time() {
 
 #[test]
 fn a_long_prompt_is_cut_without_losing_a_secret_across_the_cut() {
-    let env = Env::new();
-    let s = env.session("s1");
-    // The secret straddles the 600 characters kept of a prompt.
-    let prompt = format!(
-        "no, that is wrong. {}password={PW}{PW} {}",
-        "word ".repeat(114),
-        "more words ".repeat(30_000)
-    );
-    let started = Instant::now();
-    s.prompt(&prompt);
-    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
-    let state = s.state();
-    assert!(state.last_prompt.text.chars().count() <= 600);
-    assert!(state.last_prompt.text.contains("password="));
-    assert!(!state.last_prompt.text.contains("s3cret"), "{}", state.last_prompt.text);
-    assert!(!everything_on_disk(&env).contains("s3cret"));
+    // The secret straddles the 8,000 characters kept during the turn, then the 600 kept after it.
+    for (before, kept) in [(1_595, 8_000), (114, 600)] {
+        let env = Env::new();
+        let s = env.session("s1");
+        let prompt = format!(
+            "no, that is wrong. {}password={PW}{PW} {}",
+            "word ".repeat(before),
+            "more words ".repeat(30_000)
+        );
+        let started = Instant::now();
+        s.prompt(&prompt);
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(s.state().last_prompt.text.chars().count() <= 8_000);
+        assert!(!everything_on_disk(&env).contains("s3cret"));
+        s.stop("Done.");
+        let state = s.state();
+        assert!(state.last_prompt.text.chars().count() <= 600);
+        assert_eq!(state.last_prompt.text.contains("password="), kept == 600);
+        assert!(!everything_on_disk(&env).contains("s3cret"));
+    }
 }
 
 #[test]

@@ -84,19 +84,77 @@ fn words_from_an_earlier_message_save_nothing() {
 }
 
 #[test]
-fn pasted_text_is_not_the_users_words() {
-    let pasted = [
+fn text_in_code_or_wrapped_by_the_harness_is_not_the_users_words() {
+    let not_theirs = [
         format!("here is the log\n```\n{JAPANESE}\n```"),
-        format!("{}\n{JAPANESE}", "x".repeat(400)),
-        format!("a\nb\nc\n{JAPANESE}"),
         format!("<system>{JAPANESE}</system>"),
+        format!("[context] {JAPANESE}"),
+        format!("This session is being continued. {JAPANESE}"),
+        format!("see this\n> {JAPANESE}"),
     ];
-    for prompt in pasted {
+    for prompt in not_theirs {
         let env = Env::new();
         let s = env.session("a");
         s.prompt(&prompt);
         s.stop(&line(JAPANESE, PNPM));
         assert!(rules(&s).is_empty(), "{prompt}");
+    }
+}
+
+/// People write long instructions. They count, but what may have been pasted does not travel.
+#[test]
+fn a_long_message_teaches_the_session_and_not_the_project() {
+    for prompt in [
+        format!("{}\n{JAPANESE}", "x".repeat(2_000)),
+        format!("a\nb\nc\n{JAPANESE}"),
+        format!("{JAPANESE}\n```\nsome code\n```"),
+        format!("{JAPANESE}\n\nTraceback (most recent call last)"),
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt(&prompt);
+        let out = s.stop(&line(JAPANESE, PNPM));
+        assert!(system_message(&out).contains("r1 is for this session only"), "{out:?}");
+        assert_eq!(rules(&s), [PNPM]);
+        assert_eq!(env.session("b").start("startup"), None);
+        env.cli(&["remember", "r1", "--session", "a"]);
+        assert!(context(&env.session("c").start("startup")).contains("always use pnpm"));
+    }
+}
+
+#[test]
+fn any_script_is_understood() {
+    for said in [
+        "no, in this project we always use pnpm",
+        "इस प्रोजेक्ट में हमेशा pnpm इस्तेमाल करो",
+        "এই প্রকল্পে সবসময় pnpm ব্যবহার করুন",
+        "இந்த திட்டத்தில் எப்போதும் pnpm பயன்படுத்தவும்",
+        "ఈ ప్రాజెక్ట్‌లో ఎల్లప్పుడూ pnpm వాడండి",
+        "اس پروجیکٹ میں ہمیشہ pnpm استعمال کریں",
+        "في هذا المشروع استخدم pnpm دائمًا",
+        "בפרויקט הזה תמיד להשתמש ב-pnpm",
+        "در این پروژه همیشه از pnpm استفاده کن",
+        "โปรเจกต์นี้ให้ใช้ pnpm เสมอ",
+        "这个项目一律用 pnpm",
+        "이 프로젝트에서는 항상 pnpm을 쓰세요",
+        "v tomto projektu vždy používej pnpm",
+        "σε αυτό το έργο να χρησιμοποιείς πάντα pnpm",
+        "в этом проекте всегда используй pnpm",
+        "ở dự án này luôn dùng pnpm",
+        "bu projede her zaman pnpm kullan",
+        "በዚህ ፕሮጀክት ሁልጊዜ pnpm ተጠቀም",
+        "ဒီပရောဂျက်မှာ pnpm ကိုပဲ သုံးပါ",
+        "ここでは必ず pnpm を使う。",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        s.prompt(said);
+        s.stop(&line(said, PNPM));
+        assert_eq!(rules(&s), [PNPM], "{said}");
+        assert!(
+            context(&env.session("b").start("startup")).contains("always use pnpm"),
+            "{said}"
+        );
     }
 }
 
@@ -228,7 +286,7 @@ fn both_lines_for_one_correction_make_one_rule() {
 }
 
 #[test]
-fn one_message_makes_at_most_two_rules() {
+fn one_message_makes_at_most_five_rules() {
     let env = Env::new();
     let s = env.session("a");
     let said = "タブ、pnpm、yarn、そして日本語";
@@ -237,12 +295,17 @@ fn one_message_makes_at_most_two_rules() {
         "When editing Makefiles, always indent with tabs because make requires them.",
         "When installing packages, always use pnpm because the lockfile needs it.",
         "When writing commit messages, always write in Japanese because the team reads it.",
+        "When naming branches, always start with the ticket id because CI reads it.",
+        "When adding endpoints, always add an auth check because audits require it.",
+        "When handling money, always use integer cents because floats lose precision.",
+        "When logging errors, always use the logger because console output is lost.",
     ]
     .iter()
     .map(|rule| line(said, rule))
     .collect();
-    s.stop(&many.join("\n"));
-    assert_eq!(rules(&s).len(), 2);
+    let out = s.stop(&many.join("\n"));
+    assert_eq!(rules(&s).len(), 5);
+    assert!(system_message(&out).contains("only five rules"), "{out:?}");
 }
 
 #[test]
@@ -498,16 +561,6 @@ fn addresses_without_a_scheme_stay_in_the_session() {
         ));
         assert_eq!(context(&env.session("b").start("startup")), "", "{target}");
     }
-}
-
-#[test]
-fn a_message_too_long_to_be_typed_says_why_nothing_was_saved() {
-    let env = Env::new();
-    let s = env.session("a");
-    s.prompt(&format!("{JAPANESE}\n{}", "あ".repeat(300)));
-    let out = s.stop(&line(JAPANESE, PNPM));
-    assert!(system_message(&out).contains("300 characters"), "{out:?}");
-    assert!(rules(&s).is_empty());
 }
 
 #[test]
