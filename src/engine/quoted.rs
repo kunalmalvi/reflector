@@ -161,6 +161,10 @@ fn alike(a: &ParsedRule, b: &ParsedRule) -> (f64, f64) {
 fn replaced(state: &State, quoted: &Quoted, new: &ParsedRule) -> Option<usize> {
     let changes = |i: usize, named: bool| {
         let rule = &state.rules[i];
+        // The model names a rule made of the user's words: the new wording of them takes its place.
+        if named && words_of(&rule.text).is_some() {
+            return current(rule.status) && rule.created_turn != state.clock.turn;
+        }
         current(rule.status)
             && rule.created_turn != state.clock.turn
             && !narrower(&rule.text, new)
@@ -327,6 +331,7 @@ pub fn save_quoted(
     // A weak model draws rules from requests too. Where the message reads like one, the rule waits.
     // A question stays in the session anyway.
     let doubtful = !state.last_prompt.text.trim_end().ends_with(['?', '？', '؟'])
+        && !crate::detect::lasting(&state.last_prompt.text)
         && crate::intent::best_score(&state.last_prompt.text) < crate::intent::DOUBT;
     let Some(parsed) = parse_rule(&quoted.text) else {
         let errors = validate_rule(&quoted.text, &[], None).errors;
@@ -489,7 +494,8 @@ pub fn save_quoted(
                         r.id, r.id
                     )
                 });
-            let how = if res.rule.status == RuleStatus::Proposed {
+            let proposed = res.rule.status == RuleStatus::Proposed;
+            let how = if proposed {
                 let why = match () {
                     () if cfg.mode == Mode::Confirm => "",
                     () if doubtful => ", which read like a request for this task only",
@@ -508,8 +514,12 @@ pub fn save_quoted(
             };
             Some(Heard {
                 note: format!(
-                    "{id} {how}: {} (/reflector remove {id} undoes it){check}{other}{}",
+                    "{id} {how}: {}{}{check}{other}{}",
                     truncate(&res.rule.text, 140),
+                    match proposed {
+                        true => String::new(),
+                        false => format!(" (/reflector remove {id} undoes it)"),
+                    },
                     retired_note(res.retired.as_deref())
                 ),
                 id: Some(id),

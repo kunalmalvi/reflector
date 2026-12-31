@@ -1,0 +1,29 @@
+0	don't push, I want to review first	en
+0	keep this PR small, don't refactor anything else	en
+0	don't worry about backwards compatibility	en
+0	please don't create new files	en
+0	ne touche pas aux tests, corrige le code	fr
+0	不要修改测试，只改代码	zh
+0	テストは変更しないでください	ja
+0	jangan ubah file config dulu	id
+0	for this task, never edit files outside src/	en
+0	never mind, leave it as it is	en
+0	stop, don't run that command	en
+0	don't commit yet	en
+0	just explain it, don't change any code	en
+0	no tocar la base de datos por ahora	es
+0	mach erstmal keine Änderungen, nur analysieren	de
+0	не трогай миграции, просто исправь баг	ru
+0	não faça commit ainda, quero olhar antes	pt
+0	이번에는 테스트는 건드리지 마	ko
+0	abhi database ko mat chedna	hi
+0	bu sefer sadece açıkla, kodu değiştirme	tr
+0	non modificare il file di configurazione, controlla solo i log	it
+0	现在先别部署	zh
+0	今回はREADMEだけ直して	ja
+0	never mind the warning, just ship the fix	en
+0	do not delete anything, I only want a list	en
+0	don't run the tests, they take too long today	en
+0	make sure the button never overlaps the footer	en
+0	the api should always return 200 here	en
+0	always getting a timeout when I click save	en

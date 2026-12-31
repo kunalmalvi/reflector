@@ -1346,6 +1346,54 @@ static HERE: LazyLock<Re> = LazyLock::new(|| {
     ))
 });
 
+/// Words that tie a request to the task in hand: it says nothing about later ones.
+static FOR_NOW: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:for now|for the moment|for the time being|right now|this time|today|tonight|temporarily|yet|never ?mind",
+        r"|(?:this|that) (?:pr|task|change|commit|ticket|one|command|session|file|bug|step|run)|as it is|as is",
+        r"|for now|por ahora|de momento|por el momento|esta vez|por enquanto|por agora|desta vez|dessa vez|pour l'instant|pour le moment",
+        r"|cette fois|pas encore|per ora|per adesso|stavolta|questa volta|voorlopig|deze keer|nog niet|na razie|tym razem",
+        r"|erstmal|erst einmal|vorerst|diesmal|noch nicht|ainda|todav|sekarang|kali ini|dulu|abhi|filhal|is baar",
+        r"|bu sefer|henüz)(?-u:\b)",
+        r"|şimdi|пока (?:что|не)|на этот раз|в этот раз|сейчас|поки що|цього разу|зараз|هذه المرة|حاليا|حالياً|الآن فقط|مؤقت",
+        r"|अभी|फिलहाल|इस बार|bây giờ|lúc này|lần này|tạm thời|ตอนนี้|ครั้งนี้|ก่อนนะ|现在|現在|暂时|暫時|这次|這次|本次|目前|先别|先不|先別",
+        r"|今回|今は|いまは|とりあえず|一旦|まだ|이번|지금|일단|아직",
+    ))
+});
+
+/// "Always" and "never", and the ways of saying that this is how things are done here.
+static LASTING: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:always|never|we (?:use|don't use|do not use|write|keep|name|prefer|deploy|ship|commit|merge|squash|rebase|test|store|log)",
+        r"|convention|as a rule|house rule|our (?:rule|standard|style|policy)|our [a-z]+ (?:follow|use)s?|every time|whenever",
+        r"|siempre|nunca|jamás|usamos|sempre|nunca|toujours|jamais|nous (?:n')?utilis\w+|on (?:n')?utilise",
+        r"|immer|niemals|wir (?:verwenden|nutzen|benutzen)|mai|usiamo|altijd|nooit|we gebruiken|zawsze|nigdy|używamy",
+        r"|selalu|jangan pernah|kita pakai|hamesha|kabhi|her zaman|asla|hiçbir zaman)(?-u:\b)",
+        r"|всегда|никогда|используем|завжди|ніколи|використовуємо|دائما|دائماً|أبدا|أبداً|نستخدم|हमेशा|कभी|luôn|đừng bao giờ",
+        r"|เสมอ|ทุกครั้ง|总是|總是|一律|永远|永遠|从不|從不|都要|都用|必ず|常に|いつも|絶対|항상|절대|무조건",
+        r"|alltid|aldrig|altid|aldri|aina|koskaan|vždy|nikdy|întotdeauna|niciodată|mindig|soha|πάντα|ποτέ|תמיד|לעולם",
+        r"|همیشه|هرگز|ہمیشہ|সবসময়|কখনো|எப்போதும்|ஒருபோதும்|ఎల్లప్పుడూ|ఎప్పుడూ|नेहमी|kila wakati|daima|sentiasa|palagi|lagi",
+        r"|винаги|никога|увек|никад|uvijek|nikad|sempre",
+    ))
+});
+
+/// Whether a message is plainly about every later time too, not only the task in hand.
+pub fn lasting(prompt: &str) -> bool {
+    let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    let spelled = spelled_out(&lower);
+    FROM_NOW_ON.is_match(&spelled)
+        || !FOR_NOW.is_match(&spelled)
+            && [&*LASTING, &*HERE, &*STANDING]
+                .iter()
+                .any(|phrase| phrase.is_match(&spelled))
+}
+
+/// Whether a standing instruction is sure enough to outlive the session: it says it is for every
+/// time, or there is next to no doubt about it.
+pub fn for_good(prompt: &str) -> bool {
+    lasting(prompt) || crate::intent::score(prompt) > crate::intent::KEEP
+}
+
 /// "From now on", in the languages it is most often typed in.
 static FROM_NOW_ON: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
@@ -1436,7 +1484,9 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     } else {
         Marker::None
     };
-    let standing = is_typed(prompt) && crate::intent::standing(&clean, marker);
+    // "Don't commit yet" is for the task in hand.
+    let passing = has(&FOR_NOW) && !has(&FROM_NOW_ON);
+    let standing = !passing && is_typed(prompt) && crate::intent::standing(&clean, marker);
     if !standing {
         if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
             return None;

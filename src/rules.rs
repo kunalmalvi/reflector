@@ -46,23 +46,26 @@ pub fn words_of(text: &str) -> Option<&str> {
     text.strip_prefix(SAID)?.strip_suffix(SAID_END)
 }
 
-/// How alike two messages are, from 0 to 1, by the runs of three letters they share. Works in any
-/// language, with or without spaces between words.
-fn likeness(a: &str, b: &str) -> f64 {
-    let grams = |s: &str| {
-        let letters: Vec<char> = s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-        letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect::<HashSet<_>>()
-    };
-    let (a, b) = (grams(a), grams(b));
-    let shared = a.intersection(&b).count();
-    #[allow(clippy::cast_precision_loss)]
-    let ratio = shared as f64 / (a.len() + b.len() - shared).max(1) as f64;
-    ratio
+/// A message with only its letters and digits, so that spacing and punctuation make no difference.
+fn bare(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Whether two messages give the same instruction in almost the same words.
+/// Whether two messages are the same instruction.
 pub fn said_again(a: &str, b: &str) -> bool {
-    likeness(a, b) >= 0.8
+    bare(a) == bare(b)
+}
+
+/// Whether two messages are the same instruction with a detail changed, as "use Postgres 15" and
+/// "use Postgres 16" are: most runs of three letters are shared. The later one takes the place.
+pub fn reworded(a: &str, b: &str) -> bool {
+    let grams = |s: &str| {
+        let letters: Vec<char> = bare(s).chars().collect();
+        letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect::<HashSet<_>>()
+    };
+    let (x, y) = (grams(a), grams(b));
+    let shared = x.intersection(&y).count();
+    !said_again(a, b) && shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
 }
 
 /// What a rule asks. For the user's own words that is all of them, a "because" among them too.

@@ -319,7 +319,7 @@ fn an_instruction_from_the_user_is_asked_about_at_once() {
         let s = started(&env);
         let out = s.prompt(text);
         assert!(
-            out.contains("how this is to be done from now on (pattern p1)") && out.contains("Adding rule [p1]"),
+            out.contains("how this is to be done (pattern p1)") && out.contains("Adding rule [p1]"),
             "{text}: {out}"
         );
     }

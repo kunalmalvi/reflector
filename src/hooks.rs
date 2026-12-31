@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, lasting,
     leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call, Detection,
 };
 use crate::engine::guard::{
@@ -30,7 +30,8 @@ use crate::engine::{
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, words_of};
 use crate::state::{
-    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, RuleStatus, State, Store,
+    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, Rule, RuleStatus, Source, State,
+    Store,
 };
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
@@ -303,6 +304,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     state.last_prompt.typed = is_typed(prompt);
+    state.last_prompt.lasting = state.last_prompt.instruction && lasting(prompt);
     state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
         det.context = reply_before;
@@ -379,7 +381,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     }
 
     // A request already says what to write; the note waits for a turn without one.
-    let asked = parts.iter().any(|p| p.contains("Put this line"));
+    let asked = parts.iter().any(|p| p.contains("rule [") && p.contains(": \"When "));
     let changed = rules_hash(state) != state.injected.rules_hash;
     let stale = active_rules(state).next().is_some() && turn - state.injected.turn >= FULL_REFRESH_TURNS;
     if changed || stale {
@@ -427,6 +429,15 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
 }
 
 // ---------------------------------------------------------------- PreToolUse
+
+/// What the user said in passing may have been about the task then at hand.
+fn earlier(rule: &Rule) -> &'static str {
+    if words_of(&rule.text).is_some() && !rule.user_words && rule.memory_id.is_none() {
+        " (said earlier in this session; what the user asks for now comes first)"
+    } else {
+        ""
+    }
+}
 
 /// Whether a search shows the lines it finds, so that the agent has read what is in the file.
 /// Claude Code's `Grep` shows only file names unless asked for content.
@@ -514,8 +525,10 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 note_applied(state, i, true);
                 let r = &state.rules[i];
                 parts.push(format!(
-                    "[Reflector] Rule {} applies to this {tool} call: \"{}\"",
-                    r.id, r.text
+                    "[Reflector] Rule {} applies to this {tool} call: \"{}\"{}",
+                    r.id,
+                    r.text,
+                    earlier(r)
                 ));
             }
         }
@@ -1033,8 +1046,7 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         });
         // Where the user plainly said how work is to be done, a model cannot wave that away.
         let plain = state.last_prompt.turn == state.clock.turn
-            && state.last_prompt.instruction
-            && crate::intent::score(&state.last_prompt.text) > crate::intent::KEEP
+            && state.last_prompt.lasting
             && pattern_index(state, id).is_some_and(|i| state.patterns[i].last_turn == state.clock.turn);
         if settled || plain {
             continue;
@@ -1247,11 +1259,17 @@ fn on_stop(
     // After the reply, so that a rule the model wrote itself wins over the user's words alone.
     if state.last_prompt.instruction {
         let removed = load_memory(hook.store, home_of(hook, state)).removed;
-        if let Some(note) = keep_words(state, &removed, &cfg) {
-            // What the model wrote for the same request and was refused no longer matters.
-            if let Some(id) = state.patterns.iter().rev().find(|p| p.last_turn == turn).map(|p| &p.id) {
-                problems.retain(|problem| !problem.starts_with(&format!("[{id}]")));
-            }
+        let note = keep_words(state, &removed, &cfg);
+        // Whatever became of the instruction, the turn is not held for it again.
+        let request = state
+            .patterns
+            .iter()
+            .rev()
+            .find(|p| p.source == Source::Prompt && p.last_turn == turn);
+        if let Some(id) = request.map(|p| format!("[{}]", p.id)) {
+            problems.retain(|problem| !problem.starts_with(&id));
+        }
+        if let Some(note) = note {
             let moot = |said: &String| said.starts_with("a rule from your words was not saved");
             saved.retain(|said| !moot(said));
             heard_notes.retain(|said| !moot(said));

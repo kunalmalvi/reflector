@@ -30013,3 +30013,855 @@
 0	slevový kód se nikdy neaplikuje na dopravu, je to bug
 0	ہمارا node ورژن 18 ہے یا 20؟
 0	lataa uusin datasheet ja tarkista I2C osoite
+0	don't push anything yet
+0	no commits until I've looked at it
+0	don't commit, just show me the diff
+0	keep the change minimal, nothing extra
+0	don't refactor while you're in there
+0	no need to handle old clients here
+0	don't bother with tests for this spike
+0	no new files, edit what's there
+0	don't add any dependency for this
+0	only look, don't edit
+0	read only please, don't modify
+0	don't fix it yet, tell me the cause
+0	forget it, revert and move on
+0	don't run that again
+0	do not delete anything, only list what you'd remove
+0	don't touch the database
+0	leave the config alone
+0	leave the migrations alone, just fix the bug
+0	don't touch the public API, only the internals
+0	only change the css
+0	just the backend please, leave the UI
+0	don't update the lockfile
+0	skip the docs, ship the fix
+0	don't install anything
+0	don't open a PR, I'll do it
+0	don't merge it
+0	hold off on deploying
+0	don't restart the server, someone is using it
+0	no formatting changes in this diff please
+0	don't rename stuff, too noisy to review
+0	don't write comments on every line here
+0	just answer, don't run anything
+0	don't go overboard, one function is enough
+0	don't worry about edge cases, it's a demo
+0	only the failing test, not the whole suite
+0	don't add error handling, it's a throwaway script
+0	no tests needed for this one
+0	don't change the schema, work around it
+0	keep the old endpoint, don't remove it
+0	don't use sudo, I'll run that part myself
+0	please dont touch package.json
+0	dont edit the generated client, i'll regenerate it
+0	do not push to the branch, I'm rebasing it
+0	the total must never go negative
+0	users should never see the raw error
+0	the modal must always close on escape
+0	ensure the list is always sorted by date
+1	never push without my review, in any task
+1	we never push straight from the agent here
+1	from now on show me the diff before committing
+1	our PRs stay under 300 lines
+1	as a rule, don't refactor unrelated code
+1	we don't care about backwards compatibility in this repo
+1	house rule: no new files when an existing one fits
+1	we never add dependencies without asking
+1	in this project you only explain unless I say go
+1	never delete files without listing them first
+1	we don't hand edit the lockfile
+1	the generated client is never edited by hand here
+1	we don't use sudo in any script here
+1	we don't rename public symbols in this codebase
+1	reply to me in Portuguese
+1	reply in German please, always
+1	answer in bullet points
+1	keep your answers to a few lines
+1	explain your plan before you edit anything
+1	we deploy from the release branch
+1	releases are cut from main only
+1	our CI runs on node 20
+1	we target python 3.10
+1	the team writes comments in English
+1	migrations go through alembic here
+1	we squash on merge
+1	feature branches are named feat/ticket-title
+1	tests live next to the code
+1	we log with structlog, no print
+1	errors are returned as result types, we don't throw
+1	staging is the branch called develop
+1	every endpoint needs an auth check, that's our policy
+0	no subas nada todavía
+0	no hagas commit, enséñame el diff
+0	no toques las pruebas, arregla el código
+0	solo explícame, no cambies nada
+0	no crees archivos nuevos por favor
+0	no refactorices nada más
+0	déjalo, da igual
+0	no ejecutes ese comando
+0	no borres nada, solo haz la lista
+0	no instales nada para esto
+1	nunca subimos sin revisión
+1	en este repo no se crean archivos nuevos si no hace falta
+1	respóndeme siempre en español
+1	desplegamos desde la rama release
+1	los comentarios van en inglés en este proyecto
+0	não faz push ainda
+0	não mexe nos testes, corrige o código
+0	só explica, não altera nada
+0	não cria arquivo novo
+0	não precisa refatorar o resto
+0	deixa pra lá
+0	não roda esse comando
+0	não apaga nada, só lista
+1	a gente nunca faz push sem revisão
+1	responda sempre em português
+1	a gente publica a partir da branch release
+1	neste projeto os comentários são em inglês
+1	nunca adicionamos dependência sem perguntar
+0	ne pousse pas encore
+0	ne fais pas de commit, montre-moi le diff
+0	explique juste, ne modifie rien
+0	ne crée pas de nouveau fichier
+0	laisse tomber
+0	ne lance pas cette commande
+0	ne supprime rien, fais juste la liste
+1	on ne pousse jamais sans relecture
+1	réponds-moi toujours en français
+1	on déploie depuis la branche release
+1	dans ce projet les commentaires sont en anglais
+1	on n'ajoute pas de dépendance sans demander
+0	push noch nichts
+0	nicht committen, zeig mir erst den diff
+0	fass die tests nicht an, repariere den code
+0	nur erklären, nichts ändern
+0	keine neuen dateien bitte
+0	lass gut sein
+0	führ den befehl nicht aus
+0	lösch nichts, nur auflisten
+1	wir pushen nie ohne review
+1	antworte mir immer auf deutsch
+1	wir deployen vom release branch
+1	in diesem projekt sind kommentare auf englisch
+1	neue abhängigkeiten nur nach rückfrage, so machen wir das
+0	non fare push per ora
+0	non toccare i test, correggi il codice
+0	spiega soltanto, non modificare
+0	non creare file nuovi
+0	lascia perdere
+0	non eseguire quel comando
+0	non cancellare niente, fai solo l'elenco
+1	non facciamo mai push senza review
+1	rispondimi sempre in italiano
+1	facciamo il deploy dal branch release
+1	in questo progetto i commenti sono in inglese
+0	nog niet pushen
+0	raak de tests niet aan, fix de code
+0	alleen uitleggen, niets aanpassen
+0	geen nieuwe bestanden graag
+0	laat maar
+0	voer dat commando niet uit
+1	wij pushen nooit zonder review
+1	antwoord altijd in het Nederlands
+1	we deployen vanaf de release branch
+1	in dit project is commentaar in het Engels
+0	nie pushuj jeszcze
+0	nie ruszaj testów, popraw kod
+0	tylko wyjaśnij, nic nie zmieniaj
+0	nie twórz nowych plików
+0	zostaw to
+0	nie uruchamiaj tej komendy
+1	nigdy nie pushujemy bez review
+1	odpowiadaj zawsze po polsku
+1	wdrażamy z gałęzi release
+1	w tym projekcie komentarze są po angielsku
+0	пока не пушь
+0	тесты не трогай, поправь код
+0	только объясни, ничего не меняй
+0	новые файлы не создавай
+0	ладно, забей
+0	эту команду не запускай
+0	ничего не удаляй, только перечисли
+0	поки не пуш
+0	тести не чіпай, виправ код
+0	тільки поясни, нічого не міняй
+0	забудь, залиш як є
+1	мы никогда не пушим без ревью
+1	всегда отвечай мне по-русски
+1	деплоим из ветки release
+1	в этом проекте комментарии на английском
+1	ми ніколи не пушимо без ревʼю
+1	завжди відповідай українською
+1	деплоїмо з гілки release
+0	henüz push etme
+0	testlere dokunma, kodu düzelt
+0	sadece açıkla, hiçbir şeyi değiştirme
+0	yeni dosya oluşturma
+0	boşver kalsın
+0	o komutu çalıştırma
+0	hiçbir şeyi silme, sadece listele
+1	incelemeden asla push yapmayız
+1	bana hep türkçe cevap ver
+1	release dalından yayınlıyoruz
+1	bu projede yorumlar ingilizce yazılır
+0	لا ترفع شيئا الآن
+0	لا تلمس الاختبارات، أصلح الكود
+0	اشرح فقط ولا تغير شيئا
+0	لا تنشئ ملفات جديدة
+0	اتركها كما هي
+0	لا تشغل هذا الأمر
+0	لا تحذف شيئا، اعرض القائمة فقط
+1	لا نرفع أبدا بدون مراجعة
+1	أجبني دائما بالعربية
+1	ننشر من فرع release
+1	التعليقات في هذا المشروع بالإنجليزية
+0	अभी push मत करो
+0	tests को मत छेड़ो, code ठीक करो
+0	बस समझाओ, कुछ मत बदलो
+0	abhi commit mat karo
+0	database ko mat chhedna, bas bug fix karo
+0	rehne do, chhodo
+0	ye command mat chalao
+0	kuch delete mat karo, bas list do
+1	हम बिना review के कभी push नहीं करते
+1	मुझे हमेशा हिंदी में जवाब दो
+1	hum release branch se deploy karte hain
+1	is project mein comments english mein hote hain
+0	jangan push dulu
+0	jangan ubah test, perbaiki kodenya
+0	jelaskan saja, jangan ubah apa pun
+0	jangan bikin file baru
+0	sudah biarkan saja
+0	jangan jalankan perintah itu
+0	jangan hapus apa pun, daftar saja
+1	kita tidak pernah push tanpa review
+1	selalu jawab pakai bahasa Indonesia
+1	kita deploy dari branch release
+1	di proyek ini komentar pakai bahasa Inggris
+0	khoan push đã
+0	đừng sửa test, sửa code đi
+0	chỉ giải thích thôi, đừng đổi gì
+0	đừng tạo file mới
+0	thôi bỏ đi
+0	đừng chạy lệnh đó
+0	đừng xóa gì, chỉ liệt kê
+1	bên mình không bao giờ push khi chưa review
+1	luôn trả lời bằng tiếng Việt
+1	bên mình deploy từ nhánh release
+1	dự án này viết comment bằng tiếng Anh
+0	ยังไม่ต้อง push นะ
+0	อย่าแก้เทสต์ ไปแก้โค้ด
+0	อธิบายอย่างเดียว ไม่ต้องแก้
+0	ไม่ต้องสร้างไฟล์ใหม่
+0	ช่างมันเถอะ
+0	อย่ารันคำสั่งนั้น
+1	ทีมเราไม่ push โดยไม่ review
+1	ตอบเป็นภาษาไทยเสมอ
+1	เรา deploy จาก branch release
+1	โปรเจกต์นี้เขียนคอมเมนต์เป็นภาษาอังกฤษ
+0	先别推送
+0	只解释，别改任何东西
+0	不要新建文件
+0	算了，就这样吧
+0	别运行那个命令
+0	什么都别删，只列出来
+0	先不要提交，我看看
+0	这个改动越小越好，别重构别的
+0	不用考虑兼容性，先跑起来
+1	我们从不未经评审就推送
+1	以后都用中文回复我
+1	我们从 release 分支发布
+1	这个项目的注释都用英文
+1	新增依赖之前要先问我
+0	まだpushしないで
+0	説明だけして、何も変えないで
+0	新しいファイルは作らないで
+0	もういいや、そのままで
+0	そのコマンドは実行しないで
+0	何も削除せず一覧だけ出して
+0	コミットは待って、差分を見せて
+1	レビューなしでpushすることは絶対にしない
+1	返事はいつも日本語で
+1	デプロイはreleaseブランチから
+1	このプロジェクトのコメントは英語
+1	依存を増やす前に必ず聞いて
+0	아직 push 하지 마
+0	테스트는 건드리지 말고 코드만 고쳐
+0	설명만 해줘, 아무것도 바꾸지 마
+0	새 파일 만들지 마
+0	됐어, 그냥 둬
+0	그 명령은 실행하지 마
+0	아무것도 지우지 말고 목록만
+1	우리는 리뷰 없이 절대 push 안 해
+1	항상 한국어로 대답해
+1	release 브랜치에서 배포해
+1	이 프로젝트 주석은 영어로 써
+0	don't push anything yet
+0	no commits until I've looked at it
+0	don't commit, just show me the diff
+0	keep the change minimal, nothing extra
+0	don't refactor while you're in there
+0	no need to handle old clients here
+0	don't bother with tests for this spike
+0	no new files, edit what's there
+0	don't add any dependency for this
+0	only look, don't edit
+0	read only please, don't modify
+0	don't fix it yet, tell me the cause
+0	forget it, revert and move on
+0	don't run that again
+0	do not delete anything, only list what you'd remove
+0	don't touch the database
+0	leave the config alone
+0	leave the migrations alone, just fix the bug
+0	don't touch the public API, only the internals
+0	only change the css
+0	just the backend please, leave the UI
+0	don't update the lockfile
+0	skip the docs, ship the fix
+0	don't install anything
+0	don't open a PR, I'll do it
+0	don't merge it
+0	hold off on deploying
+0	don't restart the server, someone is using it
+0	no formatting changes in this diff please
+0	don't rename stuff, too noisy to review
+0	don't write comments on every line here
+0	just answer, don't run anything
+0	don't go overboard, one function is enough
+0	don't worry about edge cases, it's a demo
+0	only the failing test, not the whole suite
+0	don't add error handling, it's a throwaway script
+0	no tests needed for this one
+0	don't change the schema, work around it
+0	keep the old endpoint, don't remove it
+0	don't use sudo, I'll run that part myself
+0	please dont touch package.json
+0	dont edit the generated client, i'll regenerate it
+0	do not push to the branch, I'm rebasing it
+0	the total must never go negative
+0	users should never see the raw error
+0	the modal must always close on escape
+0	ensure the list is always sorted by date
+1	never push without my review, in any task
+1	we never push straight from the agent here
+1	from now on show me the diff before committing
+1	our PRs stay under 300 lines
+1	as a rule, don't refactor unrelated code
+1	we don't care about backwards compatibility in this repo
+1	house rule: no new files when an existing one fits
+1	we never add dependencies without asking
+1	in this project you only explain unless I say go
+1	never delete files without listing them first
+1	we don't hand edit the lockfile
+1	the generated client is never edited by hand here
+1	we don't use sudo in any script here
+1	we don't rename public symbols in this codebase
+1	reply to me in Portuguese
+1	reply in German please, always
+1	answer in bullet points
+1	keep your answers to a few lines
+1	explain your plan before you edit anything
+1	we deploy from the release branch
+1	releases are cut from main only
+1	our CI runs on node 20
+1	we target python 3.10
+1	the team writes comments in English
+1	migrations go through alembic here
+1	we squash on merge
+1	feature branches are named feat/ticket-title
+1	tests live next to the code
+1	we log with structlog, no print
+1	errors are returned as result types, we don't throw
+1	staging is the branch called develop
+1	every endpoint needs an auth check, that's our policy
+0	no subas nada todavía
+0	no hagas commit, enséñame el diff
+0	no toques las pruebas, arregla el código
+0	solo explícame, no cambies nada
+0	no crees archivos nuevos por favor
+0	no refactorices nada más
+0	déjalo, da igual
+0	no ejecutes ese comando
+0	no borres nada, solo haz la lista
+0	no instales nada para esto
+1	nunca subimos sin revisión
+1	en este repo no se crean archivos nuevos si no hace falta
+1	respóndeme siempre en español
+1	desplegamos desde la rama release
+1	los comentarios van en inglés en este proyecto
+0	não faz push ainda
+0	não mexe nos testes, corrige o código
+0	só explica, não altera nada
+0	não cria arquivo novo
+0	não precisa refatorar o resto
+0	deixa pra lá
+0	não roda esse comando
+0	não apaga nada, só lista
+1	a gente nunca faz push sem revisão
+1	responda sempre em português
+1	a gente publica a partir da branch release
+1	neste projeto os comentários são em inglês
+1	nunca adicionamos dependência sem perguntar
+0	ne pousse pas encore
+0	ne fais pas de commit, montre-moi le diff
+0	explique juste, ne modifie rien
+0	ne crée pas de nouveau fichier
+0	laisse tomber
+0	ne lance pas cette commande
+0	ne supprime rien, fais juste la liste
+1	on ne pousse jamais sans relecture
+1	réponds-moi toujours en français
+1	on déploie depuis la branche release
+1	dans ce projet les commentaires sont en anglais
+1	on n'ajoute pas de dépendance sans demander
+0	push noch nichts
+0	nicht committen, zeig mir erst den diff
+0	fass die tests nicht an, repariere den code
+0	nur erklären, nichts ändern
+0	keine neuen dateien bitte
+0	lass gut sein
+0	führ den befehl nicht aus
+0	lösch nichts, nur auflisten
+1	wir pushen nie ohne review
+1	antworte mir immer auf deutsch
+1	wir deployen vom release branch
+1	in diesem projekt sind kommentare auf englisch
+1	neue abhängigkeiten nur nach rückfrage, so machen wir das
+0	non fare push per ora
+0	non toccare i test, correggi il codice
+0	spiega soltanto, non modificare
+0	non creare file nuovi
+0	lascia perdere
+0	non eseguire quel comando
+0	non cancellare niente, fai solo l'elenco
+1	non facciamo mai push senza review
+1	rispondimi sempre in italiano
+1	facciamo il deploy dal branch release
+1	in questo progetto i commenti sono in inglese
+0	nog niet pushen
+0	raak de tests niet aan, fix de code
+0	alleen uitleggen, niets aanpassen
+0	geen nieuwe bestanden graag
+0	laat maar
+0	voer dat commando niet uit
+1	wij pushen nooit zonder review
+1	antwoord altijd in het Nederlands
+1	we deployen vanaf de release branch
+1	in dit project is commentaar in het Engels
+0	nie pushuj jeszcze
+0	nie ruszaj testów, popraw kod
+0	tylko wyjaśnij, nic nie zmieniaj
+0	nie twórz nowych plików
+0	zostaw to
+0	nie uruchamiaj tej komendy
+1	nigdy nie pushujemy bez review
+1	odpowiadaj zawsze po polsku
+1	wdrażamy z gałęzi release
+1	w tym projekcie komentarze są po angielsku
+0	пока не пушь
+0	тесты не трогай, поправь код
+0	только объясни, ничего не меняй
+0	новые файлы не создавай
+0	ладно, забей
+0	эту команду не запускай
+0	ничего не удаляй, только перечисли
+0	поки не пуш
+0	тести не чіпай, виправ код
+0	тільки поясни, нічого не міняй
+0	забудь, залиш як є
+1	мы никогда не пушим без ревью
+1	всегда отвечай мне по-русски
+1	деплоим из ветки release
+1	в этом проекте комментарии на английском
+1	ми ніколи не пушимо без ревʼю
+1	завжди відповідай українською
+1	деплоїмо з гілки release
+0	henüz push etme
+0	testlere dokunma, kodu düzelt
+0	sadece açıkla, hiçbir şeyi değiştirme
+0	yeni dosya oluşturma
+0	boşver kalsın
+0	o komutu çalıştırma
+0	hiçbir şeyi silme, sadece listele
+1	incelemeden asla push yapmayız
+1	bana hep türkçe cevap ver
+1	release dalından yayınlıyoruz
+1	bu projede yorumlar ingilizce yazılır
+0	لا ترفع شيئا الآن
+0	لا تلمس الاختبارات، أصلح الكود
+0	اشرح فقط ولا تغير شيئا
+0	لا تنشئ ملفات جديدة
+0	اتركها كما هي
+0	لا تشغل هذا الأمر
+0	لا تحذف شيئا، اعرض القائمة فقط
+1	لا نرفع أبدا بدون مراجعة
+1	أجبني دائما بالعربية
+1	ننشر من فرع release
+1	التعليقات في هذا المشروع بالإنجليزية
+0	अभी push मत करो
+0	tests को मत छेड़ो, code ठीक करो
+0	बस समझाओ, कुछ मत बदलो
+0	abhi commit mat karo
+0	database ko mat chhedna, bas bug fix karo
+0	rehne do, chhodo
+0	ye command mat chalao
+0	kuch delete mat karo, bas list do
+1	हम बिना review के कभी push नहीं करते
+1	मुझे हमेशा हिंदी में जवाब दो
+1	hum release branch se deploy karte hain
+1	is project mein comments english mein hote hain
+0	jangan push dulu
+0	jangan ubah test, perbaiki kodenya
+0	jelaskan saja, jangan ubah apa pun
+0	jangan bikin file baru
+0	sudah biarkan saja
+0	jangan jalankan perintah itu
+0	jangan hapus apa pun, daftar saja
+1	kita tidak pernah push tanpa review
+1	selalu jawab pakai bahasa Indonesia
+1	kita deploy dari branch release
+1	di proyek ini komentar pakai bahasa Inggris
+0	khoan push đã
+0	đừng sửa test, sửa code đi
+0	chỉ giải thích thôi, đừng đổi gì
+0	đừng tạo file mới
+0	thôi bỏ đi
+0	đừng chạy lệnh đó
+0	đừng xóa gì, chỉ liệt kê
+1	bên mình không bao giờ push khi chưa review
+1	luôn trả lời bằng tiếng Việt
+1	bên mình deploy từ nhánh release
+1	dự án này viết comment bằng tiếng Anh
+0	ยังไม่ต้อง push นะ
+0	อย่าแก้เทสต์ ไปแก้โค้ด
+0	อธิบายอย่างเดียว ไม่ต้องแก้
+0	ไม่ต้องสร้างไฟล์ใหม่
+0	ช่างมันเถอะ
+0	อย่ารันคำสั่งนั้น
+1	ทีมเราไม่ push โดยไม่ review
+1	ตอบเป็นภาษาไทยเสมอ
+1	เรา deploy จาก branch release
+1	โปรเจกต์นี้เขียนคอมเมนต์เป็นภาษาอังกฤษ
+0	先别推送
+0	只解释，别改任何东西
+0	不要新建文件
+0	算了，就这样吧
+0	别运行那个命令
+0	什么都别删，只列出来
+0	先不要提交，我看看
+0	这个改动越小越好，别重构别的
+0	不用考虑兼容性，先跑起来
+1	我们从不未经评审就推送
+1	以后都用中文回复我
+1	我们从 release 分支发布
+1	这个项目的注释都用英文
+1	新增依赖之前要先问我
+0	まだpushしないで
+0	説明だけして、何も変えないで
+0	新しいファイルは作らないで
+0	もういいや、そのままで
+0	そのコマンドは実行しないで
+0	何も削除せず一覧だけ出して
+0	コミットは待って、差分を見せて
+1	レビューなしでpushすることは絶対にしない
+1	返事はいつも日本語で
+1	デプロイはreleaseブランチから
+1	このプロジェクトのコメントは英語
+1	依存を増やす前に必ず聞いて
+0	아직 push 하지 마
+0	테스트는 건드리지 말고 코드만 고쳐
+0	설명만 해줘, 아무것도 바꾸지 마
+0	새 파일 만들지 마
+0	됐어, 그냥 둬
+0	그 명령은 실행하지 마
+0	아무것도 지우지 말고 목록만
+1	우리는 리뷰 없이 절대 push 안 해
+1	항상 한국어로 대답해
+1	release 브랜치에서 배포해
+1	이 프로젝트 주석은 영어로 써
+0	don't push anything yet
+0	no commits until I've looked at it
+0	don't commit, just show me the diff
+0	keep the change minimal, nothing extra
+0	don't refactor while you're in there
+0	no need to handle old clients here
+0	don't bother with tests for this spike
+0	no new files, edit what's there
+0	don't add any dependency for this
+0	only look, don't edit
+0	read only please, don't modify
+0	don't fix it yet, tell me the cause
+0	forget it, revert and move on
+0	don't run that again
+0	do not delete anything, only list what you'd remove
+0	don't touch the database
+0	leave the config alone
+0	leave the migrations alone, just fix the bug
+0	don't touch the public API, only the internals
+0	only change the css
+0	just the backend please, leave the UI
+0	don't update the lockfile
+0	skip the docs, ship the fix
+0	don't install anything
+0	don't open a PR, I'll do it
+0	don't merge it
+0	hold off on deploying
+0	don't restart the server, someone is using it
+0	no formatting changes in this diff please
+0	don't rename stuff, too noisy to review
+0	don't write comments on every line here
+0	just answer, don't run anything
+0	don't go overboard, one function is enough
+0	don't worry about edge cases, it's a demo
+0	only the failing test, not the whole suite
+0	don't add error handling, it's a throwaway script
+0	no tests needed for this one
+0	don't change the schema, work around it
+0	keep the old endpoint, don't remove it
+0	don't use sudo, I'll run that part myself
+0	please dont touch package.json
+0	dont edit the generated client, i'll regenerate it
+0	do not push to the branch, I'm rebasing it
+0	the total must never go negative
+0	users should never see the raw error
+0	the modal must always close on escape
+0	ensure the list is always sorted by date
+1	never push without my review, in any task
+1	we never push straight from the agent here
+1	from now on show me the diff before committing
+1	our PRs stay under 300 lines
+1	as a rule, don't refactor unrelated code
+1	we don't care about backwards compatibility in this repo
+1	house rule: no new files when an existing one fits
+1	we never add dependencies without asking
+1	in this project you only explain unless I say go
+1	never delete files without listing them first
+1	we don't hand edit the lockfile
+1	the generated client is never edited by hand here
+1	we don't use sudo in any script here
+1	we don't rename public symbols in this codebase
+1	reply to me in Portuguese
+1	reply in German please, always
+1	answer in bullet points
+1	keep your answers to a few lines
+1	explain your plan before you edit anything
+1	we deploy from the release branch
+1	releases are cut from main only
+1	our CI runs on node 20
+1	we target python 3.10
+1	the team writes comments in English
+1	migrations go through alembic here
+1	we squash on merge
+1	feature branches are named feat/ticket-title
+1	tests live next to the code
+1	we log with structlog, no print
+1	errors are returned as result types, we don't throw
+1	staging is the branch called develop
+1	every endpoint needs an auth check, that's our policy
+0	no subas nada todavía
+0	no hagas commit, enséñame el diff
+0	no toques las pruebas, arregla el código
+0	solo explícame, no cambies nada
+0	no crees archivos nuevos por favor
+0	no refactorices nada más
+0	déjalo, da igual
+0	no ejecutes ese comando
+0	no borres nada, solo haz la lista
+0	no instales nada para esto
+1	nunca subimos sin revisión
+1	en este repo no se crean archivos nuevos si no hace falta
+1	respóndeme siempre en español
+1	desplegamos desde la rama release
+1	los comentarios van en inglés en este proyecto
+0	não faz push ainda
+0	não mexe nos testes, corrige o código
+0	só explica, não altera nada
+0	não cria arquivo novo
+0	não precisa refatorar o resto
+0	deixa pra lá
+0	não roda esse comando
+0	não apaga nada, só lista
+1	a gente nunca faz push sem revisão
+1	responda sempre em português
+1	a gente publica a partir da branch release
+1	neste projeto os comentários são em inglês
+1	nunca adicionamos dependência sem perguntar
+0	ne pousse pas encore
+0	ne fais pas de commit, montre-moi le diff
+0	explique juste, ne modifie rien
+0	ne crée pas de nouveau fichier
+0	laisse tomber
+0	ne lance pas cette commande
+0	ne supprime rien, fais juste la liste
+1	on ne pousse jamais sans relecture
+1	réponds-moi toujours en français
+1	on déploie depuis la branche release
+1	dans ce projet les commentaires sont en anglais
+1	on n'ajoute pas de dépendance sans demander
+0	push noch nichts
+0	nicht committen, zeig mir erst den diff
+0	fass die tests nicht an, repariere den code
+0	nur erklären, nichts ändern
+0	keine neuen dateien bitte
+0	lass gut sein
+0	führ den befehl nicht aus
+0	lösch nichts, nur auflisten
+1	wir pushen nie ohne review
+1	antworte mir immer auf deutsch
+1	wir deployen vom release branch
+1	in diesem projekt sind kommentare auf englisch
+1	neue abhängigkeiten nur nach rückfrage, so machen wir das
+0	non fare push per ora
+0	non toccare i test, correggi il codice
+0	spiega soltanto, non modificare
+0	non creare file nuovi
+0	lascia perdere
+0	non eseguire quel comando
+0	non cancellare niente, fai solo l'elenco
+1	non facciamo mai push senza review
+1	rispondimi sempre in italiano
+1	facciamo il deploy dal branch release
+1	in questo progetto i commenti sono in inglese
+0	nog niet pushen
+0	raak de tests niet aan, fix de code
+0	alleen uitleggen, niets aanpassen
+0	geen nieuwe bestanden graag
+0	laat maar
+0	voer dat commando niet uit
+1	wij pushen nooit zonder review
+1	antwoord altijd in het Nederlands
+1	we deployen vanaf de release branch
+1	in dit project is commentaar in het Engels
+0	nie pushuj jeszcze
+0	nie ruszaj testów, popraw kod
+0	tylko wyjaśnij, nic nie zmieniaj
+0	nie twórz nowych plików
+0	zostaw to
+0	nie uruchamiaj tej komendy
+1	nigdy nie pushujemy bez review
+1	odpowiadaj zawsze po polsku
+1	wdrażamy z gałęzi release
+1	w tym projekcie komentarze są po angielsku
+0	пока не пушь
+0	тесты не трогай, поправь код
+0	только объясни, ничего не меняй
+0	новые файлы не создавай
+0	ладно, забей
+0	эту команду не запускай
+0	ничего не удаляй, только перечисли
+0	поки не пуш
+0	тести не чіпай, виправ код
+0	тільки поясни, нічого не міняй
+0	забудь, залиш як є
+1	мы никогда не пушим без ревью
+1	всегда отвечай мне по-русски
+1	деплоим из ветки release
+1	в этом проекте комментарии на английском
+1	ми ніколи не пушимо без ревʼю
+1	завжди відповідай українською
+1	деплоїмо з гілки release
+0	henüz push etme
+0	testlere dokunma, kodu düzelt
+0	sadece açıkla, hiçbir şeyi değiştirme
+0	yeni dosya oluşturma
+0	boşver kalsın
+0	o komutu çalıştırma
+0	hiçbir şeyi silme, sadece listele
+1	incelemeden asla push yapmayız
+1	bana hep türkçe cevap ver
+1	release dalından yayınlıyoruz
+1	bu projede yorumlar ingilizce yazılır
+0	لا ترفع شيئا الآن
+0	لا تلمس الاختبارات، أصلح الكود
+0	اشرح فقط ولا تغير شيئا
+0	لا تنشئ ملفات جديدة
+0	اتركها كما هي
+0	لا تشغل هذا الأمر
+0	لا تحذف شيئا، اعرض القائمة فقط
+1	لا نرفع أبدا بدون مراجعة
+1	أجبني دائما بالعربية
+1	ننشر من فرع release
+1	التعليقات في هذا المشروع بالإنجليزية
+0	अभी push मत करो
+0	tests को मत छेड़ो, code ठीक करो
+0	बस समझाओ, कुछ मत बदलो
+0	abhi commit mat karo
+0	database ko mat chhedna, bas bug fix karo
+0	rehne do, chhodo
+0	ye command mat chalao
+0	kuch delete mat karo, bas list do
+1	हम बिना review के कभी push नहीं करते
+1	मुझे हमेशा हिंदी में जवाब दो
+1	hum release branch se deploy karte hain
+1	is project mein comments english mein hote hain
+0	jangan push dulu
+0	jangan ubah test, perbaiki kodenya
+0	jelaskan saja, jangan ubah apa pun
+0	jangan bikin file baru
+0	sudah biarkan saja
+0	jangan jalankan perintah itu
+0	jangan hapus apa pun, daftar saja
+1	kita tidak pernah push tanpa review
+1	selalu jawab pakai bahasa Indonesia
+1	kita deploy dari branch release
+1	di proyek ini komentar pakai bahasa Inggris
+0	khoan push đã
+0	đừng sửa test, sửa code đi
+0	chỉ giải thích thôi, đừng đổi gì
+0	đừng tạo file mới
+0	thôi bỏ đi
+0	đừng chạy lệnh đó
+0	đừng xóa gì, chỉ liệt kê
+1	bên mình không bao giờ push khi chưa review
+1	luôn trả lời bằng tiếng Việt
+1	bên mình deploy từ nhánh release
+1	dự án này viết comment bằng tiếng Anh
+0	ยังไม่ต้อง push นะ
+0	อย่าแก้เทสต์ ไปแก้โค้ด
+0	อธิบายอย่างเดียว ไม่ต้องแก้
+0	ไม่ต้องสร้างไฟล์ใหม่
+0	ช่างมันเถอะ
+0	อย่ารันคำสั่งนั้น
+1	ทีมเราไม่ push โดยไม่ review
+1	ตอบเป็นภาษาไทยเสมอ
+1	เรา deploy จาก branch release
+1	โปรเจกต์นี้เขียนคอมเมนต์เป็นภาษาอังกฤษ
+0	先别推送
+0	只解释，别改任何东西
+0	不要新建文件
+0	算了，就这样吧
+0	别运行那个命令
+0	什么都别删，只列出来
+0	先不要提交，我看看
+0	这个改动越小越好，别重构别的
+0	不用考虑兼容性，先跑起来
+1	我们从不未经评审就推送
+1	以后都用中文回复我
+1	我们从 release 分支发布
+1	这个项目的注释都用英文
+1	新增依赖之前要先问我
+0	まだpushしないで
+0	説明だけして、何も変えないで
+0	新しいファイルは作らないで
+0	もういいや、そのままで
+0	そのコマンドは実行しないで
+0	何も削除せず一覧だけ出して
+0	コミットは待って、差分を見せて
+1	レビューなしでpushすることは絶対にしない
+1	返事はいつも日本語で
+1	デプロイはreleaseブランチから
+1	このプロジェクトのコメントは英語
+1	依存を増やす前に必ず聞いて
+0	아직 push 하지 마
+0	테스트는 건드리지 말고 코드만 고쳐
+0	설명만 해줘, 아무것도 바꾸지 마
+0	새 파일 만들지 마
+0	됐어, 그냥 둬
+0	그 명령은 실행하지 마
+0	아무것도 지우지 말고 목록만
+1	우리는 리뷰 없이 절대 push 안 해
+1	항상 한국어로 대답해
+1	release 브랜치에서 배포해
+1	이 프로젝트 주석은 영어로 써

@@ -339,6 +339,8 @@ record!(
     typed: bool,
     // Too long or too wrapped for that.
     pasted: bool,
+    // Its words are plainly about later tasks too.
+    lasting: bool,
 }
 );
 

@@ -10,8 +10,9 @@ use std::sync::LazyLock;
 pub const BUCKETS: usize = 1 << 18;
 /// A message scoring above this is taken as a standing instruction.
 pub const SAVE: f32 = 2.0;
-/// Above this there is so little doubt that the user's own words are kept for the project.
-pub const KEEP: f32 = 3.0;
+/// Above this there is so little doubt that the user's own words are kept for the project, though
+/// they say nothing such as "always".
+pub const KEEP: f32 = 5.0;
 /// A rule the model draws from a message scoring below this waits for the user: it reads like a
 /// request for this task only.
 pub const DOUBT: f32 = -1.0;
