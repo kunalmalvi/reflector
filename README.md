@@ -36,9 +36,9 @@
 <table align="center">
   <tr>
     <td align="center" width="25%"><h2>24</h2><sub>AI coding tools, 19 run for<br/>real with a <a href="#-what-was-tested-and-how">scripted model</a></sub></td>
-    <td align="center" width="25%"><h2>1–16&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
+    <td align="center" width="25%"><h2>1–20&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
     <td align="center" width="25%"><h2>0</h2><sub>network calls while it runs,<br/>no API keys or accounts</sub></td>
-    <td align="center" width="25%"><h2>1</h2><sub>program of 3–4 MB,<br/>nothing to compile</sub></td>
+    <td align="center" width="25%"><h2>1</h2><sub>program of 3.3–4.4 MiB,<br/>nothing to compile</sub></td>
   </tr>
 </table>
 
@@ -418,18 +418,28 @@ A rule the model wrote because something kept failing stays in its session, sinc
 
 ## ⚡ Performance
 
-Medians for the released Linux x86_64 program (1.5.1) on an 8-CPU machine, including starting the program:
+Medians of 100 runs, version 1.7.0, Linux x86_64, Intel Xeon Platinum 8488C with 8 logical processors and 31 GiB of memory, including starting the program:
 
-| Step | Time |
-|---|---|
-| Session start | 1 ms |
-| Your message | 3 ms, or 16 ms when it is a correction |
-| Before a tool call | 4 ms |
-| After a tool call | 3 ms, or 8 ms after a failure |
-| End of a turn | 4 ms |
-| A tool, message or reply of 8 MB | under half a second |
+| Step | The program | Through the plugin's launcher |
+|---|---|---|
+| Session start | 1 ms | 4 ms |
+| Your message | 3 ms | 6 ms |
+| Your message, when it is a correction | 17 ms | 20 ms |
+| Before a tool call | 5 ms | 8 ms |
+| After a tool call | 3 ms | 6 ms |
+| After a failure | 9 ms | 12 ms |
+| End of a turn | 6 ms | 9 ms |
 
-A very large session takes about 50 ms a step.
+Claude Code and Codex start `dist/reflector`, which on Linux and macOS is a shell script that picks the binary: the last column. `reflector install` points other tools at the program itself.
+
+A tool, message or reply of 8 MB takes under 0.6 s. After 500 different failures in one session a step takes about 22 ms.
+
+Times depend on the machine. Measure yours:
+
+```bash
+python3 scripts/bench.py                                # as the plugins run it
+python3 scripts/bench.py dist/reflector-linux-x86_64    # the program alone
+```
 
 ## 🔒 Privacy and security
 

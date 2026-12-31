@@ -2,7 +2,10 @@
 """Times Reflector's hooks and prints the machine they ran on: `bench.py [program]`.
 
 Every time includes starting the program, which is what a harness waits for. The program defaults to
-the released one in `dist/`. Nothing outside a temporary folder is read or written.
+`dist/reflector`, which is what the Claude Code and Codex plugins run: on Linux and macOS a shell
+script that picks the binary for the machine. Name a binary, such as
+`dist/reflector-linux-x86_64`, to time it without the script. Nothing outside a temporary folder is
+read or written.
 """
 
 import json
@@ -74,7 +77,7 @@ def main():
     default = ROOT / "dist" / ("reflector.exe" if os.name == "nt" else "reflector")
     bench = Bench(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else default)
     version = subprocess.run([bench.program, "version"], capture_output=True, text=True, check=True).stdout.strip()
-    print(f"Reflector {version}")
+    print(f"Reflector {version}, run as {Path(bench.program).name}")
     print(f"System: {platform.system()} {platform.release()} ({platform.machine()})")
     print(f"CPU: {cpu()}, {os.cpu_count()} logical processors")
     print(f"Memory: {memory()}")
