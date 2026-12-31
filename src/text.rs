@@ -232,6 +232,18 @@ static TOKEN_PATTERNS: LazyLock<Vec<Re>> = LazyLock::new(|| {
         r"(?-u:\b)ATATT3[A-Za-z0-9_=-]{20,}",
         r"(?-u:\b)(?:glptt-|gldt-|glrt-|lin_api_|NRAK-)[A-Za-z0-9_-]{16,}",
         r"(?-u:\b)(?:r8_[A-Za-z0-9]{30,}|dop_v1_[0-9a-f]{40,}|hvs\.[A-Za-z0-9_-]{20,})",
+        // Databricks, Doppler, Notion, Supabase, Figma, Postman, Grafana and Airtable.
+        r"(?-u:\b)dapi[0-9a-f]{32}(?-u:\b)",
+        r"(?-u:\b)dp\.(?:pt|st|ct|sa|scim|audit)\.[A-Za-z0-9]{30,}",
+        r"(?-u:\b)(?:ntn_|sbp_)[A-Za-z0-9]{30,}(?-u:\b)",
+        r"(?-u:\b)(?:figd_|PMAK-|glsa_|glc_)[A-Za-z0-9_-]{24,}",
+        r"(?-u:\b)pat[A-Za-z0-9]{14}\.[A-Za-z0-9]{40,}(?-u:\b)",
+        // Perplexity, age, Resend, Square and Facebook.
+        r"(?-u:\b)pplx-[A-Za-z0-9]{32,}(?-u:\b)",
+        r"(?-u:\b)AGE-SECRET-KEY-1[0-9A-Za-z]{40,}",
+        r"(?-u:\b)re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}(?-u:\b)",
+        r"(?-u:\b)sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}",
+        r"(?-u:\b)EAA[A-Za-z0-9]{60,}(?-u:\b)",
         // Twilio and Mailgun keys.
         r"(?-u:\b)(?:SK|key-)[0-9a-f]{32}(?-u:\b)",
         // Telegram bots: the id, a colon and the key, often written straight after `bot` in a URL.
@@ -543,14 +555,21 @@ fn redact_program_passwords(input: &str) -> String {
     if s.contains("</") {
         s = re!(r"(?i)(<(?:password|secret|token|api[_-]?key)>)[^<>$\[{\n]+(</)").replace_all(&s, "${1}[redacted]${2}");
     }
-    if s.contains("sudo") || s.contains("-stdin") {
+    if s.contains("sudo") || s.contains("-stdin") || s.contains("--with-token") {
         // A word piped into `sudo -S` or `--password-stdin` is the password, when it looks like one.
-        s = re!(r#"(?-u:\b)(echo[ \t]+["']?)[^\s"'|$<\[]*[0-9!@#%^&*][^\s"'|]*(["']?[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-[a-zA-Z]+[ \t]+)*-[a-zA-Z]*S|[^|;&\n]*--(?:password|token)-stdin))"#)
+        s = re!(r#"(?-u:\b)(echo[ \t]+["']?)[^\s"'|$<\[]*[0-9!@#%^&*][^\s"'|]*(["']?[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-[a-zA-Z]+[ \t]+)*-[a-zA-Z]*S|[^|;&\n]*--(?:(?:password|token)-stdin|with-token)))"#)
             .replace_all(&s, "${1}[redacted]${2}");
     }
     // "the password is X", typed by a person.
     s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
         .replace_all(&s, "${1}[redacted]");
+    // "API key: X", and a row of a table that pairs the name of a secret with its value.
+    s = re!(r"(?i)(?-u:\b)((?:api key|access token|secret key|access key|client secret)[ \t]*:[ \t]+)[^\s,;\[<$|]*[0-9][^\s,;|]{7,}")
+        .replace_all(&s, "${1}[redacted]");
+    if s.contains('|') {
+        s = re!(r"(?i)(\|[ \t]*(?:password|passwd|token|secret|api[_ -]?key|access[_ -]?key|client[_ -]?secret)[ \t]*\|[ \t]*)[^\s|\[<$*]*[0-9][^\s|]{7,}")
+            .replace_all(&s, "${1}[redacted]");
+    }
     // SQL: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`.
     s = re!(r"(?i)(?-u:\b)((?:(?:with|encrypted|unencrypted|(?:user|role)[ \t]+[^ \t\n']+)[ \t]+password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")
         .replace_all(&s, "${1}'[redacted]'");

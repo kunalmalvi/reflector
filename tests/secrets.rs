@@ -642,3 +642,68 @@ fn ordinary_code_stays_as_written() {
         assert_eq!(redact(text), text);
     }
 }
+
+/// A string of `n` characters of `alphabet`. Built here so that no scanner takes this file for a leak.
+fn made_of(alphabet: &str, n: usize) -> String {
+    alphabet.chars().cycle().take(n).collect()
+}
+
+#[test]
+fn keys_of_many_providers_are_redacted() {
+    let any = "Zq7Xw2Lm9Rt4Vb8Nc3Ks6";
+    let hex = "9f3a07bc21de";
+    let upper = "Q7X2L9R4V8N3K6";
+    for (prefix, alphabet, n) in [
+        ("AKIA", upper, 16),
+        ("ghp_", any, 36),
+        ("glpat-", any, 20),
+        ("sk_live_", any, 24),
+        ("sk-proj-", any, 40),
+        ("AIza", any, 35),
+        ("npm_", any, 36),
+        ("hf_", any, 34),
+        ("SK", hex, 32),
+        ("key-", hex, 32),
+        ("dop_v1_", hex, 64),
+        ("dapi", hex, 32),
+        ("dp.pt.", any, 40),
+        ("ntn_", any, 46),
+        ("sbp_", any, 40),
+        ("figd_", any, 40),
+        ("PMAK-", any, 59),
+        ("glsa_", any, 40),
+        ("patAbCdEfGh123456.", any, 64),
+        ("pplx-", any, 48),
+        ("AGE-SECRET-KEY-1", upper, 58),
+        ("re_AbCd1234_", any, 24),
+        ("sq0atp-", any, 22),
+        ("EAAG", any, 90),
+    ] {
+        let key = format!("{prefix}{}", made_of(alphabet, n));
+        let said = redact(&format!("request failed for {key} today"));
+        assert!(!said.contains(&key), "{prefix}: {said}");
+    }
+}
+
+#[test]
+fn a_secret_is_redacted_in_a_table_in_prose_and_in_a_pipe() {
+    let secret = made_of("Zq7Xw2Lm9Rt4Vb8Nc3Ks6", 24);
+    for text in [
+        format!("| password | {secret} |"),
+        format!("| API key | {secret} | prod |"),
+        format!("API key: {secret}"),
+        format!("The access token: {secret} expired"),
+        format!("echo {secret} | gh auth login --with-token"),
+    ] {
+        assert!(!redact(&text).contains(&secret), "{text}");
+    }
+    for plain in [
+        "| password | required |",
+        "| token | string |",
+        "API key: see the dashboard",
+        "Access token: expired",
+        "call re_compile_pattern_for_every_line_of_input_now",
+    ] {
+        assert_eq!(redact(plain), plain);
+    }
+}
