@@ -92,12 +92,13 @@ struct Place {
 }
 
 fn place(store: &Store, cwd: &str) -> Place {
-    let spelled = project_root(cwd).to_string_lossy().into_owned();
-    let start = resolve(if cwd.is_empty() { "." } else { cwd });
-    let real = std::fs::canonicalize(&start).map_or(start, without_verbatim);
+    let spelled = project_root(cwd);
+    // The root is what is resolved: a link to a folder somewhere else, inside a project, is still
+    // part of that project.
+    let real = std::fs::canonicalize(&spelled).map_or_else(|_| spelled.clone(), without_verbatim);
     let root = project_root(&real.to_string_lossy()).to_string_lossy().into_owned();
     let file = memory_file(store, &root);
-    let linked = Some(memory_file(store, &spelled)).filter(|old| *old != file && old.is_file());
+    let linked = Some(memory_file(store, &spelled.to_string_lossy())).filter(|old| *old != file && old.is_file());
     Place { root, file, linked }
 }
 

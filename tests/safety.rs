@@ -137,6 +137,10 @@ fn a_project_has_one_memory_however_its_folder_is_reached() {
     let through = link.to_string_lossy();
     assert_eq!(load_memory(&env.store, &through).rules.len(), 1);
     assert_eq!(load_memory(&env.store, &env.repo.str()).rules.len(), 1);
+    // A link inside the project to a folder elsewhere is still the project.
+    std::os::unix::fs::symlink(outside.path(), env.repo.join("data")).unwrap();
+    let inside = env.repo.join("data");
+    assert_eq!(load_memory(&env.store, &inside.to_string_lossy()).rules.len(), 1);
 }
 
 #[test]
