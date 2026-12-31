@@ -227,7 +227,7 @@ Reflector: r2 saved from your words: … (/reflector remove r2 undoes it)
 | A strong model, three runs | 96 to 99 of 105, all 35 non-English ones | 0 of 177 |
 | A real model inside a real tool, one run | 8 of 8, in 7 languages | 0 of 6 |
 
-The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. The last row is `tests/e2e/live.py` with Kiro CLI and its default model: a new session also followed the saved rule 2 of 2 times. It is a small sample. Small local models do much worse. Across CI runs with slightly different wording, Qwen 2.5 7B saved 0 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests. With a small model, use `mode confirm`.
+The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. The last row is `tests/e2e/live.py` with Kiro CLI and its default model: a new session also followed the saved rule 2 of 2 times. It is a small sample. Small local models do much worse. In the CI run for 1.7.0, with 20 corrections and 20 ordinary messages, Qwen 2.5 7B saved 1 correction and no ordinary message, and Llama 3.1 8B saved 6 corrections and also 2 ordinary messages. In one conversation of 20 messages, neither saved any of the 6 corrections in it: the model stops following the instruction as the conversation goes on. Rules after a repeated failure work far better: 15 of 15 and 13 of 15. With a small model, use `mode confirm`, and add what matters with `/reflector add`.
 
 **Rules that wait for you.** A rule the model wrote is not applied until you run `/reflector approve` when it asks for something hard to undo (deleting data, deploying, publishing, force pushing, running as root), or when it seems to say the opposite of your words ("don't use npm" written as "always use npm"). Both checks read English rule text and known wording, so they catch the plain cases, not every mistake. `/reflector confirm-risky off` turns them off.
 
@@ -299,7 +299,7 @@ Two different kinds of test, which show different things:
 | End to end in CI, whenever the program changes | 19 tools | **No.** A script plays the model | Reflector is wired into each tool correctly |
 | Live run, once, on version 1.5.0 | Kiro CLI only | Yes, its default model | 8 of 8 corrections in 7 languages became rules, 0 of 6 ordinary messages did |
 | A strong model given Reflector's text directly | No | Yes | 96 to 99 of 105 corrections became rules, 0 of 177 ordinary messages |
-| Small local models in CI | Claude Code and Codex | Yes, Qwen 2.5 7B and Llama 3.1 8B | Small models miss a lot |
+| Small local models in CI | Claude Code and Codex | Yes, Qwen 2.5 7B and Llama 3.1 8B | 1 and 6 of 20 corrections saved, none in a longer conversation |
 
 The live samples are small. Nobody has yet measured Reflector over weeks of real use.
 
