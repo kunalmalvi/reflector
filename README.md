@@ -76,8 +76,9 @@ How well this works depends on your model. Measured on 105 corrections and stand
 |---|---|---|
 | Phrase lists alone (they only ask for a rule, or count towards one) | 29 noticed | |
 | A strong model, three runs | 96 to 99 of 105, all 35 non-English ones | 0 of 177 |
+| A real model inside a real tool, one run | 8 of 8, in 7 languages | 0 of 6 |
 
-The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. Small local models do much worse. Across CI runs with slightly different wording, Qwen 2.5 7B saved 0 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests. With a small model, use `mode confirm`.
+The strong-model runs gave a model the text Reflector adds and fed its replies back through Reflector; they were not run inside a harness. The last row is `tests/e2e/live.py` with Kiro CLI and its default model: a new session also followed the saved rule 2 of 2 times. It is a small sample. Small local models do much worse. Across CI runs with slightly different wording, Qwen 2.5 7B saved 0 to 3 of 10 corrections and no rule from 10 ordinary requests, and Llama 3.1 8B saved 1 to 7 of 10 corrections but also a rule from 1 to 6 of 10 ordinary requests. With a small model, use `mode confirm`.
 
 The quote shows the words are yours, not that the rule says what you meant. So you are told about every rule saved this way; in tools that show no notices, your model is asked to tell you after your next message. If the model says a new rule changes an older one and Reflector cannot be sure, both stay and you are told.
 
