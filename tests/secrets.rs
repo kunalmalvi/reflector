@@ -233,6 +233,17 @@ fn a_huge_output_is_cut_down_before_it_is_scanned() {
             }
         }
     }
+    // A private key longer than what is kept goes, wherever it begins.
+    let key: String = (0..1_500).map(|i| format!("{PW}{PW}{PW}{PW}{i}\n")).collect();
+    let block = format!("-----BEGIN PGP PRIVATE KEY BLOCK-----\n{key}-----END PGP PRIVATE KEY BLOCK-----\n");
+    for (before, after) in [(0, 0), (19_000, 19_000), (39_000, 0), (100_000, 0), (100_000, 100_000)] {
+        let kept = redact_clip(&format!(
+            "{}{block}{}",
+            line.repeat(before / 32),
+            line.repeat(after / 32)
+        ));
+        assert!(!kept.contains("s3cret"), "{before} {after}");
+    }
     // What fits is untouched.
     let small = line.repeat(100);
     assert_eq!(redact_clip(&small), small);

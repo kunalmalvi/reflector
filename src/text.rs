@@ -154,6 +154,10 @@ const HALF: usize = 20_000;
 /// kilobytes. Each end is redacted with as much again to spare, cut at a line or a space, so that no
 /// credential is cut in two before it is recognised.
 pub fn redact_clip(s: &str) -> String {
+    // A private key is removed from its first line to its last, however far apart they are.
+    if s.contains("PRIVATE KEY") {
+        return clip(&redact(s));
+    }
     let end = take_chars(s, HALF * 2).len();
     let start = s.len() - last_chars(s, HALF * 2).len();
     let gap = |c: char| c == '\n';
