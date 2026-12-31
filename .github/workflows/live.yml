@@ -1,0 +1,29 @@
+name: Live model
+
+# Reflector with a real AI model (tests/e2e/live.py). Started by hand only: it sends 18 messages,
+# which cost credits. Needs the repository secret KIRO_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model name, or empty for the agent's default
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Kiro CLI
+        run: |
+          curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0 --no-modify-path --force
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run the released program with a real model
+        env:
+          KIRO_API_KEY: ${{ secrets.KIRO_API_KEY }}
+          MODEL: ${{ inputs.model }}
+        run: E2E_REFLECTOR="$PWD/dist/reflector-linux-x86_64" python3 tests/e2e/live.py ${MODEL:+--model "$MODEL"}
