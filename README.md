@@ -68,7 +68,7 @@ Agent: Reflector rule from "aquí siempre usamos pnpm": "When installing package
 Reflector: r1 saved from your words: … (/reflector remove r1 undoes it)
 ```
 
-Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message can be long. Over 300 characters or 3 lines it may hold pasted text, so a rule from it stays in its session until you run `/reflector remember`, and it cannot change a rule you already have. So does a rule from a message that ends in a question mark. A short paste without quotation marks looks like typing.
+Reflector saves it only if the quoted words are in the message you just typed. It reads the line only in the model's final message, on a line of its own, never in a code block or quotation. Words from a file, a web page, a subagent or an earlier message do not match. Neither do words inside quotation marks, backticks or code blocks in your message. A message over 300 characters or 3 lines may hold pasted text, so nothing is saved from it on its own: Reflector shows you the rule and the `/reflector add` command that saves it. A rule from a message that ends in a question mark stays in its session. A short paste without quotation marks looks like typing.
 
 How well this works depends on your model. Measured on 105 corrections and standing instructions, 35 of them not in English, and 177 ordinary messages:
 
@@ -290,7 +290,7 @@ By default Reflector keeps only rules that a failing tool's output could not hav
 |---|---|
 | A rule written from a fix the harness confirmed | Built from the agent's command and fixed phrases |
 | A rule for something you told it to do from now on | Your own instruction: a short message you typed, about what the rule says |
-| A rule your model wrote by quoting you | The words are in what you typed, the message is short (up to 300 characters and 3 lines), they are at least half of it, it is not a question and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
+| A rule your model wrote by quoting you | The words are in what you typed, they are at least half of that message, the message is not a question and nothing had failed in that turn. Otherwise it stays in the session and Reflector says so |
 | A rule you added yourself, once it has been applied | You wrote it |
 | A rule you keep with `/reflector remember rN` | You asked |
 

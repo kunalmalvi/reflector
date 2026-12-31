@@ -1121,31 +1121,21 @@ fn is_command(prompt: &str) -> bool {
     prompt.trim_start().starts_with(['/', '$'])
 }
 
-/// A harness wraps what it sends itself: such a message is not the user's.
-pub fn is_wrapped(prompt: &str) -> bool {
-    let p = prompt.trim();
-    p.is_empty()
-        || is_command(p)
-        || p.starts_with(['<', '['])
-        || [
-            "Another Claude session",
-            "This session is being continued",
-            "Stop hook feedback",
-        ]
-        .iter()
-        .any(|w| p.starts_with(w))
-}
-
-/// Short and plain enough to be taken as the user's own words from end to end. A longer message may
-/// hold pasted material.
+/// Short enough, and not wrapped by the harness, to be the user's own words.
 pub fn is_typed(prompt: &str) -> bool {
     let p = prompt.trim();
-    !is_wrapped(p)
+    !p.is_empty()
+        && !is_command(p)
         && p.chars().count() <= 300
         && p.lines().count() <= 3
+        // Harnesses wrap what they send themselves; pasted material is long or fenced.
+        && !p.starts_with(['<', '['])
         && !p.contains("```")
         && !re!(r"(?m)Traceback \(most recent call last\)|^\s*[A-Z][A-Za-z0-9_]*(Error|Exception):\s|error TS\d+:|npm ERR!|panicked at")
             .is_match(p)
+        && !["Another Claude session", "This session is being continued", "Stop hook feedback"]
+            .iter()
+            .any(|w| p.starts_with(w))
 }
 
 fn correction(prompt: &str) -> Detection {

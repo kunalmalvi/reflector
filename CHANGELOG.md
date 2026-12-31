@@ -7,11 +7,12 @@ Kiro CLI is now tested with the real tool, and corrections work in more places.
 ### Added
 
 - **Kiro CLI** (engine V3) moves from beta to tested: CI runs the real program on Linux and macOS.
-- **Long messages teach too.** A correction in a message over 300 characters or 3 lines is now saved for the session, and `/reflector remember` keeps it. Before, it was refused as a paste. Such a rule never reaches another session on its own and changes no rule you have. Words in code blocks and quotations still do not count.
+- A correction in a long message now shows you the rule and the `/reflector add` command that saves it.
 - Up to 5 rules can be saved from one message, up from 2.
 
 ### Fixed
 
+- A rule the model wrote while your message held pasted text could be kept for the project after a later instruction of yours.
 - Kiro: failed commands, file reads and edits were missed. Reflector now reads the status Kiro sends beside the result.
 - Kiro: a reply that reached the session log late, or that answered a held turn, was never read.
 - Copilot: in a resumed session, rules in the agent's reply could be missed because the transcript still ended with the turn before.

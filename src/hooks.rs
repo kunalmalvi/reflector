@@ -10,8 +10,8 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, is_wrapped,
-    only_reads, start_dir, summarize_call, Detection,
+    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, only_reads,
+    start_dir, summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
@@ -45,8 +45,6 @@ fn announce(learned: &[String]) -> Map<String, Value> {
 }
 
 const FULL_REFRESH_TURNS: i64 = 20;
-/// Characters of a message that stay on disk after its turn.
-const PROMPT_KEPT: usize = 600;
 /// Claude Code caps injected context at 10,000 characters; stay well under it.
 const MAX_CONTEXT: usize = 9000;
 
@@ -297,13 +295,11 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
 
     let detected = detect_correction(prompt);
     state.last_prompt.turn = turn;
-    // A long message is kept further until the turn ends, to find in it what the agent quotes.
-    let kept = if is_typed(prompt) { PROMPT_KEPT } else { 8_000 };
-    state.last_prompt.text = truncate(&redact_start(prompt, kept), kept);
+    state.last_prompt.text = truncate(&redact_start(prompt, 600), 600);
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     state.last_prompt.typed = is_typed(prompt);
-    state.last_prompt.pasted = !state.last_prompt.typed && !is_wrapped(prompt);
+    state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
         det.context = reply_before;
         let outcome = record_mistake(state, &det, &cfg);
@@ -1235,10 +1231,6 @@ fn on_stop(
     if !harness.shows_notices() && harness.takes_notes() {
         state.untold.extend(heard_notes);
     }
-    // The turn is over, unless this Stop holds it.
-    if !out.contains_key("decision") {
-        state.last_prompt.text = truncate(&state.last_prompt.text, PROMPT_KEPT);
-    }
     // A message stands behind the rules of one reply. It stays for a turn that goes on: this Stop,
     // or another hook's, may hold it.
     if !from_words.is_empty() && !out.contains_key("decision") {
@@ -1331,9 +1323,6 @@ fn subagent_stop(hook: &Hook) -> io::Result<Option<Value>> {
 fn session_end(hook: &Hook) -> io::Result<Option<Value>> {
     if matches!(hook.text("reason"), "clear" | "logout") {
         hook.store.delete_state(&hook.session_id)?;
-    } else if hook.exists() {
-        // A turn that was interrupted never reached Stop.
-        hook.update(|state| state.last_prompt.text = truncate(&state.last_prompt.text, PROMPT_KEPT))?;
     }
     Ok(None)
 }

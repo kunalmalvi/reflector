@@ -259,9 +259,9 @@ record!(
         // Written from words the user typed, which were most of that message, in a turn where
         // nothing had failed: kept for the project like a typed instruction.
         user_words: bool,
-        // Quoted from a message long enough to hold a paste: never kept for the project unless the
-        // user asks with `remember`.
-        pasted: bool,
+        // Written while the message held more than the user's own typing: nothing they type later
+        // makes it their instruction.
+        after_paste: bool,
     }
 );
 
@@ -328,7 +328,7 @@ record!(
     instruction: bool,
     // Short and unwrapped enough to be the user's own words.
     typed: bool,
-    // Too long for that: it may hold pasted material.
+    // Too long or too wrapped for that.
     pasted: bool,
 }
 );

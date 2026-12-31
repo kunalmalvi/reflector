@@ -89,36 +89,11 @@ fn quotations(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// The lines of a message that are its writer's own: not a quoted line, not indented code, and
-/// nothing between code fences. Fences nest and go unclosed, so only what is before the first one
-/// and, when they pair up, after the last one counts.
-fn own_lines(prompt: &str) -> String {
-    let marks: Vec<usize> = ["```", "~~~"]
-        .iter()
-        .flat_map(|mark| prompt.match_indices(mark).map(|(i, _)| i))
-        .collect();
-    let (first, last) = (marks.iter().min(), marks.iter().max());
-    let mut outside = prompt[..first.copied().unwrap_or(prompt.len())].to_owned();
-    if let Some(&last) = last.filter(|_| marks.len().is_multiple_of(2)) {
-        let after = &prompt[last..];
-        outside.push('\n');
-        outside.push_str(after.split_once('\n').map_or("", |(_, rest)| rest));
-    }
-    outside
-        .lines()
-        .enumerate()
-        .filter(|(n, line)| {
-            !line.trim_start().starts_with('>') && (*n == 0 || !line.starts_with("    ") && !line.starts_with('\t'))
-        })
-        .map(|(_, line)| line)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Whether `said` is in `prompt`, and if so whether it is at least half of it. Whole words only,
 /// where the script puts spaces between words, and not from a quotation inside the message.
 pub fn heard(said: &str, prompt: &str) -> Option<bool> {
-    let (said, prompt) = (plain(said), plain(&own_lines(prompt)));
+    let unquoted: Vec<&str> = prompt.lines().filter(|l| !l.trim_start().starts_with('>')).collect();
+    let (said, prompt) = (plain(said), plain(&unquoted.join("\n")));
     let said = said.trim_matches(|c: char| !c.is_alphanumeric());
     let weight: usize = said
         .chars()
@@ -232,11 +207,21 @@ pub fn save_quoted(
     if cfg.mode == Mode::Off || !cfg.smart || !cfg.tracks(MistakeType::Recall) || state.last_prompt.turn != turn {
         return None;
     }
-    // A long message may hold pasted text. What is quoted from it can only add a rule for this
-    // session: it changes no rule and reaches no other session.
-    let typed = state.last_prompt.typed;
-    if !typed && !state.last_prompt.pasted {
-        return None;
+    // A long message may hold pasted text, so nothing is saved from it: the user is shown the rule
+    // and how to save it.
+    if !state.last_prompt.typed {
+        if !state.last_prompt.pasted {
+            return None;
+        }
+        let checked = validate_rule(&quoted.text, &[], None);
+        let parsed = checked.parsed.filter(|_| checked.errors.is_empty())?;
+        return Some(Heard {
+            id: None,
+            note: format!(
+                "your message is long, so no rule was saved from it. To save this one: /reflector add \"{}\"",
+                parsed.text
+            ),
+        });
     }
     let mostly = heard(&quoted.said, &state.last_prompt.text)?;
     let Some(parsed) = parse_rule(&quoted.text) else {
@@ -251,7 +236,7 @@ pub fn save_quoted(
             .any(|m| m.turn == turn && m.source == Source::Tool);
     // A question is rarely a standing instruction.
     let asked = state.last_prompt.text.trim_end().ends_with(['?', '？', '؟']);
-    let keep = typed && mostly && !failed && !asked && !sends_elsewhere(&parsed.text);
+    let keep = mostly && !failed && !asked && !sends_elsewhere(&parsed.text);
 
     // The same instruction, already written this turn: the user's words now stand behind it. Two
     // lines quoting the user are one only when both the situation and the action agree.
@@ -271,16 +256,7 @@ pub fn save_quoted(
         }
         return None;
     }
-    if let Some(i) = state
-        .rules
-        .iter()
-        .position(|r| current(r.status) && r.text == parsed.text)
-    {
-        // Said from a long message before, and now in the user's own short one.
-        if keep && state.rules[i].pasted {
-            state.rules[i].pasted = false;
-            state.rules[i].user_words = true;
-        }
+    if live(&state.rules).iter().any(|r| r.text == parsed.text) {
         return None;
     }
     let was_removed = removed.contains(&parsed.text)
@@ -298,11 +274,6 @@ pub fn save_quoted(
 
     if let Some(old) = replaced(state, quoted, &parsed) {
         let id = state.rules[old].id.clone();
-        if !typed {
-            return refused(&format!(
-                "it would change {id}, which a long message cannot do; say it again in a short one"
-            ));
-        }
         let before = state.rules[old].text.clone();
         let held = cfg.mode == Mode::Confirm && state.rules[old].status == RuleStatus::Active;
         let result = if held {
@@ -375,7 +346,6 @@ pub fn save_quoted(
             let id = res.rule.id.clone();
             if let Some(i) = rule_index(state, &id) {
                 state.rules[i].user_words = keep;
-                state.rules[i].pasted = !typed;
             }
             state.last_prompt.detected = true;
             // The model said it changes a rule, and Reflector could not be sure enough to overwrite.

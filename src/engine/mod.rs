@@ -177,8 +177,7 @@ fn covering_rule(state: &State, det: &Detection) -> Option<usize> {
     state
         .rules
         .iter()
-        // Not one from a long message: it would take the place of what the user says now.
-        .position(|r| r.status == RuleStatus::Active && !r.pasted && r.pattern_id.is_none() && covers(r, det))
+        .position(|r| r.status == RuleStatus::Active && r.pattern_id.is_none() && covers(r, det))
 }
 
 /// How specifically a rule's command names the one run: 4 with the subcommand, 3 without, 0 not at all.
@@ -751,6 +750,7 @@ pub fn add_rule(
         created_call: state.clock.tool_calls,
         created_at: now_iso(),
         baseline: pattern.as_ref().map_or(0, |p| p.count),
+        after_paste: after_paste(state),
         ..Rule::default()
     };
     if let Some(i) = index {
@@ -770,6 +770,11 @@ pub fn add_rule(
     })
 }
 
+/// Whether this turn's message may hold pasted or generated text.
+fn after_paste(state: &State) -> bool {
+    state.last_prompt.turn == state.clock.turn && state.last_prompt.pasted
+}
+
 pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec<String>> {
     let index = rule_index(state, id)
         .filter(|&r| matches!(state.rules[r].status, RuleStatus::Active | RuleStatus::Proposed))
@@ -786,7 +791,9 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
         return Err(result.errors);
     };
     let (turn, call) = (state.clock.turn, state.clock.tool_calls);
+    let pasted = after_paste(state);
     let rule = &mut state.rules[index];
+    rule.after_paste |= pasted;
     rule.history.push(Revision {
         text: std::mem::take(&mut rule.text),
         recurrences: rule.recurrences,
@@ -802,7 +809,6 @@ pub fn revise_rule(state: &mut State, id: &str, text: &str) -> Result<Saved, Vec
     rule.text = parsed.text;
     rule.proven = false;
     rule.user_words = false;
-    rule.pasted = false;
     rule.model_revised = false;
     rule.pending_revision = None;
     rule.recurrences = 0;
