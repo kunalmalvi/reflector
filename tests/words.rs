@@ -338,14 +338,17 @@ fn any_order_of_events_in_any_harness_is_survived() {
         let hook = hooks[pick(hooks.len())];
         let text = odd[pick(odd.len())].repeat(1 + pick(3));
         let call = pick(6);
+        let tool = ["Bash", "Edit", "Read", "run_shell_command", ""][pick(5)];
+        let event = ["PostToolUse", "PostToolUseFailure", "Stop"][pick(3)];
+        let source = ["startup", "compact", "clear", "resume"][pick(4)];
         let payload = json!({
             "session_id": format!("s{}", pick(4)), "conversation_id": "s1", "cwd": env.repo.str(),
             "prompt": text, "last_assistant_message": odd[pick(odd.len())], "text": text,
-            "tool_name": ["Bash", "Edit", "Read", "run_shell_command", ""][pick(5)],
+            "tool_name": tool,
             "tool_input": { "command": text, "file_path": format!("src/{call}.ts") },
             "tool_use_id": format!("t{call}"), "tool_response": text, "error": text,
-            "hook_event_name": ["PostToolUse", "PostToolUseFailure", "Stop"][pick(3)],
-            "stop_hook_active": pick(2) == 1, "source": ["startup", "compact", "clear", "resume"][pick(4)],
+            "hook_event_name": event,
+            "stop_hook_active": pick(2) == 1, "source": source,
         });
         let ran = reflector::harness::run(&env.store, hook, &payload, harness);
         assert!(ran.is_ok(), "event {n}: {harness} {hook}: {:?}", ran.err());
