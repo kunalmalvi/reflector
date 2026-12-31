@@ -19,8 +19,8 @@ use crate::engine::{spoken, verdict, Verdict};
 use crate::json::Field;
 use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
 use crate::state::{
-    quarantine_if_corrupt, read_if_present, resolve, with_lock, without_bom, write_json_atomic, Config, MemoryMode,
-    Rule, RuleStatus, State, Store,
+    quarantine_if_corrupt, read_if_present, replace_file, resolve, with_lock, without_bom, write_json_atomic, Config,
+    MemoryMode, Rule, RuleStatus, State, Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
@@ -110,23 +110,6 @@ fn without_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
-/// Adds what `other` holds and `data` does not.
-fn merge(data: &mut Memory, other: Memory) {
-    for gone in other.removed {
-        if !data.removed.contains(&gone) {
-            data.removed.push(gone);
-        }
-    }
-    for mut rule in other.rules {
-        if data.removed.contains(&rule.text) || data.rules.iter().any(|k| k.text == rule.text) {
-            continue;
-        }
-        rule.id = format!("k{}", data.next_id);
-        data.next_id += 1;
-        data.rules.push(rule);
-    }
-}
-
 fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
     let raw = read_if_present(file)?;
     Ok(raw
@@ -144,11 +127,42 @@ pub fn load_memory(store: &Store, cwd: &str) -> Memory {
     try_load_memory(store, cwd).unwrap_or_default()
 }
 
+/// Whether nothing was ever stored: no rule, no removal, and no id given out.
+fn unused(data: &Memory) -> bool {
+    data.rules.is_empty() && data.removed.is_empty() && data.next_id <= 1
+}
+
+/// The file to read. One written through a link by an earlier version counts until something is
+/// stored for the real folder. The two are never combined, as ids would then name other rules.
+fn current_file(place: &Place) -> io::Result<&Path> {
+    match &place.linked {
+        Some(old) if unused(&read(&place.file, &place.root)?) => Ok(old),
+        _ => Ok(&place.file),
+    }
+}
+
+/// Takes out of `data` what was removed through the link, while both files are there. Returns the
+/// link's file as it should be left, with those removals taken over.
+fn take_removals(place: &Place, data: &mut Memory) -> io::Result<Option<Memory>> {
+    let Some(old) = &place.linked else { return Ok(None) };
+    let mut old = read(old, &place.root)?;
+    let removed = std::mem::take(&mut old.removed);
+    if removed.is_empty() {
+        return Ok(None);
+    }
+    data.rules.retain(|k| !removed.contains(&k.text));
+    for text in removed {
+        add_removed(&mut data.removed, text);
+    }
+    Ok(Some(old))
+}
+
 pub fn try_load_memory(store: &Store, cwd: &str) -> io::Result<Memory> {
     let place = place(store, cwd);
-    let mut data = read(&place.file, &place.root)?;
-    if let Some(old) = &place.linked {
-        merge(&mut data, read(old, &place.root)?);
+    let file = current_file(&place)?;
+    let mut data = read(file, &place.root)?;
+    if *file == place.file {
+        take_removals(&place, &mut data)?;
     }
     Ok(data)
 }
@@ -156,16 +170,26 @@ pub fn try_load_memory(store: &Store, cwd: &str) -> io::Result<Memory> {
 pub fn update_memory<T>(store: &Store, cwd: &str, work: impl FnOnce(&mut Memory) -> T) -> io::Result<T> {
     let place = place(store, cwd);
     with_lock(&place.file, || {
-        quarantine_if_corrupt(&place.file, |v| v.get("rules").is_some_and(Value::is_array));
-        let mut data = read(&place.file, &place.root)?;
-        if let Some(old) = &place.linked {
-            merge(&mut data, read(old, &place.root)?);
+        let valid = |v: &Value| v.get("rules").is_some_and(Value::is_array);
+        quarantine_if_corrupt(&place.file, valid);
+        if current_file(&place)? != place.file {
+            // Moved as it is, so that every id still names the same rule.
+            replace_file(current_file(&place)?, &place.file)?;
+            quarantine_if_corrupt(&place.file, valid);
         }
+        let mut data = read(&place.file, &place.root)?;
+        let taken = if unused(&data) {
+            None
+        } else {
+            take_removals(&place, &mut data)?
+        };
         let result = work(&mut data);
-        write_json_atomic(&place.file, &data.encode())?;
-        // Its contents are in the one file now; left behind, it would bring removed rules back.
-        if let Some(old) = &place.linked {
-            let _ = std::fs::remove_file(old);
+        // A file for a project with nothing to remember would hide one still waiting to be moved.
+        if !unused(&data) || place.file.exists() {
+            write_json_atomic(&place.file, &data.encode())?;
+        }
+        if let (Some(left), Some(old)) = (taken, &place.linked) {
+            write_json_atomic(old, &left.encode())?;
         }
         Ok(result)
     })
@@ -257,6 +281,25 @@ pub fn remember_rule(store: &Store, cwd: &str, rule: &Remember, cfg: &Config) ->
     })
 }
 
+/// Which entry a session's rule is kept as. The id counts only while the text there is one the rule
+/// has had: a session from before 1.7.0 may hold an id from the other of two files.
+pub fn kept_as(data: &Memory, rule: &Rule) -> Option<usize> {
+    let text = redact(&rule.text);
+    let had = |kept: &str| {
+        kept == text || rule.history.iter().any(|h| redact(&h.text) == kept) || data.removed.contains(&text)
+    };
+    let by_id = rule
+        .memory_id
+        .as_ref()
+        .and_then(|id| data.rules.iter().position(|k| &k.id == id && had(&k.text)));
+    by_id.or_else(|| data.rules.iter().position(|k| k.text == text))
+}
+
+/// Removes the entry a session's rule is kept as. Returns its id.
+pub fn forget_kept(store: &Store, cwd: &str, rule: &Rule) -> io::Result<Option<String>> {
+    update_memory(store, cwd, |data| kept_as(data, rule).map(|i| data.rules.remove(i).id))
+}
+
 /// Removes one remembered rule, or `all`. Returns how many were removed.
 pub fn forget_rule(store: &Store, cwd: &str, id: &str) -> io::Result<usize> {
     update_memory(store, cwd, |data| {
@@ -293,7 +336,8 @@ pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Conf
         state.undone.clone_from(&data.removed);
         let mut added = 0;
         for k in &mut data.rules {
-            if state.rules.iter().any(|r| r.memory_id.as_deref() == Some(&k.id)) {
+            let here = |r: &Rule| r.text == k.text || r.memory_id.as_deref() == Some(&k.id) && r.source != "memory";
+            if state.rules.iter().any(here) {
                 continue;
             }
             // Not on this branch, or gone: do not send commands nowhere, and let the TTL expire it.
@@ -437,10 +481,12 @@ pub fn sync_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -
     update_memory(store, cwd, |data| {
         let now = now_iso();
         for r in &mut state.rules {
-            let Some(id) = r.memory_id.clone() else { continue };
-            let Some(index) = data.rules.iter().position(|x| x.id == id) else {
+            if r.memory_id.is_none() {
                 continue;
-            };
+            }
+            let Some(index) = kept_as(data, r) else { continue };
+            let id = data.rules[index].id.clone();
+            r.memory_id = Some(id.clone());
             let k = &mut data.rules[index];
             if r.applied > r.memory_applied_synced {
                 k.last_applied_at = now.clone();

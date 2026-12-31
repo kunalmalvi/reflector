@@ -195,6 +195,7 @@ fn refused(reason: &str) -> Option<Heard> {
 
 /// Names of programs. Code names are written the same in every language, so one in a rule can be
 /// looked for in the user's words.
+// Not `make`, which is an English word first.
 const PROGRAMS: &[&str] = &[
     "apt",
     "brew",
@@ -206,7 +207,6 @@ const PROGRAMS: &[&str] = &[
     "gradle",
     "jest",
     "kubectl",
-    "make",
     "mvn",
     "npm",
     "npx",
@@ -223,7 +223,8 @@ const PROGRAMS: &[&str] = &[
 
 /// Whether `word` stands on its own at `at`: `npm` does not in `pnpm`.
 fn whole_at(text: &str, at: usize, word: &str) -> bool {
-    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // `pip-sync` is not `pip`.
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     !text[..at].chars().next_back().is_some_and(part) && !text[at + word.len()..].chars().next().is_some_and(part)
 }
 
@@ -265,7 +266,19 @@ pub fn says_opposite(said: &str, rule: &ParsedRule) -> bool {
     );
     denial.captures_all(&said).iter().any(|g| {
         let program = &g[1];
-        PROGRAMS.contains(program)
+        // "don't use npm install, use npm ci" keeps npm and says how.
+        let named = said
+            .match_indices(*program)
+            .filter(|(i, _)| whole_at(&said, *i, program))
+            .count();
+        // "no cargo build in debug mode" and "don't use docker without -d" turn down one way of using
+        // it. Only a refusal of the program as such counts.
+        let end = g[0].as_ptr() as usize - said.as_ptr() as usize + g[0].len();
+        let whole = re!(r"^\s*(?:$|[.!,;]|(?:here|anymore|please|again|at all|in this (?:project|repo|repository|codebase))(?-u:\b))")
+            .is_match(&said[end..]);
+        whole
+            && PROGRAMS.contains(program)
+            && named == 1
             && guidance
                 .match_indices(*program)
                 .any(|(i, _)| whole_at(&guidance, i, program) && !agrees.is_match(&guidance[..i]))

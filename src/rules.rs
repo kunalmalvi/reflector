@@ -269,9 +269,10 @@ fn asked_for(rule: &ParsedRule) -> String {
 pub fn hard_to_undo(rule: &ParsedRule) -> bool {
     // `cd deploy` names a folder.
     let asked = re!(r"(?-u:\b)cd [\w./-]+").replace_all(&asked_for(rule), "cd");
-    // Whole words, so that `deploy.sh`, `src/publish` and `perform` are not taken for acts.
+    // Whole words, so that `deploy.sh`, `src/publish` and `perform` are not taken for acts. Words
+    // that are also names, such as "publish", count only with what they are done to.
     let acts = re!(
-        r"(?:^|[\s(])(?:rm|rmdir|shred|mkfs[\w.]*|sudo|shutdown|reboot|chmod (?:-r|777)|chown -r|deploy(?:s|ing)?|publish(?:es|ing)?|force[- ]?push(?:es|ing)?|git (?:push|reset|clean|rebase|filter-branch)|(?:push(?:es|ing)?|merg(?:e|es|ing)) (?:straight |directly )?(?:to|into) (?:the )?(?:main|master|prod|production)|terraform (?:apply|destroy)|kubectl (?:apply|delete)|helm (?:upgrade|uninstall)|docker (?:system|volume) (?:rm|prune)|gh release|delete from|(?:delet(?:e|es|ing)|drop(?:s|ping)?|truncat(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|destroy(?:s|ing)?|eras(?:e|es|ing)|overwrit(?:e|es|ing)|remov(?:e|es|ing))\s+(?:(?:the|a|an|all|any|every|old|stale|existing|local|remote|whole)\s+)*(?:[\w-]+\s+)?(?:databases?|tables?|schemas?|volumes?|branch(?:es)?|tags?|director(?:y|ies)|folders?|files?|data|records?|rows|users?|buckets?|clusters?|history|migrations?|backups?))(?:$|[\s),;:]|\.(?:\s|$))"
+        r"(?:^|[\s(])(?:rm|rmdir|shred|mkfs[\w.]*|sudo|reboot|shutdown (?:-\w+|now)|chmod (?:-r|777)|chown -r|force[- ]?push(?:es|ing)?|(?:deploy|publish)(?:es|ing)?(?:\s+(?:(?:the|a|an|your|our|this)\s+)?(?:app|application|service|site|website|build|package|release|code|changes|server|function|stack|crate|gem|library|it|them|to|straight|directly|now|immediately|after|every|each|when|on))|(?:deploy|publish)(?:es|ing)?[.!]?$|(?:npm|yarn|pnpm|cargo) publish|run (?:the )?(?:\./|scripts/)?(?:deploy|publish|release)[\w./-]*|twine upload|git (?:push|reset|clean|rebase|filter-branch|restore|checkout (?:--|\.)|branch -d|stash (?:clear|drop))|(?:push(?:es|ing)?|merg(?:e|es|ing)) (?:straight |directly )?(?:to|into) (?:the )?(?:main|master|prod|production)|terraform (?:apply|destroy)|kubectl (?:-{1,2}[\w-]+(?:[= ][\w-]+)? )*(?:apply|delete)|helm (?:upgrade|uninstall)|docker (?:system|volume) (?:rm|prune)|docker[- ]compose down (?:-v|--volumes)|gh release|find [^;|]{0,60}-delete|rsync [^;|]{0,60}--delete|delete from|flushall|flushdb|[\w-]+ migrate reset|[\w-]+ db reset|[\w-]* ?db:(?:drop|reset)|(?:delet(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|eras(?:e|es|ing)|destroy(?:s|ing)?) (?:everything|all of)|(?:delet(?:e|es|ing)|drop(?:s|ping)?|truncat(?:e|es|ing)|wip(?:e|es|ing)|purg(?:e|es|ing)|destroy(?:s|ing)?|eras(?:e|es|ing)|overwrit(?:e|es|ing)|remov(?:e|es|ing))\s+(?:(?:the|a|an|all|of|any|every|old|stale|existing|local|remote|whole)\s+)*(?:[\w./-]+\s+)?(?:databases?|tables?|schemas?|volumes?|branch(?:es)?|tags?|director(?:y|ies)|folders?|files?|data|records?|rows|users?|buckets?|clusters?|history|migrations?|backups?))(?:$|[\s),;:]|\.(?:\s|$))"
     );
     let found = acts.find_iter(&asked).any(|act| {
         let start =
@@ -280,9 +281,11 @@ pub fn hard_to_undo(rule: &ParsedRule) -> bool {
         // "run the tests before deploying" and "never push without asking" do not ask for the act.
         // "keep the publish step" talks about a part of the setup.
         let after = &asked[start + act.trim_start_matches([' ', '(']).len()..];
-        let a_part = re!(r"^(?:step|stage|job|config|configuration|settings|workflow|pipeline|keys?|branch|directory|folder|docs)(?-u:\b)")
+        let a_part = re!(r"^(?:step|stage|job|config|configuration|settings|workflow|pipeline|keys?|branch|directory|folder|docs|documentation|scripts?|names?|extensions?|paths?|handles?|statements?|quer(?:y|ies)|clauses?|dates?|events?|values?|fields?|strings?)(?-u:\b)")
             .is_match(after);
-        !a_part && !turned_down(before) && !re!(r"(?-u:\b)(?:before|after)\s+(?:[\w-]+\s+){0,2}$").is_match(before)
+        // A soft delete keeps the record.
+        let soft = before.trim_end_matches([' ', '-']).ends_with("soft");
+        !a_part && !soft && !turned_down(before) && !re!(r"(?-u:\b)(?:before|after)\s+(?:[\w-]+\s+){0,2}$").is_match(before)
     });
     found
 }

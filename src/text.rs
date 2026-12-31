@@ -235,15 +235,17 @@ static TOKEN_PATTERNS: LazyLock<Vec<Re>> = LazyLock::new(|| {
         // Databricks, Doppler, Notion, Supabase, Figma, Postman, Grafana and Airtable.
         r"(?-u:\b)dapi[0-9a-f]{32}(?-u:\b)",
         r"(?-u:\b)dp\.(?:pt|st|ct|sa|scim|audit)\.[A-Za-z0-9]{30,}",
-        r"(?-u:\b)(?:ntn_|sbp_)[A-Za-z0-9]{30,}(?-u:\b)",
-        r"(?-u:\b)(?:figd_|PMAK-|glsa_|glc_)[A-Za-z0-9_-]{24,}",
-        r"(?-u:\b)pat[A-Za-z0-9]{14}\.[A-Za-z0-9]{40,}(?-u:\b)",
-        // Perplexity, age, Resend, Square and Facebook.
+        r"(?-u:\b)ntn_[0-9][A-Za-z0-9]{35,}(?-u:\b)",
+        r"(?-u:\b)sbp_[0-9a-f]{40,}(?-u:\b)",
+        r"(?-u:\b)figd_[A-Za-z0-9_-]{40,}",
+        r"(?-u:\b)PMAK-[A-Za-z0-9-]{50,}",
+        r"(?-u:\b)glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}(?-u:\b)",
+        r"(?-u:\b)glc_eyJ[A-Za-z0-9+/=_-]{20,}",
+        r"(?-u:\b)pat[A-Za-z0-9]{14}\.[0-9a-f]{64}(?-u:\b)",
+        // Perplexity, age and Square.
         r"(?-u:\b)pplx-[A-Za-z0-9]{32,}(?-u:\b)",
         r"(?-u:\b)AGE-SECRET-KEY-1[0-9A-Za-z]{40,}",
-        r"(?-u:\b)re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}(?-u:\b)",
         r"(?-u:\b)sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}",
-        r"(?-u:\b)EAA[A-Za-z0-9]{60,}(?-u:\b)",
         // Twilio and Mailgun keys.
         r"(?-u:\b)(?:SK|key-)[0-9a-f]{32}(?-u:\b)",
         // Telegram bots: the id, a colon and the key, often written straight after `bot` in a URL.
@@ -563,12 +565,44 @@ fn redact_program_passwords(input: &str) -> String {
     // "the password is X", typed by a person.
     s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
         .replace_all(&s, "${1}[redacted]");
-    // "API key: X", and a row of a table that pairs the name of a secret with its value.
-    s = re!(r"(?i)(?-u:\b)((?:api key|access token|secret key|access key|client secret)[ \t]*:[ \t]+)[^\s,;\[<$|]*[0-9][^\s,;|]{7,}")
-        .replace_all(&s, "${1}[redacted]");
+    // Resend and Facebook keys begin like ordinary names, so the rest has to look generated.
+    let mixed = |v: &str| v.chars().any(|c| c.is_ascii_digit()) && v.chars().any(|c| c.is_ascii_lowercase());
+    if s.contains("re_") {
+        let value = re!(r"\A[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}");
+        s = redact_after(&s, re!(r"(?-u:\b)(re_)"), value, |_, v| mixed(v));
+    }
+    if s.contains("EAA") {
+        let value = re!(r"\A[A-Za-z0-9]{60,}");
+        s = redact_after(&s, re!(r#"(?m)(?:^|[\s"'=:(])(EAA)"#), value, |_, v| {
+            mixed(v) && v.chars().any(|c| c.is_ascii_uppercase())
+        });
+    }
+    // "API key: X", and a row of a table that pairs the name of a secret with its value. A variable,
+    // a path or a piece of code only says where the value is.
+    let generated = |v: &str| {
+        !stands_in(v)
+            && !is_code(v)
+            && !v.starts_with(['~', '/', '.', '`'])
+            && !v.contains("env.")
+            && v.chars().any(|c| c.is_ascii_digit())
+            // Long, or mixed as generated keys are: `base64url_encoded` is neither.
+            && (v.len() >= 24 || v.chars().any(|c| c.is_ascii_uppercase()) && v.chars().any(|c| c.is_ascii_lowercase()))
+            && !v
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    };
+    let word = re!(r"\A[^\s,;\[<$|]{8,}");
+    s = redact_after(
+        &s,
+        re!(r"(?i)(?-u:\b)(api key|access token|secret key|access key|client secret)[ \t]*:[ \t]+"),
+        word,
+        |_, v| generated(v),
+    );
     if s.contains('|') {
-        s = re!(r"(?i)(\|[ \t]*(?:password|passwd|token|secret|api[_ -]?key|access[_ -]?key|client[_ -]?secret)[ \t]*\|[ \t]*)[^\s|\[<$*]*[0-9][^\s|]{7,}")
-            .replace_all(&s, "${1}[redacted]");
+        let cell = re!(
+            r"(?i)\|[ \t]*(password|passwd|token|secret|api[_ -]?key|access[_ -]?key|client[_ -]?secret)[ \t]*\|[ \t]*"
+        );
+        s = redact_after(&s, cell, word, |_, v| generated(v));
     }
     // SQL: `PASSWORD 'x'` and `IDENTIFIED BY 'x'`.
     s = re!(r"(?i)(?-u:\b)((?:(?:with|encrypted|unencrypted|(?:user|role)[ \t]+[^ \t\n']+)[ \t]+password|identified[ \t]+by)[ \t]+)'[^'\n<$%{\[][^'\n]*'")

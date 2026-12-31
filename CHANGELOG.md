@@ -11,7 +11,7 @@
 
 ### Fixed
 
-- A project reached through a symbolic link had its own, separate memory. There is now one per project; what was stored under the link is moved into it.
+- A project reached through a symbolic link had its own, separate memory. There is now one per project. Memory stored under the link moves over when nothing was stored for the real folder; if both hold rules, the one under the link stays on disk and is no longer loaded.
 - A long session with many different failures no longer makes every step slower: 200 patterns are kept, the oldest one-off ones going first. With 3,000 failures a step took 67 ms and now takes 12 ms.
 - More secrets are redacted: keys of Databricks, Doppler, Notion, Supabase, Figma, Postman, Grafana, Airtable, Perplexity, age, Resend, Square and Facebook, a secret in a table or after "API key:", and one piped into `--with-token`.
 

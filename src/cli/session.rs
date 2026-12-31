@@ -14,7 +14,8 @@ use crate::engine::{
 };
 use crate::json::Field;
 use crate::memory::{
-    forget_rule, note_removed, note_replaced, remember_rule, try_load_memory, update_memory, Remember, Remembered,
+    forget_kept, kept_as, note_removed, note_replaced, remember_rule, try_load_memory, update_memory, Remember,
+    Remembered,
 };
 use crate::packs;
 use crate::rules::{live, validate_rule};
@@ -312,15 +313,12 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         "dismiss" => match dismiss_pattern(state, &first) {
             Some(i) => {
                 // A rule that went with it must not come back from project memory.
-                let removed: Vec<String> = state
-                    .rules
-                    .iter()
-                    .filter(|r| r.status == RuleStatus::Removed && r.pattern_id.as_ref() == Some(&state.patterns[i].id))
-                    .filter_map(|r| r.memory_id.clone())
-                    .collect();
                 let cwd = memory_cwd(cmd, state);
-                for k in removed {
-                    forget_rule(cmd.store, &cwd, &k)?;
+                let removed = state.rules.iter().filter(|r| {
+                    r.status == RuleStatus::Removed && r.pattern_id.as_ref() == Some(&state.patterns[i].id)
+                });
+                for rule in removed.filter(|r| r.memory_id.is_some()) {
+                    forget_kept(cmd.store, &cwd, rule)?;
                 }
                 let texts: Vec<String> = state
                     .rules
@@ -405,8 +403,9 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
             .collect();
         for &i in &live {
             set_rule_status(state, i, RuleStatus::Removed);
-            if let Some(k) = state.rules[i].memory_id.take() {
-                forget_rule(cmd.store, &cwd, &k)?;
+            if state.rules[i].memory_id.is_some() {
+                forget_kept(cmd.store, &cwd, &state.rules[i])?;
+                state.rules[i].memory_id = None;
             }
             keep_out(cmd, &cwd, &state.rules[i].text)?;
         }
@@ -422,10 +421,11 @@ fn remove(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     };
     set_rule_status(state, i, RuleStatus::Removed);
     let mut hint = String::new();
-    if let Some(k) = state.rules[i].memory_id.take() {
-        if forget_rule(cmd.store, &cwd, &k)? > 0 {
+    if state.rules[i].memory_id.is_some() {
+        if let Some(k) = forget_kept(cmd.store, &cwd, &state.rules[i])? {
             hint = format!("\n  Also removed from project memory ({k}).");
         }
+        state.rules[i].memory_id = None;
     }
     let rule = &state.rules[i];
     keep_out(cmd, &cwd, &rule.text)?;
@@ -438,24 +438,26 @@ fn reword_kept(cmd: &Command, state: &mut State, id: &str) -> io::Result<String>
     let Some(i) = rule_index(state, id).filter(|&i| state.rules[i].status == RuleStatus::Active) else {
         return Ok(String::new());
     };
-    let Some(kept) = state.rules[i].memory_id.clone() else {
+    if state.rules[i].memory_id.is_none() {
         return Ok(String::new());
-    };
-    let text = redact(&state.rules[i].text);
+    }
+    let own = &state.rules[i];
     let found = update_memory(cmd.store, &memory_cwd(cmd, state), |data| {
-        let rule = data.rules.iter_mut().find(|x| x.id == kept)?;
-        let replaced = std::mem::replace(&mut rule.text, text);
+        let at = kept_as(data, own)?;
+        let rule = &mut data.rules[at];
+        let replaced = std::mem::replace(&mut rule.text, redact(&own.text));
         rule.strikes = 0;
         rule.updated_at = now_iso();
-        let new = rule.text.clone();
+        let (kept, new) = (rule.id.clone(), rule.text.clone());
         if replaced != new {
             note_replaced(&mut data.removed, replaced, &new);
         }
-        Some(())
+        Some(kept)
     })?;
-    if found.is_none() {
+    let Some(kept) = found else {
         return Ok(String::new());
-    }
+    };
+    state.rules[i].memory_id = Some(kept.clone());
     state.rules[i].revised_text_pending = false;
     Ok(format!("\n  Updated in project memory ({kept}) too."))
 }
@@ -521,17 +523,20 @@ fn remember(cmd: &Command, state: &mut State, id: &str) -> io::Result<Output> {
     };
     let rule = &state.rules[i];
     let cwd = memory_cwd(cmd, state);
-    if let Some(k) = &rule.memory_id {
+    if rule.memory_id.is_some() {
         // It may have been forgotten since.
-        if try_load_memory(cmd.store, &cwd)?.rules.iter().any(|x| &x.id == k) {
-            let text = rule.text.clone();
-            crate::memory::update_memory(cmd.store, &cwd, |data| {
-                for x in data.rules.iter_mut().filter(|x| &x.id == k && x.text != text) {
-                    x.text = text.clone();
-                    x.strikes = 0;
-                }
-            })?;
+        let found = update_memory(cmd.store, &cwd, |data| {
+            let at = kept_as(data, rule)?;
+            let kept = &mut data.rules[at];
+            if kept.text != redact(&rule.text) {
+                kept.text = redact(&rule.text);
+                kept.strikes = 0;
+            }
+            Some(kept.id.clone())
+        })?;
+        if let Some(k) = found {
             let said = format!("{} is already kept for this project as {k}.", rule.id);
+            state.rules[i].memory_id = Some(k);
             state.rules[i].model_revised = false;
             state.rules[i].remember = true;
             return Ok(Output::ok(said));

@@ -6,9 +6,9 @@ use std::fs;
 
 use common::*;
 use reflector::engine::quoted::{says_opposite, unsaid};
-use reflector::memory::load_memory;
+use reflector::memory::{load_memory, project_root};
 use reflector::rules::{hard_to_undo, parse_rule};
-use reflector::state::RuleStatus;
+use reflector::state::{Meta, RuleStatus};
 use serde_json::json;
 
 fn rule(guidance: &str) -> reflector::rules::ParsedRule {
@@ -29,6 +29,21 @@ fn what_cannot_be_undone_is_told_from_what_can() {
         "always remove stale branches",
         "always use sudo for installs",
         "always run `terraform apply` after editing",
+        "always run `prisma migrate reset`",
+        "always run `rails db:drop db:create`",
+        "always run `redis-cli FLUSHALL`",
+        "always run `docker compose down -v`",
+        "always run `git checkout -- .`",
+        "always run `git restore .`",
+        "always run `git stash clear`",
+        "always run `find . -name '*.log' -delete`",
+        "always run `kubectl -n prod delete pod` on it",
+        "always run `rsync -a --delete src/ prod:/srv`",
+        "always delete all of the user records",
+        "always delete everything in the uploads folder",
+        "always delete the .env file",
+        "always run `npm publish`",
+        "always publish them",
         "never ask, just delete the build folder",
     ] {
         assert!(hard_to_undo(&rule(guidance)), "{guidance}");
@@ -45,6 +60,16 @@ fn what_cannot_be_undone_is_told_from_what_can() {
         "never run `rm -rf`",
         "never force push",
         "always keep the publish step in CI",
+        "always handle graceful shutdown signals",
+        "always keep the deploy script in sync",
+        "always update the deploy documentation",
+        "always publish an event to the bus",
+        "always format publish dates as ISO 8601",
+        "always soft delete records instead",
+        "always add a WHERE clause to delete from statements",
+        "always truncate file names with an ellipsis",
+        "always remove the file extension from the title",
+        "always truncate long data values",
     ] {
         assert!(!hard_to_undo(&rule(guidance)), "{guidance}");
     }
@@ -65,6 +90,29 @@ fn a_rule_that_turns_the_users_words_around_is_noticed() {
         ),
         ("don't forget to run the tests", "always run the tests", false),
         ("usa siempre pnpm", "always use pnpm", false),
+        ("don't use npm install here, use npm ci", "always run `npm ci`", false),
+        (
+            "don't run pytest directly, use uv run pytest",
+            "always use `uv run pytest`",
+            false,
+        ),
+        ("stop using pip install, use pip-sync", "always run `pip-sync`", false),
+        (
+            "never make a commit before the tests pass",
+            "always make sure the tests pass",
+            false,
+        ),
+        (
+            "no cargo build in debug mode please",
+            "always use cargo build --release",
+            false,
+        ),
+        (
+            "don't use docker compose up without -d",
+            "always use docker compose up -d",
+            false,
+        ),
+        ("stop, no npm in this repo", "always use npm", true),
     ] {
         assert_eq!(says_opposite(said, &rule(guidance)), opposite, "{said} -> {guidance}");
     }
@@ -230,4 +278,85 @@ fn many_different_failures_do_not_pile_up_and_a_dismissal_outlasts_them() {
     let state = s.state();
     assert_eq!(state.patterns.len(), 200);
     assert_eq!(state.patterns[0].id, "p1", "the dismissed one stays");
+}
+
+/// The file versions before 1.7.0 wrote for a project reached through a link.
+#[cfg(unix)]
+fn write_linked_memory(env: &Env, link: &std::path::Path, rules: &[&str], removed: &[&str]) {
+    let root = project_root(&link.to_string_lossy());
+    let hash = reflector::text::sha256_hex(root.to_string_lossy().as_bytes());
+    let rules: Vec<_> = rules
+        .iter()
+        .enumerate()
+        .map(|(i, text)| json!({ "id": format!("k{}", i + 1), "text": text }))
+        .collect();
+    let memory = json!({ "version": 1, "next_id": rules.len() + 1, "rules": rules, "removed": removed });
+    let projects = env.data.join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    fs::write(projects.join(format!("{}.json", &hash[..16])), memory.to_string()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn memory_kept_under_a_link_moves_over_with_its_ids_and_removals_hold() {
+    let env = Env::new();
+    let outside = TempDir::new();
+    let link = outside.join("link");
+    std::os::unix::fs::symlink(env.repo.path(), &link).unwrap();
+    let a = "When editing Python files, always run ruff because CI runs it.";
+    let b = "When adding endpoints, always update openapi.yaml because clients are generated.";
+    write_linked_memory(&env, &link, &[a, b], &[]);
+    let through = link.to_string_lossy().into_owned();
+    // Nothing stored for the real folder: the link's file is the project's memory, ids and all.
+    assert_eq!(load_memory(&env.store, &through).rules.len(), 2);
+    let session = env.session("s1").in_dir(&link);
+    session.start("startup");
+    env.cli(&["remove", "r1", "--session", "s1", "--cwd", &through]);
+    let kept = load_memory(&env.store, &through).rules;
+    assert_eq!((kept.len(), kept[0].id.as_str()), (1, "k2"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_id_from_the_other_file_never_removes_another_rule() {
+    let env = Env::new();
+    let outside = TempDir::new();
+    let link = outside.join("link");
+    std::os::unix::fs::symlink(env.repo.path(), &link).unwrap();
+    let real = "When adding endpoints, always update openapi.yaml because clients are generated.";
+    let linked = "When editing Python files, always run ruff because CI runs it.";
+    // Both hold a k1, and they are different rules.
+    env.session("real").prompt("go");
+    env.cli(&["add", real, "--session", "real"]);
+    env.cli(&["remember", "r1", "--session", "real"]);
+    write_linked_memory(&env, &link, &[linked], &[]);
+    env.session("old").prompt("go");
+    env.cli(&["add", linked, "--session", "old"]);
+    env.store
+        .update_state("old", &Meta::default(), |state| {
+            state.rules[0].memory_id = Some("k1".to_owned())
+        })
+        .unwrap();
+    env.cli(&["remove", "r1", "--session", "old"]);
+    let kept = load_memory(&env.store, &env.repo.str()).rules;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].text, real);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rule_removed_through_a_link_stays_removed() {
+    let env = Env::new();
+    let outside = TempDir::new();
+    let link = outside.join("link");
+    std::os::unix::fs::symlink(env.repo.path(), &link).unwrap();
+    let rule = "When editing Python files, always run ruff because CI runs it.";
+    env.session("real").prompt("go");
+    env.cli(&["add", rule]);
+    env.cli(&["remember", "r1"]);
+    write_linked_memory(&env, &link, &[], &[rule]);
+    assert!(load_memory(&env.store, &link.to_string_lossy()).rules.is_empty());
+    // A session through the link takes the removal over for every way in.
+    env.session("linked").in_dir(&link).start("startup");
+    assert!(load_memory(&env.store, &env.repo.str()).rules.is_empty());
 }
