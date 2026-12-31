@@ -930,7 +930,7 @@ fn kiros_reply_is_read_from_its_session_log() {
     let line = format!("Adding rule [p1]: \"{RULE}\"");
     fs::write(&log, say("Say", &line) + &turn + &say("Reasoning", &line)).unwrap();
     program(&env, home.path(), &args, &stop);
-    assert!(env.session("s").state().rules.is_empty());
+    assert!(env.session("s").state().rules.iter().all(|r| r.text != RULE));
     fs::write(&log, turn + &say("Say", &line)).unwrap();
     program(&env, home.path(), &args, &stop);
     assert_eq!(env.session("s").state().rules[0].text, RULE);

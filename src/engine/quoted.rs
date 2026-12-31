@@ -6,7 +6,7 @@
 use crate::engine::messages::Quoted;
 use crate::engine::{add_rule, propose_revision, retired_note, revise_rule, rule_index, RuleSource};
 use crate::memory::sends_elsewhere;
-use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, ConflictKind, ParsedRule};
+use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, words_of, ConflictKind, ParsedRule};
 use crate::state::{Config, MistakeType, Mode, PatternStatus, RuleStatus, Source, State};
 use crate::text::{overlap, tokenize, truncate};
 
@@ -285,6 +285,14 @@ pub fn says_opposite(said: &str, rule: &ParsedRule) -> bool {
     })
 }
 
+/// The rule saved in the user's own words from this turn's message, if there is one.
+pub fn said_this_turn(state: &State) -> Option<usize> {
+    state
+        .rules
+        .iter()
+        .position(|r| current(r.status) && r.created_turn == state.clock.turn && words_of(&r.text).is_some())
+}
+
 /// Saves one rule written from the user's words. `removed` is what the user removed from this
 /// project, `mine` the rules already saved from this reply. Says nothing when the words are not
 /// theirs, or the rule is already there.
@@ -316,6 +324,10 @@ pub fn save_quoted(
         });
     }
     let mostly = heard(&quoted.said, &state.last_prompt.text)?;
+    // A weak model draws rules from requests too. Where the message reads like one, the rule waits.
+    // A question stays in the session anyway.
+    let doubtful = !state.last_prompt.text.trim_end().ends_with(['?', '？', '؟'])
+        && crate::intent::best_score(&state.last_prompt.text) < crate::intent::DOUBT;
     let Some(parsed) = parse_rule(&quoted.text) else {
         let errors = validate_rule(&quoted.text, &[], None).errors;
         return refused(errors.first().map_or("", String::as_str));
@@ -335,6 +347,7 @@ pub fn save_quoted(
     let same = state.rules.iter().position(|r| {
         current(r.status)
             && r.created_turn == turn
+            && words_of(&r.text).is_none()
             && parse_rule(&r.text).is_some_and(|old| {
                 let (situation, guidance) = alike(&old, &parsed);
                 let close = situation >= 0.6 && guidance >= 0.6;
@@ -342,9 +355,25 @@ pub fn save_quoted(
             })
     });
     if let Some(i) = same {
+        state.rules[i].from_quote = true;
         if keep {
             state.rules[i].user_words = true;
             state.rules[i].model_revised = false;
+        }
+        return None;
+    }
+    // Saved in the user's words a moment ago, and now the model has put it properly.
+    if let Some(i) = said_this_turn(state) {
+        let id = state.rules[i].id.clone();
+        let risky = doubtful || cfg.confirm_risky && (hard_to_undo(&parsed) || says_opposite(&quoted.said, &parsed));
+        if !risky && cfg.mode != Mode::Confirm && revise_rule(state, &id, &parsed.text).is_ok() {
+            let i = rule_index(state, &id)?;
+            state.rules[i].from_quote = true;
+            state.rules[i].user_words = keep;
+            return Some(Heard {
+                note: format!("{id} reworded: {}", truncate(&parsed.text, 140)),
+                id: Some(id),
+            });
         }
         return None;
     }
@@ -367,7 +396,7 @@ pub fn save_quoted(
     if let Some(old) = replaced(state, quoted, &parsed) {
         let id = state.rules[old].id.clone();
         let before = state.rules[old].text.clone();
-        let risky = cfg.confirm_risky && (hard_to_undo(&parsed) || says_opposite(&quoted.said, &parsed));
+        let risky = doubtful || cfg.confirm_risky && (hard_to_undo(&parsed) || says_opposite(&quoted.said, &parsed));
         let held = (cfg.mode == Mode::Confirm || risky) && state.rules[old].status == RuleStatus::Active;
         let result = if held {
             propose_revision(state, &id, &parsed.text)
@@ -436,7 +465,7 @@ pub fn save_quoted(
         .map(|p| p.id.clone());
     // A rule that seems to say the opposite waits, as every rule does in confirm mode.
     let mut held = cfg.clone();
-    if cfg.confirm_risky && says_opposite(&quoted.said, &parsed) {
+    if doubtful || cfg.confirm_risky && says_opposite(&quoted.said, &parsed) {
         held.mode = Mode::Confirm;
     }
     match add_rule(state, &parsed.text, pattern.as_deref(), RuleSource::Auto, &held) {
@@ -463,6 +492,7 @@ pub fn save_quoted(
             let how = if res.rule.status == RuleStatus::Proposed {
                 let why = match () {
                     () if cfg.mode == Mode::Confirm => "",
+                    () if doubtful => ", which read like a request for this task only",
                     () if says_opposite(&quoted.said, &parsed) => ", which seems to say the opposite of your words",
                     () => ", which asks for something hard to undo",
                 };

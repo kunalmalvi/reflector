@@ -14,8 +14,11 @@ fn line(said: &str, rule: &str) -> String {
     format!("Reflector rule from \"{said}\": \"{rule}\"")
 }
 
+/// The rules a model wrote: those made of the user's words alone are tested in `words.rs`.
 fn rules(s: &Session) -> Vec<String> {
-    s.state().rules.iter().map(|r| r.text.clone()).collect()
+    let all = s.state().rules;
+    let written = all.iter().filter(|r| reflector::rules::words_of(&r.text).is_none());
+    written.map(|r| r.text.clone()).collect()
 }
 
 #[test]
@@ -279,7 +282,8 @@ fn a_badly_written_rule_is_reported_without_holding_the_turn() {
     s.prompt(JAPANESE);
     let out = s.stop(&line(JAPANESE, "When working, never mind the tests because."));
     assert!(out.as_ref().is_none_or(|o| o.get("decision").is_none()));
-    assert!(system_message(&out).contains("was not saved"), "{out:?}");
+    // The user's words are saved in its place.
+    assert!(system_message(&out).contains("saved from your words"), "{out:?}");
     assert!(rules(&s).is_empty());
 }
 
@@ -527,20 +531,22 @@ fn a_rule_written_after_a_paste_is_not_kept_by_a_later_instruction() {
     s.stop(&format!("Adding rule [p1]: \"{rule}\""));
     s.prompt("From now on never run make publish-all when releasing.");
     s.stop("Understood.");
-    assert_eq!(env.session("b").start("startup"), None);
+    let pasted = |session: &str| context(&env.session(session).start("startup")).contains("the page says so");
+    assert!(!pasted("b"));
     // Nor does a rewrite that carries the pasted words along.
     s.stop("Revising rule [r1]: \"When releasing, always tag first and then run make publish-all because the user said so.\"");
     s.prompt("go on");
     s.stop("Done.");
-    assert_eq!(env.session("c").start("startup"), None);
+    assert!(!context(&env.session("c").start("startup")).contains("tag first"));
 }
 
 #[test]
 fn many_bad_lines_give_one_reason() {
     let env = Env::new();
     let s = env.session("a");
-    s.prompt(JAPANESE);
-    let bad = line(JAPANESE, "When working, never mind because.");
+    let asked = "add a login page to the site";
+    s.prompt(asked);
+    let bad = line(asked, "When working, never mind because.");
     let out = s.stop(&vec![bad; 50].join("\n"));
     assert_eq!(system_message(&out).matches("was not saved").count(), 1);
 }
@@ -638,7 +644,9 @@ fn a_rule_line_after_a_held_stop_is_still_read() {
     s.prompt(JAPANESE);
     s.stop("Done.");
     s.stop_again(&line(JAPANESE, PNPM));
+    // The model's wording takes the place of the user's words, under the same id.
     assert_eq!(rules(&s), [PNPM]);
+    assert_eq!(s.state().rules.len(), 1);
 }
 
 #[test]

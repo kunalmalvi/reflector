@@ -10,10 +10,10 @@ pub mod quoted;
 
 use self::guard::{changed_since, key_of};
 use crate::detect::{call_targets, Detection};
-use crate::rules::{hard_to_undo, live, parse_rule, rule_triggers, validate_rule};
+use crate::rules::{hard_to_undo, live, parse_rule, rule_triggers, said_again, said_rule, validate_rule, words_of};
 use crate::state::{
-    Config, EditFailure, FailedCall, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus, Revision, Rule,
-    RuleStatus, Source, State, Triggers,
+    Config, EditFailure, FailedCall, MemoryMode, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus,
+    Revision, Rule, RuleStatus, Source, State, Triggers,
 };
 use crate::text::{now_iso, overlap, tokenize, truncate};
 
@@ -555,7 +555,14 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
             continue;
         };
         let pattern = &state.patterns[index];
-        let open = matches!(pattern.status, PatternStatus::Tracking | PatternStatus::Pending);
+        let plain = pattern
+            .rule_id
+            .as_deref()
+            .and_then(|id| rule_index(state, id))
+            .filter(|&r| {
+                state.rules[r].plain && state.rules[r].status == RuleStatus::Active && cfg.mode != Mode::Confirm
+            });
+        let open = matches!(pattern.status, PatternStatus::Tracking | PatternStatus::Pending) || plain.is_some();
         let Some(fix) = pattern
             .fixes
             .last()
@@ -578,7 +585,18 @@ pub fn learn_from_fixes(state: &mut State, patterns: &[String], cfg: &Config) ->
         if undone || state.undone.contains(&text) {
             continue;
         }
-        if let Ok(saved) = add_rule(state, &text, Some(id), RuleSource::Auto, cfg) {
+        let saved = match plain {
+            Some(r) => {
+                let plain_id = state.rules[r].id.clone();
+                revise_rule(state, &plain_id, &text).inspect(|_| {
+                    if let Some(r) = rule_index(state, &plain_id) {
+                        state.rules[r].plain = false;
+                    }
+                })
+            }
+            None => add_rule(state, &text, Some(id), RuleSource::Auto, cfg),
+        };
+        if let Ok(saved) = saved {
             if let Some(r) = rule_index(state, &saved.rule.id) {
                 state.rules[r].triggers.at_root = at_root;
                 state.rules[r].proven = true;
@@ -825,6 +843,158 @@ pub(crate) fn retired_note(retired: Option<&str>) -> String {
     })
 }
 
+/// What to do about a kind of failure, in Reflector's own words: nothing a tool printed.
+fn remedy(subtype: &str) -> &'static str {
+    match subtype {
+        "wrong_path" => "check that every path exists, with `ls`, first",
+        "missing_command" => "check that the program is installed first",
+        "wrong_params" => "check its options with `--help` first",
+        "permission" => "check the file permissions first",
+        "port_in_use" => "check for a process already on the port first",
+        "import_error" | "dependency_error" => "check that the dependencies are installed and the import path is right",
+        "git_error" => "check `git status` first",
+        "network_error" | "env_error" => "check that the service it needs is running first",
+        _ => "read the first error in full and fix its cause before running it again",
+    }
+}
+
+/// Writes a rule for a repeated failure that the model was asked about and wrote nothing for, so
+/// that a weak model still ends up with one. Returns what to tell the user.
+pub fn write_plain_rules(state: &mut State, held: bool, cfg: &Config) -> Vec<String> {
+    if !cfg.smart || cfg.mode == Mode::Off {
+        return Vec::new();
+    }
+    let turn = state.clock.turn;
+    let cannot_hold = !crate::harness::get(&state.platform).continues;
+    let due: Vec<usize> = pending_patterns(state)
+        .filter(|&i| {
+            let p = &state.patterns[i];
+            // Asked, and asked again: at the held end of the turn, or with a later message.
+            let ignored = held && p.stop_nudged && p.requested_turn == Some(turn)
+                || p.requests >= 2 && (cannot_hold || p.requested_turn.unwrap_or(turn) < turn);
+            p.source == Source::Tool && !p.no_auto && ignored
+        })
+        .collect();
+    let mut notes = Vec::new();
+    for i in due {
+        let pattern = &state.patterns[i];
+        let edits = matches!(
+            pattern.subtype.as_str(),
+            "edit_mismatch" | "stale_file" | "read_before_edit" | "ambiguous_edit"
+        );
+        let text = if edits {
+            format!(
+                "When editing a file with the {} tool, always read the current file right before the edit because the text to replace has to match it.",
+                pattern.tool
+            )
+        } else if pattern.command_head.is_empty() || pattern.command_head.contains('`') {
+            continue;
+        } else {
+            format!(
+                "When running `{}`, always {} because it kept failing in this session.",
+                pattern.command_head,
+                remedy(&pattern.subtype)
+            )
+        };
+        if state.undone.contains(&text) {
+            continue;
+        }
+        let id = pattern.id.clone();
+        let Ok(saved) = add_rule(state, &text, Some(&id), RuleSource::Auto, cfg) else {
+            continue;
+        };
+        if let Some(r) = rule_index(state, &saved.rule.id) {
+            state.rules[r].plain = true;
+        }
+        let how = if saved.rule.status == RuleStatus::Proposed {
+            format!("proposed (approve with /reflector approve {})", saved.rule.id)
+        } else {
+            "added".to_owned()
+        };
+        notes.push(format!(
+            "{} {how}, as the model wrote no rule: {}{}",
+            saved.rule.id,
+            truncate(&saved.rule.text, 140),
+            retired_note(saved.retired.as_deref())
+        ));
+    }
+    notes
+}
+
+/// Saves the user's own words as a rule when the turn's message said how work is to be done and no
+/// model wrote a rule from it, so that nothing depends on how good the model is. Returns what to
+/// tell the user.
+pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option<String> {
+    let turn = state.last_prompt.turn;
+    let due = state.last_prompt.instruction && state.last_prompt.typed;
+    if !due || !cfg.smart || cfg.mode == Mode::Off || !cfg.tracks(MistakeType::Recall) {
+        return None;
+    }
+    // Once for each message.
+    state.last_prompt.instruction = false;
+    let pattern = state
+        .patterns
+        .iter()
+        .rposition(|p| p.source == Source::Prompt && p.last_turn == turn)?;
+    if state.patterns[pattern].status == PatternStatus::Dismissed {
+        return None;
+    }
+    let from_message = |r: &Rule| {
+        r.from_quote
+            || r.pattern_id
+                .as_deref()
+                .and_then(|id| pattern_index(state, id))
+                .is_some_and(|p| state.patterns[p].source == Source::Prompt)
+    };
+    let answered = state.rules.iter().any(|r| {
+        let asked = r.reinstructed_turn == Some(turn);
+        r.created_turn == turn && (from_message(r) || asked) || asked && r.pending_revision.is_some()
+    });
+    if answered {
+        return None;
+    }
+    let words = crate::text::one_line(&state.last_prompt.text);
+    if words.contains("[redacted") {
+        return Some("a rule from your words was not saved: they hold a secret".to_owned());
+    }
+    let text = said_rule(&words);
+    let like = |other: &str| words_of(other).is_some_and(|old| said_again(old, &words));
+    let gone = removed.iter().chain(&state.undone).any(|t| like(t))
+        || state
+            .rules
+            .iter()
+            .any(|r| like(&r.text) && matches!(r.status, RuleStatus::Removed | RuleStatus::Rejected));
+    if gone {
+        return Some("you removed this rule before; /reflector add brings it back".to_owned());
+    }
+    // A pattern that has a rule keeps it: the new words stand beside it.
+    let id = state.patterns[pattern].id.clone();
+    let link = (state.patterns[pattern].status != PatternStatus::Ruled).then_some(id.as_str());
+    let saved = match add_rule(state, &text, link, RuleSource::Auto, cfg) {
+        Ok(saved) => saved,
+        // Said before: nothing to add.
+        Err(errors) if errors.iter().any(|e| e.starts_with("Duplicates")) => return None,
+        Err(errors) => return Some(format!("a rule from your words was not saved: {}", errors.join(" "))),
+    };
+    let sure = crate::intent::score(&words) > crate::intent::KEEP && !crate::memory::sends_elsewhere(&words);
+    if let Some(i) = rule_index(state, &saved.rule.id) {
+        state.rules[i].user_words = sure;
+    }
+    let r = &saved.rule.id;
+    let kept = if saved.rule.status == RuleStatus::Proposed {
+        format!("; approve with /reflector approve {r}")
+    } else if sure || cfg.memory == MemoryMode::Off {
+        format!("; /reflector remove {r} undoes it")
+    } else {
+        format!(" for this session; /reflector remember {r} keeps it, /reflector remove {r} undoes it")
+    };
+    Some(format!(
+        "{r} saved from your words: \"{}\"{kept}{}",
+        truncate(&words, 140),
+        retired_note(saved.retired.as_deref())
+    ))
+}
+
 /// Whether the rule itself says that the user's words are behind it.
 pub(crate) fn spoken(rule: &Rule) -> bool {
     rule.source == "user" || rule.user_words || rule.from_quote
@@ -842,7 +1012,8 @@ fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<Str
         .filter(|p| p.instructed || p.source == Source::Prompt)
         .map(|p| p.id.clone())
         .collect();
-    let spoken = |r: &Rule| spoken(r) || r.pattern_id.as_ref().is_some_and(|p| told.contains(p));
+    let spoken =
+        |r: &Rule| spoken(r) || words_of(&r.text).is_none() && r.pattern_id.as_ref().is_some_and(|p| told.contains(p));
     let victim = state
         .rules
         .iter_mut()

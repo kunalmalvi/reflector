@@ -213,8 +213,8 @@ mod tests {
                     visit(&path, out);
                     continue;
                 }
-                // Not this file: the syntax above is not meant to compile.
-                if path.ends_with("prefilter.rs") {
+                // Not this file: the syntax above is not meant to compile. Nor what is not source.
+                if path.ends_with("prefilter.rs") || path.extension().is_none_or(|e| e != "rs") {
                     continue;
                 }
                 // Every raw string literal; those that are not patterns do no harm here.

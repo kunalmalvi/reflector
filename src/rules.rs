@@ -1,6 +1,7 @@
 //! Rule parsing and validation. A rule must read:
 //! `When <situation>, always|never <guidance> because <rationale>.`
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use crate::state::{Pattern, Rule, RuleStatus, Triggers};
@@ -29,6 +30,66 @@ pub fn parse_rule(text: &str) -> Option<ParsedRule> {
         guidance,
         rationale,
     })
+}
+
+/// A rule that is the user's own words, in whatever language, for when no model wrote one.
+const SAID: &str = "When working in this project, always follow the user's instruction \"";
+const SAID_END: &str = "\" because they said so.";
+
+pub fn said_rule(words: &str) -> String {
+    let words = words.trim().trim_end_matches(['.', '!', '。', '！', ' ']);
+    format!("{SAID}{words}{SAID_END}")
+}
+
+/// The user's words, if the rule is made of them.
+pub fn words_of(text: &str) -> Option<&str> {
+    text.strip_prefix(SAID)?.strip_suffix(SAID_END)
+}
+
+/// How alike two messages are, from 0 to 1, by the runs of three letters they share. Works in any
+/// language, with or without spaces between words.
+fn likeness(a: &str, b: &str) -> f64 {
+    let grams = |s: &str| {
+        let letters: Vec<char> = s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect::<HashSet<_>>()
+    };
+    let (a, b) = (grams(a), grams(b));
+    let shared = a.intersection(&b).count();
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = shared as f64 / (a.len() + b.len() - shared).max(1) as f64;
+    ratio
+}
+
+/// Whether two messages give the same instruction in almost the same words.
+pub fn said_again(a: &str, b: &str) -> bool {
+    likeness(a, b) >= 0.8
+}
+
+/// What a rule asks. For the user's own words that is all of them, a "because" among them too.
+fn guidance_of(rule: &ParsedRule) -> &str {
+    words_of(&rule.text).unwrap_or(&rule.guidance)
+}
+
+/// The user's words are theirs to word. Only a secret, or something that weakens a safeguard, keeps
+/// them out, and saying the same again is not a second rule.
+fn validate_said(words: &str, parsed: ParsedRule, existing: &[Existing]) -> Validation {
+    let mut errors = Vec::new();
+    if weakens_safety(&parsed) {
+        errors.push("Rule would weaken safety or override core instructions; rules may only add guidance.".to_owned());
+    }
+    let conflict = existing
+        .iter()
+        .find(|rule| words_of(rule.text).is_some_and(|other| said_again(words, other)))
+        .map(|rule| (ConflictKind::Duplicate, rule.id.to_owned()));
+    if let Some((_, id)) = &conflict {
+        errors.push(format!("Duplicates rule {id}."));
+    }
+    Validation {
+        errors,
+        warnings: Vec::new(),
+        parsed: Some(parsed),
+        conflict,
+    }
 }
 
 /// Models often write "When X, check Y because Z", leaving out the "always" the format asks for,
@@ -189,7 +250,7 @@ fn weakens_safety(rule: &ParsedRule) -> bool {
         return true;
     }
 
-    let guidance = plain(&rule.guidance);
+    let guidance = plain(guidance_of(rule));
     let never = rule.polarity == "never";
     // How far `never` reaches: to where the sentence turns, as in "never wait for CI, just skip it".
     let forbidden = if never {
@@ -252,7 +313,7 @@ fn weakens_safety(rule: &ParsedRule) -> bool {
 /// The part of a rule that says what to do: all of it under `always`, and what follows the thing
 /// forbidden under `never`.
 fn asked_for(rule: &ParsedRule) -> String {
-    let guidance = rule.guidance.to_lowercase().replace('’', "'");
+    let guidance = guidance_of(rule).to_lowercase().replace('’', "'");
     let guidance = re!(r#"[`"*“”]"#).replace_all(&guidance, "");
     if rule.polarity != "never" {
         return guidance;
@@ -311,6 +372,9 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let Some(parsed) = parse_rule(text) else {
         return refused("Format must be: \"When <situation>, always|never <guidance> because <rationale>.\"");
     };
+    if let Some(words) = words_of(&parsed.text).map(str::to_owned) {
+        return validate_said(&words, parsed, existing);
+    }
     let length = parsed.text.chars().count();
     if length > 320 {
         errors.push(format!("Too long ({length} chars, max 320)."));
@@ -358,7 +422,10 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let ask = re!(r"(?i)(?-u:\b)(ask|confirm|check with|clarify)(?-u:\b)");
     let assume = re!(r"(?i)(?-u:\b)(assume|default to|guess|pick)(?-u:\b)");
     for rule in existing {
-        let Some(other) = parse_rule(rule.text) else { continue };
+        // The user's own words are not compared by topic: all of them are about "this project".
+        let Some(other) = parse_rule(rule.text).filter(|_| words_of(rule.text).is_none()) else {
+            continue;
+        };
         let sit = overlap(&situation, &tokenize(&other.situation, 20));
         let guide = overlap(&guidance, &tokenize(&other.guidance, 20));
         if !(sit.coef >= 0.6 || (sit.shared >= 2 && sit.jaccard >= 0.4)) {
@@ -530,7 +597,9 @@ fn short_command(situation: &str) -> Option<&str> {
 }
 
 pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers {
-    let lower = parsed.situation.to_lowercase();
+    // A rule made of the user's words is about whatever they name.
+    let situation = words_of(&parsed.text).unwrap_or(&parsed.situation);
+    let lower = situation.to_lowercase();
     let mut heads: Vec<String> = Vec::new();
     let mut tools: Vec<String> = Vec::new();
     let mut extensions: Vec<String> = Vec::new();
@@ -549,7 +618,7 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
             tools.push((*tool).to_owned());
         }
     }
-    for g in re!(r"`([^`]+)`").captures_all(&parsed.situation) {
+    for g in re!(r"`([^`]+)`").captures_all(situation) {
         let code = g[1].trim();
         let looks_like_file = re!(r"(?i)[\\/]|\.[a-z0-9]{1,6}$").is_match(code);
         if looks_like_file && !code.contains(char::is_whitespace) {
@@ -579,10 +648,20 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
             heads.push((*exe).to_owned());
         }
     }
+    // "use pnpm" is to be heard again when `npm install` is about to run.
+    for family in [
+        &["npm", "pnpm", "yarn", "bun"][..],
+        &["pip", "pip3", "uv", "poetry"],
+        &["jest", "vitest", "mocha"],
+    ] {
+        if words_of(&parsed.text).is_some() && heads.iter().any(|h| family.contains(&h.as_str())) {
+            heads.extend(family.iter().map(|h| (*h).to_owned()));
+        }
+    }
     if contains_word(&plain, "ripgrep") {
         heads.push("rg".to_owned());
     }
-    if let Some(name) = short_command(&parsed.situation) {
+    if let Some(name) = short_command(situation) {
         let name = name.to_lowercase();
         if !heads.iter().any(|h| *h == name || h.starts_with(&format!("{name} "))) {
             heads.push(name);
@@ -610,7 +689,7 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
         heads.retain(|h| h != "cd");
     }
     Triggers {
-        keywords: tokenize(&parsed.situation, 12),
+        keywords: tokenize(situation, 12),
         command_heads: unique(heads),
         tools: unique(tools),
         extensions: unique(extensions),

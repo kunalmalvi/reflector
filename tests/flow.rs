@@ -65,7 +65,11 @@ fn stop_nudges_once_when_the_request_is_ignored() {
     let nudge = s.stop("Fixed the edits.").unwrap();
     assert_eq!(nudge["decision"], "block");
     assert!(nudge["reason"].as_str().unwrap().contains("pattern p1"));
-    assert_eq!(s.stop_again("Still no rule."), None);
+    // Ignored again: the turn is not held a second time, and Reflector writes the rule itself.
+    let out = s.stop_again("Still no rule.").unwrap();
+    assert!(out.get("decision").is_none(), "{out}");
+    assert!(system_message(&Some(out)).contains("as the model wrote no rule"));
+    assert!(s.state().rules[0].plain);
 }
 
 #[test]

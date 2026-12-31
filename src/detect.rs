@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::intent::Marker;
 use crate::state::{MistakeType, Source};
 use crate::text::{
     fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_clip,
@@ -1303,7 +1304,8 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
     all
 });
 
-/// How the user says something is to be done from now on, beyond the plain "never use X".
+/// Words that leave no doubt that something is to be done from now on. The model in `intent` reads
+/// every other way of saying it.
 static STANDING: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"(?:^|[.!;]\s+|(?:^|[.!;]\s+)(?:ok|okay|also|and)[, ]+(?:and )?)(?:",
@@ -1319,6 +1321,38 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
         r"|(?:in|for) this (?:repo|repository|project|codebase),? we (?:use|write|name|keep|put|don't|do not|never|always|prefer)(?-u:\b)",
         r"|our (?:convention|style|standard) is(?-u:\b)",
         r")|^\s*this (?:repo|project|codebase) uses (?:[\w./-]+ ?){1,3}[.!]*\s*$",
+    ))
+});
+
+/// "Always", "never" and "remember to" where they open a sentence or follow "no," or "wrong,".
+static ORDERED: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(
+        r"(?-u:\b)(?:(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)",
+    )
+});
+
+/// "In this project", in the languages it is most often typed in.
+static HERE: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?:in|for) (?:this|our) (?:project|repo|repository|codebase|code base|app)(?-u:\b)",
+        r"|(?:en|para) (?:este|esta|nuestro) (?:proyecto|repo|repositorio)|(?:neste|nesse|nosso) (?:projeto|repo|repositório)",
+        r"|(?:dans|pour) (?:ce|notre) (?:projet|repo|dépôt)|(?:in|für) (?:diesem|dieses|unserem) (?:projekt|repo|repository|codebase)",
+        r"|(?:in|per) (?:questo|questa) (?:progetto|repo|repository)|(?:in|voor) (?:dit|deze|ons) (?:project|repo|codebase)",
+        r"|w (?:tym|naszym) (?:projekcie|repo|repozytorium)|в (?:этом|нашем) (?:проекте|репозитории|репо)",
+        r"|[ув] (?:цьому|нашому) (?:проєкті|проекті|репозиторії|репо)|bu (?:projede|repoda|depoda)",
+        r"|(?:في|بهذا) (?:هذا )?(?:المشروع|المستودع|الريبو)|इस (?:प्रोजेक्ट|रिपो|कोडबेस) में|is (?:project|repo) (?:mein|me)(?-u:\b)",
+        r"|di (?:proyek|repo|project) ini|(?:trong|ở) (?:dự án|repo) này|trong repo|dự án này|ใน(?:โปรเจกต์|โปรเจค|รีโป)นี้",
+        r"|(?:这个|本)(?:项目|仓库|代码库)|このプロジェクト|このリポジトリ|이 (?:프로젝트|저장소|리포)",
+    ))
+});
+
+/// "From now on", in the languages it is most often typed in.
+static FROM_NOW_ON: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:from now on|a partir de ahora|de ahora en adelante|a partir de agora|de agora em diante|daqui pra frente",
+        r"|ab jetzt|ab sofort|von nun an|d'ora in poi|da ora in avanti|vanaf nu|od teraz|mulai sekarang|ke depannya|bundan sonra|aage se|ab se)(?-u:\b)",
+        r"|à partir de maintenant|désormais|dorénavant|с этого момента|впредь|отныне|відтепер|надалі|من الآن|अब से|आगे से",
+        r"|từ giờ|từ nay|ต่อไปนี้|จากนี้ไป|以后|以後|从现在起|今后|今後は|これからは|앞으로는|이제부터",
     ))
 });
 
@@ -1392,11 +1426,24 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         r"^\s*(?:(?:oh|ok|okay|yes|yep)[,! ]+)?(?:great|thanks|thank you|nice|perfect|awesome|excellent|amazing|brilliant|love (?:it|this)|good (?:job|work)|great (?:job|work)|lgtm|looks (?:good|great))(?-u:\b)"
     );
     let complaint = re!(r"(?-u:\b)(but|however|wrong|again|still|not|broke|broken|except)(?-u:\b)");
-    if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
-        return None;
-    }
-    if is_explanation_request(head) {
-        return None;
+    // Whether this says how work is to be done from now on, in any language.
+    let spelled = spelled_out(take_chars(&lower, 700));
+    let has = |phrase: &Re| phrase.is_match(&spelled);
+    let marker = if [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has) {
+        Marker::Order
+    } else if has(&HERE) {
+        Marker::Here
+    } else {
+        Marker::None
+    };
+    let standing = is_typed(prompt) && crate::intent::standing(&clean, marker);
+    if !standing {
+        if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
+            return None;
+        }
+        if is_explanation_request(head) {
+            return None;
+        }
     }
 
     // Order: recall, reasoning, code.
@@ -1413,11 +1460,6 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     );
     let head = &*harmless.replace_all(head, " ");
     let head = &*spelled_out(head);
-    let asked = head.trim_end().ends_with('?');
-    // A remark about the present, or a request to mend or explain something, sets no rule.
-    let passing = re!(r"(?-u:\b)(?:for now|today|tonight|this time|right now|for the moment|temporarily|yet|why|(?:fix|explain|delete|rewrite) (?:it|them|this|that))(?-u:\b)")
-        .is_match(head);
-    let standing = !asked && !passing && STANDING.is_match(head);
     let mut matched: Vec<String> = Vec::new();
     let mut stripped = head.to_owned();
     for s in SIGNALS.iter() {
@@ -1430,7 +1472,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
 
     if standing {
         scores[0] += 2.0;
-        matched.extend(STANDING.find(head).map(|found| take_chars(found.trim(), 60).to_owned()));
+        matched.push("standing instruction".to_owned());
     }
 
     let mut ordinal = 0;
@@ -1491,10 +1533,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         score,
         signals,
         repeat,
-        instruction: standing
-            || has(re!(
-                r"(?-u:\b)(?:from now on|(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
-            )),
+        instruction: standing,
         typed: is_typed(prompt),
         ordinal,
         keywords: tokenize(&stripped, 12),

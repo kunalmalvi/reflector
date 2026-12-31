@@ -1,0 +1,900 @@
+1	heads up: this project runs on pnpm. npm lockfiles get rejected in CI	en
+1	we're a tabs shop	en
+1	commits go in imperative mood	en
+1	API errors are returned as problem+json here	en
+1	branch names look like feat/PROJ-123-short-desc	en
+1	all dates get stored as UTC, convert only at the edge	en
+1	pls dont ever force push on shared branches	en
+1	whenever you add an endpoint, update openapi.yaml in the same change	en
+1	our convention is one React component per file	en
+1	I'd rather you explain the plan before editing anything bigger than a few lines	en
+1	prefer composition over inheritance in this codebase	en
+1	for this repo, snake_case for db columns, camelCase in the ts layer	en
+1	dont add comments that just restate the code	en
+1	if you need a new lib, check with me first	en
+1	tests live next to the source file as *.spec.ts	en
+1	we dont mock the database, integration tests hit a real postgres in docker	en
+1	no, we use yarn workspaces. remember that	en
+1	going forward, keep PRs under 400 lines	en
+1	logging goes through the logger wrapper, console.log gets flagged in review	en
+1	every migration needs a down step. thats the rule here	en
+1	FYI the team writes British spelling in all user-facing copy	en
+1	stop using any. in this project we type everything properly	en
+1	secrets come from vault, not .env files	en
+1	when you fix a bug, add a regression test for it	en
+1	our python is formatted with black at line length 100	en
+1	feature flags are how we ship half finished stuff, not long lived branches	en
+1	u should run make lint before telling me its done	en
+1	I like small focused commits, one logical change each	en
+1	the generated/ folder is off limits, edit the proto files and regenerate	en
+1	hooks only, we moved off class components ages ago	en
+1	customer IDs are ULIDs around here	en
+1	just so you know, squash merge is how we land things	en
+1	keep answers short, I dont need the essay every time	en
+1	any new env var gets documented in .env.example	en
+1	in this codebase errors are wrapped with fmt.Errorf and %w	en
+1	we're strict about semver: breaking changes bump major, no exceptions	en
+1	please treat warnings as errors from here on	en
+1	our team doesnt use default exports	en
+1	SQL is written by hand here, no ORM	en
+1	the rule for this repo: public functions need a docstring	en
+1	design tokens only for colours. raw hex values get bounced in review	en
+1	if a test is flaky, quarantine it and file a ticket instead of adding retries	en
+1	I want to see the diff before you commit anything, every time	en
+1	timestamps in logs should be ISO 8601, that goes for all services	en
+1	CHANGELOG.md gets an entry with every user-visible change	en
+1	we support node 18 and up so no newer-only APIs	en
+1	you keep reaching for axios. we use the built in fetch here	en
+1	nobody writes directly to prod db. go through the admin scripts	en
+1	translations belong in locales/*.json, hardcoded strings are a no go	en
+1	prefer early returns, nested ifs drive me nuts	en
+1	every PR description lists how it was tested	en
+1	kebab-case filenames in the frontend, thats what the linter expects	en
+1	accessibility is part of done here: labels, focus states, keyboard nav	en
+1	dont touch the vendor directory, ever. its mirrored from upstream	en
+1	as a habit, check for an existing util before writing a new one	en
+1	when I say ship it I still want the test suite run first	en
+1	service layer never imports from the web layer. keep that boundary	en
+1	default to async/await over .then chains	en
+1	we pin exact versions in package.json, no carets	en
+1	reply to me in english even if the ticket is in german	en
+1	docs are markdown under /docs, adr for anything architectural	en
+1	use the repository pattern for data access, controllers stay thin	en
+1	anything touching auth needs a second reviewer, so flag it	en
+1	for future reference the staging branch is `develop`, PRs target that	en
+1	our go tests are table driven	en
+1	id prefer you dont create new markdown files unless asked	en
+1	no magic numbers, pull them into constants (project rule)	en
+1	we follow conventional commits, feat fix chore etc	en
+1	deploys happen through the pipeline only, no manual kubectl apply	en
+1	line endings are LF in this repo	en
+1	when in doubt about the schema, read prisma/schema.prisma rather than guessing	en
+1	remember we're on Tailwind, no separate css files	en
+1	errors shown to users must not leak stack traces, thats policy across the codebase	en
+1	write the types first, implementation after. thats how we work	en
+1	one more thing for the whole project: null over undefined in API responses	en
+1	emojis in commit messages are banned here lol	en
+1	heads up, our CI needs coverage at 80% or higher so include tests with new code	en
+1	I hate abbreviations in variable names, spell them out	en
+1	every background job has to be idempotent, thats a given in this system	en
+1	sign your commits, unsigned ones get rejected	en
+1	use uv for python stuff, we dropped pip	en
+1	always ask before running anything that deletes data	en
+1	prices render through formatMoney(), never by hand	en
+1	our house style: guard clauses, then the happy path	en
+1	yeah no, we dont do barrel files in this monorepo	en
+1	component tests query by role with testing library, not by test id	en
+1	lockfile changes go in their own commit	en
+1	gRPC between services, REST only at the gateway	en
+1	to be clear going forward: no pushing without my ok	en
+1	terraform state is remote, nobody runs apply from a laptop	en
+1	kotlin code here avoids !! completely	en
+1	wrap third party clients in an adapter so we can swap them	en
+1	merge commits arent a thing in this repo, rebase onto main	en
+1	tickets get referenced in the commit footer like Refs: OPS-42	en
+1	we measure in metric units throughout, the backend has no idea what a mile is	en
+1	think of this repo as offline first, every write goes through the local queue	en
+1	if you change a public API, add a deprecation notice before removing anything	en
+1	react query for server state. redux is only for ui stuff	en
+1	dont ask permission to run tests, just run them	en
+1	kindly refrain from rewriting files wholesale when a small edit does it	en
+1	whats merged to main is deployed within the hour, so keep main green at all times	en
+1	test names read like sentences: "returns 404 when user is missing"	en
+1	cache keys are namespaced with the tenant id, all of them	en
+1	I review code in small chunks, so split big refactors into steps	en
+1	the word "blacklist" doesnt belong in our code, we say denylist	en
+1	for every new table add created_at and updated_at	en
+1	fyi every new screen gets an empty state, thats how we design things here	en
+1	ping me before running migrations, thats a standing thing	en
+0	add a dark mode toggle to settings	en
+0	can you rename getUser to fetchUser	en
+0	write a script that dedupes the csv by email	en
+0	refactor this into smaller functions pls	en
+0	bump react to 19 and see what breaks	en
+0	hey make me a dockerfile for this	en
+0	explain what this regex does	en
+0	fix the typo in the readme	en
+0	generate mock data for 20 users	en
+0	profile the search endpoint, its slow	en
+0	convert these callbacks to promises	en
+0	summarise the last 10 commits	en
+0	whip up a quick bash one liner to count lines per extension	en
+0	add pagination to /orders, 25 per page	en
+0	port this python script to go	en
+0	set up a github action that runs on every pull request	en
+0	review my changes before I push	en
+0	draft release notes for v2.3	en
+0	make the button blue and a bit bigger	en
+0	can u add logging around the payment call	en
+0	add an index on orders.customer_id	en
+0	can you write unit tests for the date parser	en
+0	the readme needs a section on local setup	en
+0	pls clean up unused imports in src/api	en
+0	spin up a minimal express server with a health check	en
+0	grep for every place we call sendEmail and list them	en
+0	help me write a commit message for this	en
+0	make this query faster	en
+0	resize all the pngs in assets to 512px	en
+0	make the header always visible when scrolling	en
+0	the modal should never close on outside click	en
+0	users must always see the total before checkout	en
+0	dont show the banner to logged in users	en
+0	the submit button should never be enabled while the form is invalid	en
+0	sidebar always collapsed on mobile pls	en
+0	the export has to include archived rows too, always	en
+0	notifications must never fire between 10pm and 7am	en
+0	the app should always open on the last visited tab	en
+0	guests dont get to see prices	en
+0	a deleted user's comments must never disappear, just show [deleted]	en
+0	retry the upload forever, never give up, show a spinner meanwhile	en
+0	the search box should always keep its text after navigating back	en
+0	make sure the tooltip never goes off screen	en
+0	admins can always edit, even after the post is locked	en
+0	the cart should not empty itself when the session expires	en
+0	the video must never autoplay with sound	en
+0	errors should always show at the top of the form, add that	en
+0	the password field must not allow paste... actually wait, allow it	en
+0	every invoice needs to show the VAT line, even when its zero	en
+0	the timer never stops, even if the tab is in background. build it that way	en
+0	when a payment fails never charge the card again automatically	en
+0	the chart should always start at zero	en
+0	users should never see raw error codes on the kiosk screen	en
+0	keep the chat input pinned to the bottom, always	en
+0	the free plan doesnt get API access	en
+0	the app must not ask for location until the user opens the map	en
+0	logout should always clear local storage	en
+0	dont let people pick a date in the past	en
+0	sorting must always be stable, ties go by name	en
+0	do we use tabs here?	en
+0	why do we always rebase?	en
+0	is there a convention for naming migrations?	en
+0	should I never call setState inside useEffect?	en
+0	whats our policy on adding deps	en
+0	are we supposed to write tests for this kind of thing	en
+0	does this repo use prettier or biome	en
+0	how come we never use enums?	en
+0	who decided we always squash	en
+0	what does the linter do when you leave a console.log	en
+0	can you tell me if commits are meant to be signed	en
+0	wait is it always UTC in the db or local time?	en
+0	is npm ok here or do I need pnpm	en
+0	whats the difference between useMemo and useCallback again	en
+0	where do we normally put feature flags?	en
+0	did the tests pass	en
+0	how long does the build take now	en
+0	would you ever use a singleton here?	en
+0	u sure that never returns null?	en
+0	why does it always pick port 3000	en
+0	any reason we dont just use sqlite for this?	en
+0	can you remind me how we usually deploy	en
+0	tabs or spaces, what does the editorconfig say	en
+0	do you always format on save or did you skip that	en
+0	what happens if i never await this promise	en
+0	no, the other file	en
+0	thats wrong, revert it	en
+0	you broke the build	en
+0	not that button, the one in the footer	en
+0	nope, i meant the mobile layout	en
+0	undo the last change please	en
+0	you forgot the import	en
+0	that's not what I asked for	en
+0	wrong branch!! switch back	en
+0	the second function, not the first one	en
+0	almost. the total is off by one	en
+0	you deleted my comment, put it back	en
+0	no no I said rename the variable, not the file	en
+0	this still returns undefined, try again	en
+0	that broke dark mode, roll it back	en
+0	actually use the v2 endpoint here, v1 was a mistake on my part	en
+0	too much, just the null check	en
+0	you misread the ticket, its about refunds not returns	en
+0	dont touch the tests for now	en
+0	just do the frontend this time	en
+0	leave the db alone today, we'll migrate later	en
+0	for this one, skip the docs	en
+0	don't commit yet	en
+0	only change the css, nothing else	en
+0	no need to handle the edge cases right now, its a spike	en
+0	hold off on refactoring until after the demo	en
+0	use a hardcoded token just for this local test	en
+0	keep it in one file for this prototype	en
+0	dont run the e2e suite this round, takes forever	en
+0	just give me the plan first for this task	en
+0	ignore typescript errors in that file for the moment	en
+0	never mind the styling today, get it working	en
+0	mock the payment api for now, real keys come tomorrow	en
+0	don't open a PR for this one	en
+0	just this once, push directly, im in a hurry	en
+0	stick to reading the code in this session, no edits yet	en
+0	leave the french strings out of this pass	en
+0	the page never loads	en
+0	login always redirects to a blank screen on safari	en
+0	getting a 500 when i save a profile with an empty name	en
+0	dropdown doesnt close anymore	en
+0	the cron job never ran last night	en
+0	images dont show up in the email	en
+0	app crashes every time i rotate the phone	en
+0	CI always fails on the windows runner, paste below	en
+0	it says module not found but its right there??	en
+0	search never returns results for names with accents	en
+0	my changes dont appear after reload	en
+0	the total shows NaN after applying a coupon	en
+0	websocket disconnects every 60s on the dot	en
+0	safari never fires the event, chrome does	en
+0	we never got that error before	en
+0	this used to work last week	en
+0	the client always complains about load times	en
+0	I've never used rust before so bear with me	en
+0	production has about 2M rows in that table	en
+0	our old system never had pagination lol	en
+0	the designer sent new mocks this morning	en
+0	nobody has touched that module since 2021	en
+0	we always get a traffic spike on mondays	en
+0	I always forget how git rebase works	en
+0	i dont think we ever shipped the v3 api	en
+0	the last dev always hardcoded everything, hence the mess	en
+0	fwiw i've never seen this test fail locally	en
+0	as always, great work	en
+0	thanks, that fixed it	en
+0	never mind	en
+0	nm found it	en
+0	lol ok	en
+0	you're a lifesaver	en
+0	good morning! ready to get going?	en
+0	hmm let me think	en
+0	brb	en
+0	ugh, fridays	en
+0	sorry, ignore that last message	en
+0	never seen an explanation that clear, cheers	en
+0	perfect, merci	en
+0	dont worry about it, not your fault	en
+1	en este proyecto el gestor de paquetes es bun, no me metas npm	es
+1	nosotros trabajamos trunk-based: ramas cortas, de dos días como mucho	es
+1	aquí nadie sube a producción un viernes por la tarde, tenlo presente en cualquier release que prepares	es
+1	los precios se guardan como enteros en centavos, cero floats	es
+1	las llamadas a la pasarela o a cualquier servicio externo llevan timeout explícito, siempre	es
+1	para el estado del cliente nos casamos con pinia, vuex quedó fuera	es
+1	q quede claro de aqui en adelante: no borres archivos sin avisarme	es
+1	las ramas se nombran tipo/ticket-descripcion, p.ej. fix/PED-88-propina	es
+1	todo lo que entra por la API se valida con zod, así trabajamos acá	es
+1	prefiero respuestas al grano, sin tanto rollo	es
+1	no, en este repo la indentación es de 4 espacios	es
+1	cada vez que toques una consulta SQL revisa el explain y pégalo en el PR	es
+1	nada de SELECT * en este código, se listan las columnas	es
+1	los logs jamás llevan teléfono ni dirección del cliente	es
+0	agrega un filtro por barrio a la lista de repartidores	es
+0	me ayudas a armar el dockerfile xfa	es
+0	calcula cuánto tarda en promedio un pedido con los datos del csv	es
+0	cambia el color del botón de confirmar a verde	es
+0	el carrito siempre tiene que verse flotando mientras navegan el menú	es
+0	que el repartidor nunca vea la tarjeta del cliente	es
+0	si el restaurante está cerrado no dejes hacer pedidos	es
+0	la propina no debe venir marcada por defecto, nunca	es
+0	usamos tabs o espacios aquí?	es
+0	por qué siempre desplegamos los martes?	es
+0	sabes si hay alguna regla para nombrar las migraciones?	es
+0	no, el otro componente, el del checkout	es
+0	eso quedó peor, déjalo como estaba	es
+0	por hoy no toques las pruebas e2e	es
+0	esta vez haz solo la pantalla, la api la vemos mañana	es
+0	no hagas commit todavía, quiero revisar esto	es
+0	el mapa nunca termina de cargar en android	es
+0	cada vez q subo una foto grande del platillo truena la app	es
+0	los viernes en la noche siempre se nos cae el servidor jaja	es
+0	como siempre, excelente trabajo	es
+0	olvídalo, ya lo encontré	es
+1	aqui a gente usa yarn berry, npm dá conflito	pt
+1	cada PR precisa de duas aprovações antes do merge, então já marca dois revisores	pt
+1	no código todo o arredondamento é half-even, exigência do financeiro	pt
+1	valor monetário nesse projeto é BigDecimal, double tá proibido	pt
+1	nossas chaves primárias são UUIDv7, nada de autoincrement	pt
+1	variáveis em inglês e comentários em português, é o nosso padrão	pt
+1	controller não fala com o banco, tudo passa pelo service	pt
+1	vc n precisa pedir pra rodar o lint, roda sozinho depois de qualquer alteração	pt
+1	toda transferência precisa de chave de idempotência, isso vale pro sistema inteiro	pt
+1	o time não curte ternário aninhado, usa if mesmo	pt
+1	CPF sempre mascarado em log, regra da casa	pt
+1	lembra disso pras próximas: migration tem q ser compatível com a versão anterior	pt
+1	prefiro que vc me mostre o plano antes de sair editando	pt
+1	daqui pra frente os commits quem faz sou eu, você só altera os arquivos	pt
+0	cria um endpoint pra exportar o extrato em pdf	pt
+0	consegue olhar esse stack trace do kafka?	pt
+0	renomeia a tabela tb_conta pra account	pt
+0	gera uns 50 clientes falsos pra eu testar	pt
+0	o saldo tem que ficar sempre escondido até o usuário clicar no olhinho	pt
+0	conta bloqueada nunca pode conseguir fazer pix	pt
+0	não mostra o botão de estorno pra quem não é gerente	pt
+0	a sessão deve expirar sozinha depois de 5 min parado, sempre	pt
+0	a gente tem ambiente de homologação separado?	pt
+0	pq o time nunca faz merge commit?	pt
+0	qual cobertura mínima o sonar exige mesmo?	pt
+0	vc chegou a rodar os testes?	pt
+0	não, era a outra fila, a de estornos	pt
+0	isso ficou errado, o juros é composto e vc fez simples	pt
+0	não mexe no módulo de cartão por enquanto	pt
+0	dessa vez faz só o backend	pt
+0	hj não precisa atualizar o swagger	pt
+0	o comprovante nunca abre no iphone	pt
+0	login ta dando 401 desde cedo pra todo mundo	pt
+0	a gente nunca tinha visto o banco central mandar esse código	pt
+0	vou almoçar, já volto	pt
+1	ici c'est composer pour tout, on ne copie jamais de lib à la main dans le projet	fr
+1	aucune fusion tant que la CI n'est pas verte	fr
+1	les images Docker sont toujours épinglées à une version précise, jamais latest	fr
+1	notre API publique est versionnée dans l'URL (/v1, /v2) et on ne casse pas une version existante	fr
+1	chez nous les commentaires sont en anglais, même si l'équipe est francophone	fr
+1	on indente avec des tabulations dans ce dépôt	fr
+1	chaque nouvelle route doit apparaître dans la doc openapi, c'est la règle	fr
+1	non, dans ce projet les classes CSS suivent BEM	fr
+1	les décisions d'architecture se notent dans un ADR sous docs/adr	fr
+1	pas de logique métier dans les contrôleurs, tout dans les services	fr
+1	pour la suite lance toujours phpstan niveau 8 avant de me dire que c'est fini	fr
+1	tout ce qui est affiché doit respecter le RGAA, on est un service public	fr
+1	évite de reformater les fichiers que tu n'as pas à modifier, ça vaut pour tout le projet	fr
+1	quand t'as un doute sur une règle métier, tu me poses la question au lieu de deviner	fr
+0	ajoute un calendrier pour choisir les dates d'arrivée et de départ	fr
+0	tu peux m'expliquer ce que fait ce cron ?	fr
+0	corrige les fautes sur la page d'accueil	fr
+0	migre le formulaire de contact vers symfony 7	fr
+0	le prix total avec taxe de séjour doit toujours être affiché avant paiement	fr
+0	une chambre déjà réservée ne doit jamais apparaître dans la recherche	fr
+0	les visiteurs non connectés ne voient pas les avis	fr
+0	faut jamais envoyer deux mails de confirmation au même client	fr
+0	on se sert encore de jquery quelque part ?	fr
+0	pourquoi on squash toujours les PR ?	fr
+0	c'est quoi la convention pour les noms de fichiers twig ?	fr
+0	ta modif gère les années bissextiles ?	fr
+0	non pas ce mail-là, celui d'annulation	fr
+0	c'est pas ça, annule et recommence	fr
+0	touche pas au paiement pour l'instant	fr
+0	cette fois fais juste la version desktop	fr
+0	pas besoin de gérer les erreurs, c'est juste une maquette	fr
+0	le pdf de facture sort tout blanc	fr
+0	j'ai une 500 à chaque fois que je valide avec un accent dans le nom	fr
+0	on avait jamais eu autant de réservations que cet été	fr
+0	laisse tomber, merci quand même	fr
+1	wir bauen hier mit gradle, bitte kein maven anfassen	de
+1	Hotfixes zweigen bei uns immer vom letzten Release-Tag ab, nie von develop	de
+1	In diesem Projekt injizieren wir Abhängigkeiten über den Konstruktor, @Autowired auf Feldern gibt's nicht.	de
+1	gewichte sind bei uns immer in gramm als long	de
+1	jeder listen-endpoint wird bei uns paginiert, merk dir das	de
+1	In allen Oberflächentexten wird gesiezt.	de
+1	Bezeichner auf Englisch, auch wenn die Fachbegriffe deutsch sind. So handhaben wir das.	de
+1	Jede Schemaänderung läuft über Flyway, Handarbeit an der DB gibt's nicht.	de
+1	nein, in dem repo kommen die klammern in die gleiche zeile	de
+1	Commit-Messages fangen mit der Jira-Nummer an	de
+1	kein catch (Exception e) in unserem code, immer die konkrete klasse	de
+1	Die Module reden ausschließlich über RabbitMQ miteinander, das bleibt so	de
+1	Lombok ist bei uns tabu.	de
+1	zeig mir nach jeder änderung kurz welche dateien du angefasst hast, ab sofort	de
+0	bau mir ne suche nach artikelnummer in die lagerliste	de
+0	kannst du mal schauen warum der nightly rot ist	de
+0	schreib ein skript das logs älter als 30 tage wegräumt	de
+0	das versandetikett soll im A6 format gedruckt werden, bau das ein	de
+0	der Bestand darf niemals negativ werden	de
+0	die Scanseite soll den Fokus immer im Eingabefeld behalten	de
+0	Aushilfen sollen keine Einkaufspreise sehen	de
+0	bei jeder Buchung muss der Lagerort mit drinstehen, immer	de
+0	haben wir hier eigentlich checkstyle?	de
+0	warum deployen wir freitags nie?	de
+0	wie heißen die branches normalerweise bei euch?	de
+0	nein, das andere Lager, Halle B	de
+0	du hast nur die erste stelle geändert, unten steht das nochmal	de
+0	lass die schnittstelle zu SAP erstmal in ruhe	de
+0	diesmal nur die anzeige bitte, rechnen tun wir später	de
+0	bitte erstmal nur lesen, noch nix ändern	de
+0	der drucker spuckt seit gestern nur leere etiketten aus	de
+0	die app stürzt beim scannen von QR codes ab	de
+0	so voll war das lager noch nie	de
+0	wie immer top arbeit 👍	de
+0	oh mann, war mein fehler, sorry	de
+1	qui si lavora con poetry, niente pip install a mano	it
+1	le release si taggano vX.Y.Z e senza changelog aggiornato non si rilascia	it
+1	docstring in stile Google per ogni funzione pubblica, è lo standard del team	it
+1	gli importi dei ticket sanitari li teniamo in centesimi interi	it
+1	i test non devono mai chiamare servizi veri, qui si usano i fake	it
+1	da noi i nomi delle tabelle sono al plurale e in inglese	it
+1	tutte le stringhe dell'interfaccia passano da i18n, niente testo fisso nei template	it
+1	no, in questo repo si indenta con due spazi	it
+1	i dati dei pazienti non finiscono mai nei log, vale per tutto il codice	it
+1	ricordati x il futuro: le migrazioni alembic le controlli a mano prima di committarle, l'autogenerate sbaglia	it
+1	ogni PR che tocca la UI deve avere uno screenshot	it
+1	preferisco funzioni piccole e pure, è lo stile del team	it
+1	qui gli errori si restituiscono come Result, le eccezioni solo per i bug veri	it
+1	per qualsiasi comando che scrive sul db mi chiedi conferma prima, ok?	it
+0	aggiungi il controllo del codice fiscale nel form di registrazione	it
+0	mi scrivi una query per trovare gli appuntamenti doppi?	it
+0	puoi sistemare il layout dell'agenda su tablet	it
+0	manda un promemoria sms il giorno prima della visita	it
+0	le allergie del paziente devono essere sempre in cima alla scheda, in rosso	it
+0	non si deve mai poter prenotare due visite nello stesso slot	it
+0	non far vedere le diagnosi al personale amministrativo	it
+0	il referto firmato non si può più modificare, mai	it
+0	usiamo ancora python 3.9?	it
+0	come mai facciamo sempre rebase e mai merge?	it
+0	c'è una convenzione per i nomi dei test?	it
+0	no, l'altro medico, la dott.ssa Bianchi	it
+0	hai usato il vecchio endpoint, quello deprecato	it
+0	per ora non toccare la fatturazione	it
+0	stavolta fai solo la parte server	it
+0	x adesso lascia perdere la documentazione	it
+0	il calendario mostra sempre il giorno prima	it
+0	se clicco salva due volte mi crea due pazienti uguali	it
+0	quell'errore in produzione non ci era mai capitato	it
+0	grande, sei una macchina	it
+0	lascia stare, ho risolto	it
+1	wij draaien alles via docker compose, niet lokaal installeren	nl
+1	branches leven bij ons niet langer dan een paar dagen, hou je PR's dus klein	nl
+1	gebruik de make targets, niet de losse commando's. zo doen we dat hier	nl
+1	afstanden bewaren we overal in meters	nl
+1	elk publiek endpoint krijgt rate limiting, standaard	nl
+1	icoontjes komen uit lucide, geen andere sets	nl
+1	nee, in deze repo eindigt elke regel met een puntkomma	nl
+1	elke nieuwe functie komt achter een feature flag	nl
+1	onthoud voor de rest van het project: geen any in typescript	nl
+1	we schrijven geen snapshot tests, die keurt niemand hier goed	nl
+1	ik wil dat je eerst uitlegt wat je gaat doen en dan pas bestanden aanpast	nl
+1	styling doen we met CSS modules, tailwind willen we niet	nl
+1	logs gaan als json naar stdout, overal	nl
+1	bij ons blijft een functie onder de 40 regels, anders splitsen	nl
+0	kun je een kaartje toevoegen met alle verhuurpunten	nl
+0	maak ff een seed script met 100 testfietsen	nl
+0	kijk eens waarom de pipeline faalt	nl
+0	zet de borg op 50 euro	nl
+0	een fiets die in onderhoud is mag nooit verhuurd kunnen worden	nl
+0	de klant moet de dagprijs altijd zien voor hij reserveert	nl
+0	toon de annuleerknop niet meer na vertrek	nl
+0	het slot moet altijd dicht blijven als de betaling mislukt	nl
+0	hebben we hier een linter ingesteld?	nl
+0	waarom releasen we altijd op woensdag?	nl
+0	wie heeft eigenlijk bedacht dat we alles squashen?	nl
+0	weet je zeker dat dit nooit dubbel boekt?	nl
+0	nee, de andere pagina, die van de chauffeurs	nl
+0	je hebt de build gesloopt, draai terug	nl
+0	blijf voorlopig van de betaalprovider af	nl
+0	doe deze keer alleen de app, de website komt later	nl
+0	nog niet pushen, wil eerst kijken	nl
+0	gps positie springt steeds naar de noordzee lol	nl
+0	als ik op opslaan druk gebeurt er niks	nl
+0	zo'n storing hebben we in drie jaar niet gehad	nl
+0	laat maar zitten	nl
+1	w tym projekcie trzymamy się Godota 4.2, nie podbijaj wersji silnika	pl
+1	nigdy nie commituj prosto na maina	pl
+1	każda zmiana w balansie trafia też do docs/balance.md, tak się umówiliśmy	pl
+1	obrażenia liczymy wyłącznie na intach, żadnych floatów	pl
+1	zanim dorzucisz jakiś plugin, zapytaj mnie	pl
+1	w GDScript piszemy z typami, bez wyjątków	pl
+1	nie, w tym repo nazwy węzłów piszemy PascalCase	pl
+1	w pętli update zero alokacji, to żelazna zasada	pl
+1	teksty dialogów lądują w csv, nie wpisujemy ich w skrypty	pl
+1	na przyszłość: sceny edytujesz tylko przez edytor, nie ręcznie w pliku	pl
+1	wolę jak pytasz zanim cokolwiek usuniesz	pl
+1	u nas sygnały zamiast bezpośrednich referencji między węzłami	pl
+1	assety binarne idą przez git lfs, kazdy bez wyjatku	pl
+1	singletonów unikamy, stan gry przekazujemy jawnie	pl
+0	dodaj podwójny skok dla gracza	pl
+0	możesz mi wytłumaczyć ten shader?	pl
+0	zrób porządek z kolizjami na drugim poziomie pls	pl
+0	zbalansuj mi ceny w sklepiku	pl
+0	pasek życia ma być zawsze widoczny, nawet w cutscenkach	pl
+0	boss nie może nigdy wyjść poza arenę	pl
+0	gracz nie powinien móc zapisać gry podczas walki	pl
+0	muzyka w menu nie moze sie urywac przy zmianie ekranu	pl
+0	używamy tu tabów?	pl
+0	czemu zawsze robimy release w czwartki?	pl
+0	jest jakaś konwencja nazywania branchy?	pl
+0	nie, ten drugi przeciwnik, ten latający	pl
+0	prawie, ale sortowanie w rankingu wyszło odwrotnie	pl
+0	na razie nie ruszaj fizyki	pl
+0	tym razem tylko UI ekwipunku	pl
+0	dzisiaj bez commita, to eksperyment	pl
+0	postać czasem przenika przez podłogę i spada w nieskończoność	pl
+0	po załadowaniu zapisu nigdy nie gra dźwięk	pl
+0	jeszcze nigdy nie mieliśmy tylu wishlist na steamie	pl
+0	jak zwykle świetna robota	pl
+0	nieważne, już mam	pl
+1	инфраструктуру описываем в terraform, руками в консоли ничего не создаём	ru
+1	версии экшенов в CI пиним по sha, а не по тегу	ru
+1	в метриках имя всегда с суффиксом единицы измерения: _seconds, _bytes	ru
+1	таймауты в конфигах указываем в миллисекундах	ru
+1	уровень error у нас будит дежурного, так что для восстановимых вещей пиши warn	ru
+1	нет, в этом репозитории yaml с отступом в два пробела	ru
+1	комменты пишем на русском, имена переменных на английском — такой порядок	ru
+1	все вызовы внешних апи идут через общий клиент с ретраями и экспоненциальной паузой	ru
+1	запомни на будущее: сгенерированные protobuf файлы руками не правим	ru
+1	миграции только обратно совместимые: сначала добавляем, удаляем отдельным релизом	ru
+1	отвечай покороче и без воды, это на всю дальнейшую работу	ru
+1	у каждого сервиса должны быть /healthz и /readyz, у нас так заведено	ru
+1	секреты только из vault, никаких .env в репе	ru
+1	перед любой командой на проде сначала покажи её мне	ru
+0	добавь алерт на заполнение диска выше 80%	ru
+0	глянь почему под постоянно рестартится	ru
+0	напиши регулярку чтобы выдрать ip из логов nginx	ru
+0	обнови образ до debian bookworm	ru
+0	сервис не должен никогда отдавать 200 если база недоступна	ru
+0	старые бэкапы удаляются автоматически, но последний всегда остаётся	ru
+0	админка не должна открываться снаружи впн	ru
+0	сделай так чтобы письмо об ошибке никогда не слалось чаще раза в час	ru
+0	мы вообще используем helm или просто манифесты?	ru
+0	а почему мы всегда ребейзим а не мержим	ru
+0	кто вообще решил что мы всегда сквошим?	ru
+0	нет, другой кластер, стейджинг	ru
+0	ты поправил прод конфиг вместо тестового, верни	ru
+0	базу пока не трогай	ru
+0	в этот раз только дашборд, алерты потом	ru
+0	пока не деплой, я еще посмотрю	ru
+0	пайплайн вообще не стартует после мержа	ru
+0	после обновления ingress все время отдает 502	ru
+0	такой нагрузки у нас раньше никогда не было	ru
+0	как всегда, отличная работа	ru
+0	забей, уже нашел	ru
+1	у нас тут Django, нічого на Flask не пиши, навіть маленькі сервіси	uk
+1	кожен PR дивиться ще хтось крім автора, тож сам нічого не мерж	uk
+1	відтепер кожну нову view спершу покриваємо тестом	uk
+1	бали за завдання зберігаємо цілими числами від 0 до 100	uk
+1	коли додаєш картинку в шаблон, завжди пиши alt, так ми робимо	uk
+1	ні, в цьому репозиторії імпорти сортує isort, не руками	uk
+1	повідомлення комітів пишемо англійською, так домовились	uk
+1	весь текст інтерфейсу йде через gettext	uk
+1	на майбутнє: вже застосовані міграції не редагуємо	uk
+1	запити до бази в шаблонах заборонені, усе готуємо у view	uk
+1	відповідай мені українською	uk
+1	гілки в нас виглядають як fix/123-korotkyi-opys	uk
+1	перед кожним комітом проганяємо black і flake8, це правило команди	uk
+1	помилки не ковтаємо: або логуємо, або прокидаємо далі	uk
+0	додай пошук по прізвищу в список студентів	uk
+0	поясни плз що робить ця менеджмент команда	uk
+0	зроби сторінку курсу адаптивною	uk
+0	згенеруй сертифікат у pdf після проходження тесту	uk
+0	таймер тесту має завжди бути перед очима студента	uk
+0	правильні відповіді ніколи не повинні потрапляти на клієнт до здачі	uk
+0	студенти не повинні бачити чужі оцінки	uk
+0	відео не має саме починатися зі звуком	uk
+0	ми тут celery використовуємо чи cron?	uk
+0	чому ми завжди робимо реліз ввечері?	uk
+0	є якась домовленість щодо назв шаблонів?	uk
+0	ні, інший курс, той що з математики	uk
+0	тепер зникли всі іконки, глянь	uk
+0	поки не чіпай авторизацію	uk
+0	цього разу тільки бекенд	uk
+0	сьогодні без документації, потім допишемо	uk
+0	сторінка з лекцією так і не завантажується	uk
+0	кнопка "здати" не реагує на айфоні	uk
+0	стільки реєстрацій за один день ще не було	uk
+0	дякую, все працює!	uk
+0	та неважливо забудь	uk
+1	bu projede flutter tarafında state için riverpod kullanıyoruz, provider ekleme	tr
+1	desteklediğimiz en düşük sürüm android 8, kodu hep ona göre yaz	tr
+1	her yeni ekran karanlık modu da desteklemeli, kuralımız bu	tr
+1	koin bakiyesi hep tam sayı tutulur bizde	tr
+1	kütüphane kodunda print yok, logger kullan	tr
+1	hayır, bu repoda satır uzunluğu 120, 80 değil	tr
+1	widgetları mümkün oldukça const yazıyoruz, lint de bunu istiyor	tr
+1	dosya ve değişken isimlerinde türkçe karakter kullanmıyoruz	tr
+1	api tarafında bir şey değişirse postman koleksiyonu da güncellenir, bizde böyle	tr
+1	aklında olsun: üretilen .g.dart dosyalarına elle dokunulmaz	tr
+1	her ekranın loading, boş ve hata durumu olmalı, standardımız bu	tr
+1	emin olmadığın yerde tahmin etme, bana sor. bundan sonra hep	tr
+1	tarihler utc saklanir, ekranda yerel saate cevrilir	tr
+1	renkleri theme'den al, widget içine hex gömmüyoruz	tr
+0	profil sayfasına takipçi sayısını ekle	tr
+0	şu crashlytics raporunun sebebini bulur musun	tr
+0	readme'ye emülatör kurulum adımlarını yazıver	tr
+0	bildirim ikonuna okunmamış sayısı koy	tr
+0	alt menü her zaman görünür kalsın, klavye açılınca bile	tr
+0	engellenen kullanıcı asla mesaj atamasın	tr
+0	13 yaş altı kayıt olamasın	tr
+0	hikayeler 24 saat sonra mutlaka silinmeli	tr
+0	burada ci olarak codemagic mi kullanıyoruz?	tr
+0	neden hiç cuma günü sürüm çıkmıyoruz?	tr
+0	testleri nerede tutuyoruz bu projede?	tr
+0	hayır, diğer ekran, ayarlar olan	tr
+0	validasyonu niye sildin? geri koy	tr
+0	şimdilik ios tarafına dokunma	tr
+0	bu sefer sadece arayüz	tr
+0	bugün animasyonlarla uğraşma, demo için gerek yok	tr
+0	akış bir türlü yenilenmiyor	tr
+0	fotoğraf yükleyince uygulama çöküyor	tr
+0	bu hatayı daha önce hiç almamıştık	tr
+0	her zamanki gibi harika iş	tr
+0	ben bi kahve alip geliyorum	tr
+1	في هذا المشروع نشتغل على Laravel فقط، لا تدخل أي فريمورك ثاني	ar
+1	ممنوع الدفع مباشرة على الفرع الرئيسي	ar
+1	أي طلب دمج يحتاج موافقة اثنين من الفريق قبل ما يندمج	ar
+1	مبالغ التبرعات عندنا أعداد صحيحة بالهللة	ar
+1	الصور والمرفقات تنحفظ في التخزين السحابي مو في قاعدة البيانات، كذا شغلنا	ar
+1	لا، في هذا المستودع ترتيب الملفات حسب الميزة مو حسب النوع	ar
+1	استخدم مكونات نظام التصميم الموجودة ولا تسوي أزرار من عندك	ar
+1	أي شاشة جديدة لازم تدعم RTL، هذي قاعدة ثابتة عندنا	ar
+1	التواريخ تتخزن ميلادي بتوقيت UTC والهجري للعرض فقط	ar
+1	خلها في بالك: ملفات الـ migrations القديمة ما نعدلها	ar
+1	رقم الهوية ما ينكتب في السجلات أبدًا، في كل الخدمات	ar
+1	أفضّل تشرح لي الخطة قبل أي تعديل كبير	ar
+1	كلمني بالعربي دايمًا حتى لو الكود إنجليزي	ar
+1	الأخطاء عندنا لها معالج مركزي، لا تنثر try catch في كل مكان	ar
+0	أضف زر تصدير إكسل إلى صفحة المتبرعين	ar
+0	ممكن تشرح لي هذا الاستعلام؟	ar
+0	صلح تنسيق الجدول على الجوال	ar
+0	اربط نموذج التسجيل برسالة تحقق SMS	ar
+0	إجمالي التبرعات لازم يظهر دائمًا في أعلى الصفحة	ar
+0	الموظف ما يقدر أبدًا يوافق على طلبه بنفسه	ar
+0	الزوار لا يجب أن يروا بيانات المستفيدين	ar
+0	الطلب المرفوض ما ينحذف، يبقى في الأرشيف	ar
+0	هل عندنا بيئة تجريبية؟	ar
+0	ليش دايمًا نرفع التحديثات يوم الأحد؟	ar
+0	كيف أشغل المشروع على جهازي؟	ar
+0	لا، النموذج الثاني حق المتطوعين	ar
+0	هذا غلط، رجّعه مثل ما كان	ar
+0	لا تلمس بوابة الدفع حاليًا	ar
+0	هالمرة اشتغل على الواجهة بس	ar
+0	لا ترفع شي لين أراجعه	ar
+0	صفحة الدخول تعلق وما تحمل أبدًا	ar
+0	التطبيق يقفل كل ما أرفق صورة	ar
+0	عمرنا ما استقبلنا هالعدد من الطلبات	ar
+0	كالعادة، شغل ممتاز	ar
+0	خلاص ما عليك	ar
+1	is project me sirf TypeScript likhte hain, nayi .js file mat banana	hi
+1	main pe direct commit mat karna, hamesha PR	hi
+1	naya endpoint banao to uska rate limit bhi saath me lagana, yahi tareeka hai hamara	hi
+1	amount hamesha paise me integer store hota hai yahan	hi
+1	package.json me exact version rakhte hain hum, ^ wala nahi	hi
+1	nahi bhai, is repo me single quotes chalte hain	hi
+1	git commands tum mat chalao, commit main khud karta hu hamesha	hi
+1	यहाँ हर API का जवाब एक ही ढाँचे में जाता है: status, data, error	hi
+1	हमारी टीम में कमेंट सिर्फ़ अंग्रेज़ी में लिखे जाते हैं	hi
+1	आगे से कोई भी फ़ाइल मिटाने से पहले मुझसे पूछना	hi
+1	यह रिपो टैब्स वाला है, स्पेस नहीं चलते	hi
+1	har PR ke saath test steps likhna, yahi rule hai hamare yahan	hi
+1	yaad rakhna, env variables ka naam APP_ se shuru hota hai	hi
+1	jawab chhota diya karo yaar, har baar itna lamba mat likho	hi
+0	login page pe OTP resend ka button add kar do	hi
+0	ye recursion wala function samjha do zara	hi
+0	इस टेबल में सर्च बॉक्स जोड़ दो	hi
+0	mongo ka data postgres me shift karne ki script bana do	hi
+0	wallet balance hamesha upar dikhna chahiye	hi
+0	एक ही लेन-देन का पैसा कभी दो बार नहीं कटना चाहिए	hi
+0	guest user ko seller ka number bilkul nahi dikhna chahiye	hi
+0	attendance 75% se kam ho to admit card download nahi hona chahiye	hi
+0	yahan redux use karte hain kya?	hi
+0	hum har baar rebase kyun karte hain?	hi
+0	क्या इस प्रोजेक्ट में पहले से कोई caching लगी हुई है?	hi
+0	nahi, dusri wali api, refund wali	hi
+0	हिंदी वाला अनुवाद अटपटा लग रहा है, ठीक करो	hi
+0	abhi tests ko mat chhedo	hi
+0	is baar sirf frontend kar do	hi
+0	आज डेटाबेस में कुछ मत बदलना	hi
+0	payment ke baad page load hi nahi ho raha	hi
+0	फ़ोटो अपलोड करते ही ऐप बंद हो जाती है	hi
+0	ye error pehle kabhi nahi aaya tha	hi
+0	हमेशा की तरह बढ़िया काम	hi
+0	chhodo, rehne do	hi
+1	di project ini kita pakai pnpm, bukan npm	id
+1	sebelum merge wajib ada satu reviewer lain, jangan self-merge	id
+1	pake komponen dari design system aja, jgn bikin tombol sendiri2	id
+1	nominal uang disimpan integer rupiah, ga pake desimal	id
+1	sebisa mungkin pakai fungsi bawaan dulu sebelum cari paket luar, itu prinsip di sini	id
+1	bukan gitu, di repo ini penamaan fungsinya pakai bahasa inggris	id
+1	pesan commit formatnya feat/fix/chore, kesepakatan tim	id
+1	semua respon API dibungkus {data, meta}, formatnya gitu di sini	id
+1	komentar kode seperlunya aja, itu gaya kita	id
+1	setiap tabel baru wajib soft delete	id
+1	inget ya ke depannya: file .env gak boleh masuk git	id
+1	kalo jawab pake bahasa indonesia aja seterusnya	id
+1	di sini state management pake zustand, redux udah dibuang	id
+1	nama file komponen PascalCase, sisanya kebab-case	id
+0	tambahin fitur cetak struk di kasir dong	id
+0	tolong cek kenapa query laporan bulanan lemot	id
+0	bikinin halaman 404 yg lucu	id
+0	integrasiin ongkir JNE ke checkout	id
+0	tombol bayar harus selalu nempel di bawah layar	id
+0	stok jangan pernah bisa minus	id
+0	kasir gak boleh bisa hapus transaksi yg udah dibayar	id
+0	notif promo jangan dikirim ke user yg udah unsubscribe	id
+0	kita pake tailwind atau bootstrap sih?	id
+0	kenapa deploy selalu malem?	id
+0	dokumentasi API-nya ada di mana ya?	id
+0	bukan, toko yang cabang bandung	id
+0	tanggalnya masih kebalik, harusnya hari dulu baru bulan	id
+0	modul pembayaran jangan diutak-atik dulu	id
+0	kali ini frontend aja	id
+0	jangan di-push dulu ya, aku mau cek	id
+0	halaman keranjang muter terus gak kelar2	id
+0	tiap upload foto produk malah error 413	id
+0	sebelumnya belum pernah order sebanyak ini pas harbolnas	id
+0	seperti biasa, mantap	id
+0	udah gak jadi	id
+1	dự án này quản lý môi trường bằng conda nhé, không dùng venv	vi
+1	tuyệt đối không commit file dữ liệu vào git	vi
+1	SQL trong dbt viết từ khoá chữ thường, cả team thống nhất rồi	vi
+1	số tiền trong kho dữ liệu luôn lưu dạng số nguyên (đồng), không dùng float	vi
+1	chạy lệnh nào tốn GPU quá 1 tiếng thì phải hỏi mình trước, lúc nào cũng vậy	vi
+1	không, repo này dùng dấu nháy kép	vi
+1	cấu hình thí nghiệm để hết trong file yaml, từ nay đừng hard-code trong code nữa	vi
+1	tên bảng trong warehouse đặt snake_case có tiền tố stg_ hoặc mart_	vi
+1	mọi job đều phải chạy lại được mà không nhân đôi dữ liệu, đó là chuẩn ở đây	vi
+1	nhớ cho sau này: notebook phải xoá output trước khi commit	vi
+1	tra loi ngan gon thoi, lan nao cung vay nhe	vi
+1	bên mình luôn để seed 42 cho mọi thí nghiệm	vi
+1	hàm nào cũng phải có type hint, lint bên mình bắt cái đó	vi
+1	mỗi PR chỉ làm một việc thôi, tụi mình làm vậy	vi
+0	vẽ giúp mình biểu đồ doanh thu theo tuần	vi
+0	xem giúp sao train chậm thế	vi
+0	viết script backup database mỗi đêm	vi
+0	gộp hai file csv theo mã khách hàng	vi
+0	dashboard phải luôn hiện thời điểm cập nhật gần nhất	vi
+0	số điện thoại khách không bao giờ được hiển thị đầy đủ trên báo cáo	vi
+0	nếu dữ liệu nguồn rỗng thì đừng ghi đè bảng cũ	vi
+0	model không được gợi ý sản phẩm đã hết hàng	vi
+0	bọn mình dùng airflow hay dagster vậy?	vi
+0	sao lúc nào cũng chia train test 80/20 thế?	vi
+0	file config của prod nằm đâu ấy nhỉ?	vi
+0	không, cột kia cơ, cột ngày giao	vi
+0	đơn vị sai rồi, là kg chứ không phải gam	vi
+0	tạm thời đừng đụng vào bảng khách hàng	vi
+0	lần này chỉ làm phần EDA thôi	vi
+0	chỉ đọc code thôi, chưa sửa gì nha	vi
+0	airflow cứ treo mãi không chạy task nào	vi
+0	load file lớn là kernel chết	vi
+0	trước giờ accuracy chưa từng cao vậy	vi
+0	vẫn xịn như mọi khi	vi
+0	thôi khỏi, mình tìm ra rồi	vi
+1	โปรเจกต์นี้ใช้ Node 20 เป็นหลัก อย่าเขียนอะไรที่ต้องใช้เวอร์ชันใหม่กว่านี้	th
+1	ห้าม merge ของตัวเอง ต้องให้เพื่อนในทีมรีวิวก่อนทุกครั้ง	th
+1	ต่อไปนี้ให้เขียนเทสก่อนแล้วค่อยเขียนโค้ด	th
+1	ราคาทัวร์ในระบบเก็บเป็นสตางค์แบบจำนวนเต็ม	th
+1	รูปที่อัปโหลดเก็บไว้บน S3 เสมอ ไม่เก็บลง database แนวทางของเราเป็นแบบนี้	th
+1	ไม่ใช่ครับ repo นี้เราไม่ใส่ semicolon กัน	th
+1	เรียก API ภายนอกต้องตั้ง timeout ทุกจุด จำไว้เป็นหลักเลยนะ	th
+1	ทุก query ต้องผ่าน repository layer ไม่เรียก db จาก controller	th
+1	ใช้ pnpm กันทั้งทีมครับ ใครใช้ npm lockfile จะตีกัน	th
+1	เวลาตอบเอาแบบสั้นๆ พอ ตลอดเลยนะ	th
+1	แก้บั๊กทีไรต้องมีเทสกันไว้ด้วย อันนี้กฎของโปรเจกต์	th
+1	ที่นี่ deploy ผ่าน pipeline อย่างเดียว ไม่มีการ ssh เข้าไปแก้	th
+1	คอมเมนต์ในโค้ดใช้ภาษาไทยได้เลย ทีมเราอ่านไทยกันหมด	th
+1	เวลาเพิ่ม env ใหม่ใส่ใน .env.example ด้วยทุกครั้ง	th
+0	เพิ่มปุ่มดาวน์โหลด PDF ในหน้าใบจองให้หน่อย	th
+0	ช่วยดูหน่อยว่าทำไม bot ใน LINE ตอบช้า	th
+0	อธิบายโค้ดส่วน webhook ให้ฟังที	th
+0	ทำหน้าเลือกห้องให้สวยกว่านี้หน่อยสิ	th
+0	ปุ่มติดต่อเราต้องลอยอยู่มุมจอตลอดเวลา	th
+0	ห้องที่เต็มแล้วห้ามให้จองได้	th
+0	ลูกค้าต้องไม่เห็นราคาต้นทุน	th
+0	ข้อความเตือนก่อนเช็คอินห้ามส่งตอนกลางคืน	th
+0	เราใช้ docker กันไหมครับ	th
+0	ทำไมต้อง rebase ตลอดเลย	th
+0	ปกติดู log ของ server ได้จากตรงไหนครับ	th
+0	ไม่ใช่ โรงแรมที่เชียงใหม่ต่างหาก	th
+0	แปลภาษาอังกฤษผิดนะ แก้ใหม่ที	th
+0	ตอนนี้อย่าเพิ่งแตะระบบชำระเงิน	th
+0	รอบนี้ทำแค่ frontend พอ	th
+0	เดโม่รอบนี้ใช้ข้อมูลปลอมไปก่อนก็ได้	th
+0	หน้าเว็บโหลดไม่ขึ้นสักที	th
+0	กดยืนยันการจองแล้วแอปเด้งออกทุกครั้ง	th
+0	ช่วงสงกรานต์ยอดจองไม่เคยสูงขนาดนี้มาก่อน	th
+0	เยี่ยมเหมือนเคยเลย	th
+0	ช่างมันเถอะ 555	th
+1	这个项目是 Go 写的，别引入 Python 脚本，小工具也用 Go	zh
+1	周五下午我们一律不发版，以后安排上线的时候注意	zh
+1	新增依赖之前先跟我打个招呼	zh
+1	金额在我们代码里一律用整数分来存	zh
+1	对外的接口都要做限流，这是我们的基本要求	zh
+1	不对，这个仓库缩进统一用 tab	zh
+1	分页一律用游标，别用 offset，以后都这么来	zh
+1	接口返回统一是 {code, msg, data} 这个结构	zh
+1	记住啊，数据库字段一律下划线命名	zh
+1	我们这边注释写中文就行，别中英混着来	zh
+1	业务逻辑放 service 层，handler 里只做参数校验	zh
+1	错误要带上下文 wrap 一层再往上抛，项目里都这样	zh
+1	改表结构必须走迁移脚本，这是规矩	zh
+1	咱们组不用 ORM，SQL 手写	zh
+0	帮我给订单列表加个导出功能	zh
+0	看下这个 panic 是怎么回事	zh
+0	把首页的图片做一下懒加载	zh
+0	写个脚本统计昨天的接口调用量	zh
+0	小程序底部的购物车要一直固定显示	zh
+0	优惠券过期了绝对不能再使用	zh
+0	骑手端不允许看到用户的完整手机号	zh
+0	库存扣到零以后别让人下单	zh
+0	我们这里缓存用的是 redis 吗？	zh
+0	为什么每次发版都要在晚上啊	zh
+0	本地环境怎么跑起来？	zh
+0	不是，另一个接口，退款那个	zh
+0	单位搞错了，应该是秒不是毫秒	zh
+0	支付模块先别动	zh
+0	这次只做后台就行	zh
+0	今天先不用管兼容旧版本	zh
+0	页面一直转圈加载不出来	zh
+0	一点保存就白屏	zh
+0	这个错误以前从来没出现过	zh
+0	一如既往地靠谱	zh
+0	算了不用了	zh
+1	このプロジェクトのファームウェアは C99 で書いてます。C++ は入れないでください	ja
+1	main への直接コミットは絶対NGで	ja
+1	うちはPRをマージする前に必ず実機で動作確認する決まりです	ja
+1	レジスタ操作は必ずHAL経由、直接叩かないのがうちのやり方です	ja
+1	ライブラリを追加する前に必ず確認してね	ja
+1	いや、このリポジトリのインデントはスペース2つです	ja
+1	コミットメッセージは日本語で書くのがうちのルール	ja
+1	動的メモリ確保は使わない方針です、malloc は全部だめ	ja
+1	今後ずっと、回答は簡潔にしてほしい	ja
+1	新しいファイルには必ずライセンスヘッダーを付けること、全体の決まりです	ja
+1	DBの日時はUTCで保存して、表示側でJSTに変換する運用です	ja
+1	覚えておいて：自動生成されたファイルは手で直さない	ja
+1	変数名の末尾には単位を入れる習慣でやってます（timeout_ms みたいに）	ja
+1	割り込みハンドラの中ではprintfしない、これ基本ね	ja
+0	勤怠一覧に部署の絞り込みを追加して	ja
+0	このハードフォルトの原因を調べてもらえますか	ja
+0	READMEに書き込み手順をまとめて	ja
+0	請求書のPDF出力を作ってほしい	ja
+0	緊急停止ボタンは画面に常に表示されるようにして	ja
+0	温度が80度を超えたら絶対にヒーターを切ること	ja
+0	退職した社員はログインできないようにしてください	ja
+0	承認済みの申請は編集できないようにして	ja
+0	ここってタブ使ってる？	ja
+0	なんでリリースはいつも木曜なんですか？	ja
+0	ブランチ名の付け方にルールはありますか	ja
+0	違う、もう一方のセンサーの方	ja
+0	それ間違ってる、元に戻して	ja
+0	ブートローダーは今は触らないで	ja
+0	今回は画面側だけお願い	ja
+0	いったん調査だけで、修正はまだしないで	ja
+0	電源を入れてもLEDがずっと点滅したままです	ja
+0	保存ボタンを押すたびにアプリが落ちる	ja
+0	こんなエラー今まで一度も出たことない	ja
+0	いつもながら素晴らしい仕事ですね	ja
+0	やっぱりいいや	ja
+1	이 프로젝트 백엔드는 코틀린으로만 짜요, 자바 파일 새로 만들지 마세요	ko
+1	저희는 리뷰어 두 명 승인 없으면 머지 안 합니다	ko
+1	앞으로는 테스트부터 작성해줘	ko
+1	로그에 개인정보 찍는 건 어떤 서비스에서도 안 돼요	ko
+1	새 라이브러리 넣기 전에 나한테 먼저 물어봐	ko
+1	아니, 이 저장소는 작은따옴표 써	ko
+1	커밋 메시지는 영어로 쓰는 게 우리 팀 규칙이야	ko
+1	외부 API 호출에는 서킷 브레이커 거는 게 우리 쪽 기본이에요	ko
+1	API 응답은 공통 래퍼로 감싸서 내려주는 게 우리 방식이에요	ko
+1	!! 연산자는 이 코드베이스에서 금지야	ko
+1	대답은 짧게 해줘 계속	ko
+1	리액트 컴포넌트는 함수형으로만 만드는 걸로 되어 있어요	ko
+1	DB 컬럼명은 snake_case가 원칙입니다	ko
+1	뭔가 삭제하기 전엔 무조건 확인받아	ko
+0	상품 목록에 가격순 정렬 추가해줘	ko
+0	이 NPE 왜 나는지 봐줄래?	ko
+0	로그인 화면 디자인 좀 다듬어줘	ko
+0	방송 채팅에 이모티콘 기능 넣어줘	ko
+0	재생 컨트롤은 전체화면에서도 항상 접근 가능해야 해	ko
+0	미성년자는 성인 방송에 절대 못 들어가게 해줘	ko
+0	비회원한테는 할인가가 보이면 안 돼요	ko
+0	결제 중에 뒤로가기 눌러도 중복 결제 안 되게	ko
+0	여기 jpa 써 아니면 mybatis 써?	ko
+0	왜 배포는 맨날 새벽에 해?	ko
+0	테스트 서버 주소가 뭐였지?	ko
+0	아니 다른 파일	ko
+0	정렬이 거꾸로 됐는데?	ko
+0	지금은 정산 쪽 건드리지 마	ko
+0	이번엔 프론트만 해줘	ko
+0	일단 원인만 알려주고 수정은 하지 마	ko
+0	방송 페이지가 아예 안 떠요	ko
+0	사진 올리면 앱이 계속 튕겨	ko
+0	이런 에러는 지금까지 한 번도 없었는데	ko
+0	역시 잘하네	ko
+0	고마워 이제 잘 된다 ㅋㅋ	ko

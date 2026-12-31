@@ -1,0 +1,716 @@
+1	kita selalu 2 spasi dan single quote, tolong diingat	id
+0	are we allowed to use gpl libs? not sure what legal said	en
+0	升级之后定时任务就不跑了	zh
+0	mi spieghi come funziona questa cache? non ci capisco niente	it
+0	kita pake Redux atau Zustand sih?	id
+1	에러 조용히 삼키지 말 것. 우리 코드 전체에 해당돼	ko
+0	あ、ごめん、設定ファイルのほうです	ja
+1	di proyek ini pakenya pnpm, npm jangan lagi	id
+0	حول التصميم هذا إلى مكون React	ar
+0	can we always assume the id is a string here?	en
+0	lol that variable name is cursed	en
+0	From now on the checkout page should show prices including VAT.	en
+1	ทีมเราชอบฟังก์ชันสั้นๆ อ่านง่าย เขียนอะไรใหม่ก็ยึดแบบนี้นะ	th
+0	should we be using yarn or pnpm? what do you think	en
+0	من بعد آخر تحديث التواريخ صارت غلط	ar
+1	hör auf, überall any zu verteilen. in diesem Projekt wird sauber typisiert	de
+0	please remove the console.logs from checkout.js	en
+0	pour ce script jetable tu peux mettre les identifiants en dur, on le supprime ce soir	fr
+0	btw the old auth service gets switched off in march	en
+1	is project me sirf pnpm chalega, npm wale command dena band karo	hi
+0	intendevo la funzione sotto, non quella	it
+0	検索画面にフィルターを追加してほしい	ja
+0	search results should always be sorted newest first	en
+1	qualquer texto que aparece pro usuário vai no arquivo de tradução, sem exceção	pt
+0	for now hardcode the url, we'll sort config later today	en
+0	ok go ahead with option 2	en
+0	i already restarted the container twice	en
+0	add logging to the payment webhook, we need to see what's coming in	en
+1	bhai DB me kuch bhi badalna ho to migration file banake hi karna, hamesha	hi
+0	다음 주에 서버 이전 예정이에요	ko
+1	このリポジトリはpnpmなので、今後npmはなしで	ja
+0	TypeError: cannot read properties of undefined (reading 'map') again!!!	en
+1	أسماء المتغيرات بالإنجليزي دائماً حتى لو كلمتك بالعربي	ar
+0	súbeme esto a una rama nueva y abre el PR	es
+1	작업하기 전에 계획부터 보여주는 걸 기본으로 해줘	ko
+0	can you explain why this query is slow	en
+1	no `any`. use unknown and narrow it. i mean it	en
+0	login page pe "remember me" checkbox add kar do	hi
+0	로그인 API 문서 좀 정리해줘	ko
+0	ça plante à chaque fois que je clique sur Exporter, regarde la stack	fr
+0	untuk sekarang jangan di-commit dulu	id
+0	ไม่ใช่อันนั้น เอากลับเป็นเหมือนเดิม	th
+0	where do the logs end up in staging	en
+1	w tym repo tylko pnpm, o npm proszę zapomnieć	pl
+0	the cron must never run twice at the same time, add a lock	en
+1	petites PR svp, une seule idée par PR, c'est comme ça qu'on bosse	fr
+0	비로그인 사용자는 항상 랜딩 페이지로 보내야 함	ko
+1	Never log emails or tokens. Mask them. This is a compliance thing and it applies to everything we write.	en
+0	na razie nie commituj, sprawdzę najpierw	pl
+0	hmm put it back the way it was	en
+0	de gebruiker moet altijd kunnen uitloggen, ook op mobiel	nl
+1	hey, just so you know for the future we install python stuff with uv, not pip	en
+0	khách chưa đăng nhập thì tuyệt đối không được xem giá sỉ	vi
+0	أقصد الملف التاني اللي في مجلد services	ar
+0	tamam devam et	tr
+1	đổi cấu trúc bảng thì luôn viết migration, đây là quy định của team	vi
+0	abhi ke liye test rehne do	hi
+1	stop apologizing every other message, just fix the thing	en
+1	commits should be small and in imperative mood, "Add x" not "Added x"	en
+0	przycisk zapisu nigdy nie może być nieaktywny po edycji pola	pl
+0	ผู้ใช้ต้องกดยอมรับเงื่อนไขก่อนสมัครสมาชิกเสมอ	th
+1	4 spaces, no tabs, and for the love of god no trailing semicolons in the TS	en
+0	is dit de manier waarop men dat normaal doet in Go?	nl
+1	làm gì cũng đưa kế hoạch cho anh duyệt trước đã, quen vậy đi	vi
+1	勝手にライブラリ増やすのやめて。追加するなら必ず相談して	ja
+0	kaydet butonu scroll etsem de hep görünür kalmalı	tr
+0	run prettier on src/components real quick	en
+1	कोड में कमेंट अंग्रेज़ी में ही लिखना, आगे से हमेशा	hi
+1	动手之前先给我看方案，每次都是	zh
+1	주석은 한국어로 다는 게 우리 컨벤션이야	ko
+0	форма має завжди перевіряти email перед відправкою	uk
+0	заказчик переехал на новый домен	ru
+0	getting "ECONNREFUSED 127.0.0.1:6379" every time i start the worker	en
+1	кожен новий ендпоінт одразу описуй в OpenAPI, це наша звичка	uk
+0	the app should never ask for location on first launch	en
+1	any user-facing string goes through t(), dont hardcode text in jsx	en
+0	测试环境今晚要停机维护	zh
+0	ye query thodi tez ho sakti hai kya? dekh lo	hi
+1	gue gasuka class component, ke depannya functional aja semua	id
+0	다른 폴더에 있는 index 파일 말한 거야	ko
+0	controlla perché la build fallisce solo su windows	it
+1	all user input gets validated with zod at the route boundary, that's our convention	en
+1	날짜는 저장할 때 무조건 UTC, 화면에서만 KST로 바꿔. 우리 프로젝트 원칙이야	ko
+0	check if any endpoint is missing auth	en
+0	Do you think we should adopt conventional commits at some point?	en
+1	i file in /generated non si toccano mai a mano, si rigenera e basta	it
+1	sign off commits (-s), the DCO bot rejects otherwise	en
+0	client meeting kal subah 11 baje hai	hi
+0	benenn die Spalte um und schreib die Migration dazu	de
+0	my cat just walked on the keyboard, ignore the asdfjkl	en
+0	sinds vanmorgen krijg ik overal een 401	nl
+1	never force push. not to any branch. ever.	en
+0	颜色不对，要深一点的那个蓝	zh
+0	the form must keep what the user typed if the request fails	en
+0	The staging certificate expired last night.	en
+0	هل نستخدم TypeScript في كل المشروع؟	ar
+1	うちはセミコロンなしで統一してるから覚えておいて	ja
+0	fatura her zaman KDV dahil görünsün, müşteri öyle istiyor	tr
+0	does CI run the integration tests or only unit?	en
+0	tests pass locally but fail on CI, something about timezone	en
+0	а у нас принято писать тесты на хуки?	ru
+1	in future, if you're not sure about something ask me instead of guessing	en
+0	euh non annule, je me suis planté de ticket	fr
+0	generate fixtures for the new payment types	en
+0	why is it that every deploy now wipes the uploads folder, this is insane	en
+0	ポイントは常に小数点以下切り捨てで計算して、ここの処理直して	ja
+0	c'est quoi déjà notre convention pour les noms de branches ?	fr
+0	ok vas-y, fais la version avec le cache	fr
+0	sao hàm này chạy hai lần thế?	vi
+0	bu fonksiyon neden iki kere çağrılıyor?	tr
+0	ये एरर बार बार क्यों आ रहा है?	hi
+0	squash these three commits and push	en
+0	ugh mondays	en
+1	branch names are feat/TICKET-123-short-desc, remember it	en
+0	tạm thời đừng đụng vào phần backend	vi
+0	you always nail these explanations, cheers	en
+0	a jak to się normalnie robi, trzyma się sesje w redisie czy w bazie?	pl
+0	助かりました、ありがとうございます！	ja
+1	комменты пиши по-русски, команда у нас русскоязычная	ru
+1	avoid lodash, native methods are fine and the bundle is already fat	en
+0	aggiungi il campo telefono al form di registrazione	it
+0	the mobile app has to work offline, always. cache the last sync	en
+0	คะแนนสะสมต้องหมดอายุทุกสิ้นปี แก้ตรงนั้นให้หน่อย	th
+1	tailwind classes only, no new .css files in this project	en
+1	i'm on fish shell btw so give me commands that work there	en
+1	if you change a public function, update the docstring in the same change. applies going forward	en
+0	ok làm luôn đi	vi
+0	undo that	en
+0	a user can never have two active subscriptions, enforce it in the db	en
+0	я мав на увазі таблицю orders_archive	uk
+0	brb coffee	en
+0	perfetto, sei un grande	it
+0	that module was written by someone who left last year, nobody understands it	en
+1	テストのモックは最小限に。うちは実DBをコンテナで立てる方針なので今後もそれで	ja
+0	gece 3 oldu hâlâ buradayım ya	tr
+1	estoy harta de repetirlo: NO reformatees archivos enteros cuando cambias una línea	es
+0	ضيف خاصية البحث في صفحة العملاء	ar
+1	เพิ่ม env ใหม่เมื่อไหร่ ให้อัปเดต .env.example ด้วยทุกครั้ง	th
+1	जवाब हमेशा छोटा रखा करो, लंबा भाषण नहीं चाहिए	hi
+1	cada bug que arregles me lo dejas cubierto con un test que lo reproduzca, así curramos aquí	es
+0	ty ty	en
+0	is it a good idea to always use uuids as primary keys?	en
+0	ngantuk banget abis makan siang	id
+0	o servidor de homologação reiniciou de madrugada	pt
+0	vous utilisez quoi comme ORM déjà dans ce projet ?	fr
+1	pin base image tags, no `latest` anywhere in our dockerfiles	en
+1	da ora in poi ogni fix si porta dietro il suo test, mi raccomando	it
+0	klient zawsze musi dostać SMS po zmianie statusu zamówienia	pl
+0	o usuário nunca pode ver o saldo de outra conta, confere se isso tá garantido	pt
+1	setiap panggilan API wajib ada timeout sama retry, biasakan begitu	id
+1	не ковтай помилки, кожну логуй з контекстом, так у всьому коді	uk
+1	बिना पूछे कोई नई library install मत किया करो	hi
+1	à partir de maintenant chaque fonction que tu écris a son test pytest, merci	fr
+0	date picker shows yesterday for users in Auckland	en
+0	añade un filtro por rango de fechas en la tabla de pedidos	es
+0	whats the difference between rebase and merge again	en
+1	keep CI under 10 min. anything slower goes in the nightly job	en
+0	extract that validation logic into its own function	en
+1	우리 팀은 들여쓰기 4칸이야, 기억해 둬	ko
+0	stop, wrong branch	en
+1	ファイルを消すときは毎回事前に確認してほしい	ja
+0	uygulama her açılışta beyaz ekranda kalıyor	tr
+0	aaj office me itni garmi hai ki poochho mat	hi
+0	pas la peine de documenter cette fois-ci	fr
+0	bizde testler jest ile mi yazılıyor?	tr
+1	pls run `make test` before telling me something works. every time.	en
+0	又是加班的一天	zh
+1	今後、修正したら必ずテストを回してから報告してください	ja
+0	결제 버튼은 약관 동의 전에는 절대 눌리면 안 돼요	ko
+0	oggi piove e il wifi va a singhiozzo	it
+1	ti pregherei di chiedermi conferma prima di modificare qualsiasi file di configurazione, d'ora in avanti	it
+1	for me is important that coverage not go down, each time you add code add also test	en
+0	в прошлой конторе у нас вообще всё на табах было, ужас	ru
+1	para hesaplarında float kullanmıyoruz bu kod tabanında, decimal	tr
+0	这个热修复里别顺手重构，只改那一行	zh
+0	ej, usunąłeś mój komentarz, przywróć go	pl
+1	bundan sonra her değişiklikten sonra testleri sen çalıştır, sormana gerek yok	tr
+0	only today: you can use --no-verify, the hook is broken	en
+1	retries always with exponential backoff + jitter, thats our house style	en
+0	i never really understood monads tbh	en
+0	장바구니는 30일 지나면 무조건 비워지게 해주세요	ko
+1	no emojis. anywhere. commits, docs, chat, nothing	en
+0	リリースは来週の水曜です	ja
+0	buatin dokumentasi endpoint login dong	id
+0	ngon rồi, cảm ơn nha	vi
+1	всі дати в базі зберігаємо в UTC, таке правило проєкту	uk
+1	migration antiga é intocável, se errou cria outra	pt
+0	per stavolta lascia perdere i test	it
+1	ik wil geen magic numbers meer zien, geef ze een naam, zo doen we dat	nl
+0	keep this PR limited to the login screen	en
+1	咱们项目不允许吞异常，捕获了就要打日志	zh
+0	el linter me dice "never use var" en el archivo viejo, lo miras?	es
+0	app cứ mở giỏ hàng là văng	vi
+0	暂时别动数据库，只改前端	zh
+1	tiap fungsi utilitas baru taruh di folder shared, jangan bikin duplikat di tiap fitur, itu kebiasaan kita	id
+0	гість ніколи не повинен бачити адмінське меню	uk
+0	rename getUser to fetchUser across the repo	en
+0	gli ospiti non devono mai poter commentare gli articoli	it
+1	قبل ما تعدل أي شي اعرض علي الخطة، وخليها عادة	ar
+0	tym razem bez testów, to tylko prototyp na jutro	pl
+0	сторінка вічно крутить спінер після логіну	uk
+1	every new table gets created_at and updated_at. no exceptions	en
+1	we dont use lombok here so write the getters or use records	en
+0	de app crasht telkens als ik mijn profielfoto wijzig	nl
+1	vraag het me altijd eerst voor je bestanden weggooit	nl
+0	la demo con el cliente se movió al viernes	es
+0	а це нормально, що node_modules важить 2 гіга?	uk
+1	vale funciona, pero para la próxima (y siempre) las fechas con date-fns, moment ni tocarlo	es
+0	perfect, exactly what i wanted	en
+1	đặt tên biến bằng tiếng Anh hết, code không được viết tiếng Việt không dấu	vi
+1	スキーマ変更は必ずマイグレーションで。チームのルールです	ja
+1	secrets go in vault. if you ever feel like hardcoding a key, don't	en
+0	apka się wiesza za każdym razem jak przewijam listę	pl
+0	diskon member harus selalu dihitung sebelum pajak, cek logikanya	id
+1	trả lời ngắn gọn thôi, sau này cứ thế nhé	vi
+0	now write the inverse migration too	en
+0	wäre es nicht generell besser, auf Postgres umzusteigen?	de
+0	doe maar optie B	nl
+1	answer shortly. i dont need the essay	en
+1	les dépendances, on les fige avec une version exacte, pas de ^ ni de ~	fr
+1	jak nie jesteś pewien, to dopytaj zamiast zgadywać, ok? ogólnie	pl
+1	Barrierefreiheit ist bei uns Pflicht, also jedes neue Formularfeld mit Label und per Tastatur bedienbar	de
+0	we're on postgres 14 in prod, 16 locally	en
+0	a gente tá usando pnpm ou npm mesmo? me perdi	pt
+0	the build never finishes on my mac, just hangs at 92%	en
+0	아니 그거 말고, 되돌려줘	ko
+1	Auf der Prod-DB führst du nie selbst was aus, du gibst mir nur das SQL	de
+1	hou je antwoorden kort aub, ook in het vervolg	nl
+0	a partir del 1 de enero las facturas tienen que llevar el nuevo CIF, cámbialo en la plantilla	es
+1	我们组注释一律写中文，别给我整英文注释	zh
+1	si ves un TODO sin issue asociada no lo dejes pasar, aquí no se mergean así	es
+0	пока не трогай бэкенд, разберёмся только с фронтом	ru
+0	it's 2am and i'm still debugging, send help	en
+1	everything is UTC internally. convert only in the UI layer	en
+0	would you normally write tests for a one line fix like this?	en
+1	force push у спільні гілки — ніколи, запам'ятай це	uk
+0	المستخدم يجب أن يستلم رسالة تأكيد دائماً بعد الحجز	ar
+0	you said it was fixed but the 500 is still there	en
+0	nee, mach das wieder rückgängig	de
+1	zanim cokolwiek skasujesz, pytaj. za każdym razem.	pl
+1	i'd rather you use server components by default and only add "use client" when forced	en
+0	kun je een zoekbalk op de productpagina zetten?	nl
+1	qui si usa solo bun, niente npm e niente yarn	it
+0	user ko payment ke bina download button kabhi nahi dikhna chahiye	hi
+0	no, ese no, me refería al componente de la cabecera	es
+1	every ADR goes in docs/adr with a number prefix. keep to that when we make decisions	en
+0	our old repo used tabs, we migrated from it last summer	en
+0	esta vez explícamelo como si tuviera cinco años, el regex ese	es
+1	controllers stay thin here, business logic belongs in services	en
+1	schema changes only through alembic migrations, never hand-edit the db	en
+0	пользователь всегда должен видеть остаток на складе в карточке товара	ru
+0	this time give me the long explanation, i want to understand this bug	en
+0	หมายถึงอีกไฟล์นึง ที่อยู่ใน utils	th
+0	ok im back	en
+1	DSGVO: personenbezogene Daten kommen bei uns in kein Log, in keinem Service	de
+0	write a README section explaining how to set up the env	en
+0	you're surprisingly good at this	en
+0	इस बार डॉक्यूमेंटेशन छोड़ दो	hi
+0	errore 500 quando salvo un profilo con l'apostrofo nel nome	it
+0	อันนี้ขอแบบอธิบายละเอียดหน่อย จะเอาไปส่งต่อให้หัวหน้า	th
+0	vai, procedi pure	it
+0	solo in questa PR evita di rinominare roba	it
+0	on a basculé sur le nouveau serveur la semaine dernière	fr
+0	READMEにセットアップ手順を書き足して	ja
+0	Much appreciated, really. Saved my evening.	en
+1	ตอบสั้นๆ พอนะ ต่อจากนี้ไปเลย	th
+1	새 라이브러리 넣기 전에 번들 크기부터 확인하고 알려주는 거, 매번 해줘	ko
+0	ми тут Prettier використовуємо чи ні?	uk
+0	Could you please draft the PR description for me?	en
+0	don't run the full test suite now, it takes forever, only the auth ones	en
+0	roda só os testes de auth agora, o resto demora demais	pt
+1	cuando me des comandos que sean de powershell, que yo estoy en windows y así me ahorro el lío	es
+0	mình đang dùng Jest hay Vitest vậy?	vi
+0	ürün listesine arama kutusu ekle	tr
+0	帮我给订单列表加个导出功能	zh
+0	保存按钮任何情况下都不能置灰	zh
+0	try again but with a smaller batch size	en
+1	use parameterized queries. i dont care if its an internal script	en
+1	у нас таби, а не пробіли, тримайся цього	uk
+1	regra da casa: PR sem teste não passa, então já escreve junto	pt
+1	passt so. aber fass dich generell kürzer, ich scroll mich tot	de
+0	don't touch the css in this pass	en
+1	nice, that works. one thing for next time and after: one component per file	en
+1	以后每次改完代码都先跑一遍测试再告诉我	zh
+1	u nas każdy PR ma w tytule numer z Jiry, np PROJ-12	pl
+1	ohne Test wird bei uns nichts gemergt, denk beim nächsten Mal gleich dran	de
+0	ตอนนี้ยังไม่ต้อง commit ขอดูก่อน	th
+0	앱이 켤 때마다 튕겨요	ko
+1	เรียก API ต้องตั้ง timeout ไว้ด้วยทุกครั้ง ทีมเราทำกันแบบนี้	th
+0	이 작업에서는 login.tsx 파일만 건드려	ko
+0	优惠券永远不能和满减叠加，后端校验一下	zh
+1	before you say done, re-read your own diff and remove debug leftovers. make it a habit	en
+0	thanks, that did it!	en
+0	в этот раз обойдись без документации	ru
+0	prettier and eslint keep fighting each other in my editor, files flip on every save	en
+1	จะแก้ตารางต้องทำผ่าน migration ทุกครั้ง เป็นกฎของทีม	th
+0	बहुत बढ़िया, धन्यवाद	hi
+1	อย่าเดาเอาเอง ถ้าไม่แน่ใจให้ถามผมก่อนทุกครั้ง	th
+0	madre mía qué lunes llevo	es
+0	hum log tabs use karte hain ya spaces?	hi
+1	noi lavoriamo trunk based, branch che vivono al massimo un giorno, tienine conto quando organizzi il lavoro	it
+0	добавь сортировку по цене в каталоге	ru
+1	on ne pousse jamais sur main ici, tout passe par une PR relue	fr
+1	이 프로젝트는 yarn만 써. npm 쓰지 마	ko
+0	ลูกค้านัดดูงานวันศุกร์หน้า	th
+1	у нас функции не длиннее 40 строк, держись этого	ru
+1	j'en ai marre : plus jamais de catch vide dans notre code	fr
+0	você acha que vale a pena migrar pra typescript?	pt
+0	das hab ich dir doch gerade geschickt, schau nochmal oben	de
+1	non ho tempo di leggere poemi, risposte corte, sempre	it
+1	ben Mac kullanıyorum, komut verirken hep ona göre ver	tr
+0	kkkkk esse nome de variável fui eu que fiz, que vergonha	pt
+0	seit dem letzten Update stürzt die App beim Start ab	de
+1	komentar di kode pakai bahasa Inggris, selalu	id
+0	u nas są taby czy spacje?	pl
+0	накидай докерфайл для этого сервиса	ru
+0	ユーザーは必ず利用規約に同意してから登録できるようにする必要があります	ja
+1	our endpoints version in the path, /v1/..., keep doing that for anything new	en
+1	pehle plan dikhaya karo phir code, har baar	hi
+0	un client doit toujours recevoir un mail de confirmation après paiement	fr
+0	¿por qué tarda tanto el build últimamente?	es
+0	o boleto deve sempre vencer em 3 dias úteis, ajusta o cálculo	pt
+0	なんでここ非同期にしたの？	ja
+1	readme stuff in British spelling please, we're a UK team	en
+0	login works in chrome, safari just spins forever	en
+0	Passwords must be at least 12 characters - please add that validation to signup.	en
+0	don't bother with tests right now, it's a throwaway spike	en
+1	run prettier on anything you edit pls, that's standard for us	en
+0	génère-moi un jeu de données de test pour les commandes	fr
+1	type hints on every new function pls, mypy strict is the bar	en
+0	ทำไมถึงใช้ useMemo ตรงนี้อะ	th
+1	console.log bırakma, bizde logger var onu kullan	tr
+0	ليه الصفحة بطيئة كده؟	ar
+0	поки що нічого не комітть	uk
+0	deze keer geen changelog nodig	nl
+1	Graag nieuwe code zoveel mogelijk zonder externe libraries, dat is ons uitgangspunt.	nl
+1	mỗi lần thêm API mới thì cập nhật luôn file Swagger	vi
+0	не то, верни как было	ru
+0	ich meinte den UserService, nicht den Controller	de
+1	từ giờ sửa gì cũng phải chạy test trước khi báo xong nhé	vi
+0	इस फ़ंक्शन का टेस्ट लिख दो	hi
+0	우리 지금 Redux 쓰고 있나?	ko
+1	prefer the standard library over pulling a package for trivial things	en
+1	whenever you touch a parser, add a fuzz case for it. that's the rule here	en
+0	unsere CI läuft auf selbstgehosteten Runnern	de
+0	users must always be able to export their data as csv	en
+0	por esta vez pasa de los tests que vamos justísimos	es
+1	i prefer early returns over nested ifs, keep that in mind	en
+0	errei o nome, a tabela é pagamentos_v2	pt
+1	pas de blabla d'intro s'il te plaît, donne-moi la réponse direct, et ça vaut pour la suite	fr
+0	dzięki wielkie, śmiga!	pl
+0	sunucu AWS'de, Frankfurt bölgesinde	tr
+1	เวลาจะติดตั้ง library เพิ่ม ต้องขออนุมัติก่อนทุกครั้งนะ	th
+0	top, dankjewel!	nl
+1	ojo con los feature flags: todo lo nuevo sale detrás de uno, es política del equipo	es
+0	العميل يبغى النسخة يوم الأحد	ar
+1	wir kürzen Variablennamen nicht ab, einzige Ausnahme ist ctx	de
+0	il cliente ha approvato il design ieri	it
+0	en mi curro anterior todo el mundo usaba tabs, qué tiempos aquellos	es
+0	delete the unused images in /public	en
+1	comments should explain why, not what. don't write the "// increment i" junk, in any file	en
+1	print() u nas nie przechodzi review, używaj loggera	pl
+1	los importes de dinero se guardan en céntimos como enteros, nunca float, en toda la app	es
+1	في كل الواجهات استخدم خصائص CSS المنطقية بدل left و right، هذا أسلوبنا عشان ندعم العربي	ar
+0	цього разу пиши все в один файл, потім розкидаю	uk
+0	deploy ke baad se emails जा ही नहीं रहे	hi
+1	Jede neue Env-Variable gehört auch in die .env.example, das vergessen alle, du bitte nicht	de
+0	call it retryCount not retries, just that variable	en
+0	show, funcionou de primeira! valeu	pt
+0	일단 커밋하지 말고 둬	ko
+0	draai dat maar terug, was toch beter zo	nl
+1	desain kita mobile first ya, tiap bikin halaman baru mulai dari layar hp	id
+0	ale dzisiaj zimno w tym biurze, brr	pl
+0	what's the convention for naming test files here, .spec or .test?	en
+0	ні, не так, відкоти	uk
+1	veritabanına elle dokunmak yasak, her şey migration ile, bunu unutma	tr
+1	제발 멀쩡한 코드 마음대로 리팩터링 좀 하지 마 ㅠㅠ 앞으로도	ko
+0	server staging lagi maintenance sampai sore	id
+0	未登录用户绝对不能看到价格	zh
+1	basta classi ovunque, in questo codice preferiamo funzioni semplici	it
+0	そっちじゃない、元に戻して	ja
+1	Please don't commit on my behalf in this project - I like to review the diff and commit myself.	en
+1	db columns are snake_case, TS fields camelCase. map at the repository layer, always	en
+1	use the devcontainer for anything, don't install tools globally on my machine	en
+1	mujhe samjhana ho to Hinglish me hi samjhaya karo, shuddh hindi nahi	hi
+0	non pas celui-là, l'autre fichier de config	fr
+0	เขียนสคริปต์ลบ log เก่าให้ที	th
+0	create a pre-commit hook that blocks console.log	en
+0	no aspetta, rimetti com'era prima	it
+1	a gente não usa useEffect pra buscar dados, é sempre react-query, lembra disso	pt
+0	mach mir mal nen Endpoint für den Rechnungsdownload	de
+0	từ sáng tới giờ API trả về 500 hoài	vi
+1	这版可以了。不过以后回答简短一点	zh
+0	qui si mettono i punti e virgola o no?	it
+0	user wajib verifikasi email dulu baru bisa posting	id
+1	Ich möchte grundsätzlich erst den Plan sehen, bevor Dateien angefasst werden.	de
+1	don't ever paste real customer data into fixtures, use the faker helpers	en
+0	знову вимкнули світло, пишу з телефону	uk
+1	structured json logs only, key=value strings are a no from me going forward	en
+0	تمام، كمّل	ar
+1	terraform: plan only, apply is done by the pipeline. you never apply.	en
+0	de knop Verzenden mag nooit twee keer ingedrukt kunnen worden	nl
+0	каждый раз при запуске падает с segfault	ru
+1	pisz zwięźle, nie mam czasu na elaboraty. tak na przyszłość	pl
+1	main'e asla direkt push atma, hep PR	tr
+0	今日も残業だー	ja
+0	Anna from the mobile team is waiting on this endpoint.	en
+0	pff eerst koffie, dan verder	nl
+1	dont run the dev server yourself, i always have one running already	en
+0	thêm nút đăng nhập bằng Google giúp mình	vi
+0	kullanıcı ödeme yapmadan sipariş asla onaylanmamalı	tr
+0	супер, дякую!	uk
+0	el botón de pagar nunca debe aparecer si el carrito está vacío	es
+0	switch this project from npm to pnpm	en
+1	toda rota nova tem que checar permissão no middleware, é assim q fazemos	pt
+0	เยี่ยมเลย ขอบคุณมากครับ	th
+1	Kwoty zawsze trzymamy jako integer w groszach, w całym systemie. Proszę o tym pamiętać.	pl
+0	nee niet die, de andere branch	nl
+0	昨日からビルドが通らなくなりました	ja
+0	git keeps saying "detached HEAD" and i have no idea what i did	en
+0	行，就按你说的办	zh
+0	il menu si apre due volte ogni volta, che fastidio	it
+1	reply in english even if i write in broken french at 2am lol, always	en
+1	خلي ردودك مختصرة دايماً، ما أبي محاضرات	ar
+1	запомни: у нас poetry, никаких pip install	ru
+0	додай темну тему на сторінку налаштувань	uk
+0	il carrello deve restare salvato anche se chiudo il browser, sempre	it
+1	não quero mais resposta gigante, vai direto ao ponto	pt
+0	arre wo wala nahi, doosri file	hi
+0	läuft, danke dir!	de
+0	ممكن تشرح لي الفرق بين let و const؟	ar
+1	eu prefiro funções puras e pouco estado global, leva isso em conta nas próximas também	pt
+0	لا ترفع شي الحين، خله محلي مؤقتاً	ar
+0	牛啊，搞定了，谢谢	zh
+0	dark mode must remember the user's choice	en
+1	cara, para de commitar sozinho. quem commita sou eu, sempre	pt
+0	гаразд, продовжуй	uk
+1	dont refactor stuff i didnt ask about. ever. its making reviews impossible	en
+0	app har baar crash ho jata hai jab camera kholta hu	hi
+1	config comes from env vars only, no yaml files sprinkled around	en
+0	mantap, makasih banyak kak	id
+0	make the retry always wait 30s before the third attempt	en
+0	一点提交就白屏，每次都这样	zh
+1	Пожалуйста, всегда сначала показывайте план, и только после моего согласия меняйте файлы.	ru
+1	답변은 앞으로 짧게 부탁해요	ko
+0	set up a github action that runs tests on every push	en
+0	für den Bugfix brauchst du keine Doku schreiben	de
+0	والله تعبت اليوم	ar
+1	kalau mau hapus file tanya dulu, berlaku seterusnya	id
+0	ปุ่มสั่งซื้อต้องกดไม่ได้ถ้าสินค้าหมด	th
+1	Daqui pra frente, me explica o que vai fazer antes de sair alterando arquivo, por gentileza	pt
+0	the export button never does anything	en
+0	배포하고 나서 이미지가 다 깨졌어	ko
+0	напиши скрипт для бекапу бази	uk
+1	no console.log in committed code, use the logger in utils	en
+0	점심 뭐 먹지	ko
+0	şu sorguyu hızlandırabilir misin	tr
+0	eu falei MySQL, não Postgres, refaz essa parte	pt
+0	لا مو هذا، رجعه زي ما كان	ar
+0	emails should never be sent between 10pm and 7am in the recipient's timezone	en
+0	no not that file, the one in packages/api	en
+1	chị rất ghét bị tự ý xóa comment cũ, đừng bao giờ làm vậy	vi
+0	tolong tambahin fitur export ke excel	id
+0	no, i wanted a table, not a list	en
+0	кнопка «Сохранить» никогда не должна быть заблокирована, если форма заполнена	ru
+0	that regex is wrong, it should allow plus signs in emails	en
+1	все новые строки интерфейса сразу выносим в локали, хардкод не принимается	ru
+1	返事は簡潔にお願いします。これからずっと	ja
+1	відповідай стисло, будь ласка, і так завжди	uk
+1	ab se har change ke baad tests chala ke hi bolna ki ho gaya	hi
+1	jawabnya singkat aja, seterusnya gitu	id
+1	на сервере ничего руками не ставим, всё через ansible, это железное правило	ru
+0	boah bin ich froh wenn Feierabend ist	de
+0	eline sağlık, oldu bu	tr
+1	le chiamate a servizi esterni hanno sempre un timeout, ricordatelo quando le scrivi	it
+0	โอเค ทำต่อเลย	th
+0	sextou né, finalmente	pt
+0	przepisz ten skrypt z basha na pythona	pl
+0	tu peux ajouter la pagination sur la liste des factures ?	fr
+1	quand une commande est destructive (rm, drop...) tu me la montres et tu attends mon ok, à chaque fois	fr
+0	how would you structure the error handling here?	en
+1	ต่อไปนี้แก้โค้ดเสร็จต้องรันเทสต์ทุกครั้งนะ	th
+0	give me a one-liner to count lines of ts	en
+0	can you bump node to 20 in the dockerfile	en
+1	bu projede yarn var, npm ile bir şey kurma bir daha	tr
+0	product says guests should never see the pricing tab	en
+0	pode seguir com a segunda opção	pt
+0	no need to show a plan on this one, its tiny, just do it	en
+0	короче давай второй вариант	ru
+1	commentaar in de code graag in het Engels, standaard, ook al praten we Nederlands	nl
+1	max line 100 chars here, not 80	en
+1	більше ніяких трансліт-назв типу zamovlennya, тільки англійська	uk
+1	niente SELECT * nelle query che scrivi per noi	it
+1	आप से गुज़ारिश है कि आगे से हर PR के साथ screenshot भी जोड़ा करें	hi
+0	زر الدفع لازم ما يشتغل إلا إذا السلة فيها منتجات	ar
+1	sekrety tylko przez zmienne środowiskowe, nigdzie indziej ich nie wklejaj	pl
+1	errors returned from go funcs get wrapped with %w and some context, thats how we do it	en
+1	Büyük bir işe girişmeden önce bana planı anlatmanı rica ediyorum, her seferinde.	tr
+0	le bouton Valider ne doit jamais être grisé quand le formulaire est complet	fr
+1	yarn in dit project, niet npm. echt niet.	nl
+1	after editing the proto files regenerate the stubs, every single time, ci has bitten us twice	en
+1	ありがとう、動きました。ちなみに公開関数にはいつもJSDocを付けてね	ja
+1	le vouvoiement dans toute l'interface, garde-le en tête pour tous les textes que tu écris	fr
+0	dün çalışıyordu, bugün 404 veriyor	tr
+0	şimdilik sadece analiz et, kod yazma	tr
+1	コミットメッセージは日本語で、頭にチケット番号を付けるのがうちの決まり	ja
+1	for react components we do PascalCase file names, hooks start with use- and live in /hooks	en
+0	o erro diz "token expired" mas acabei de logar	pt
+1	앞으로 코드 수정하면 항상 테스트 돌리고 알려줘	ko
+1	migraties die al gedraaid zijn pas je nooit meer aan, maak gewoon een nieuwe	nl
+0	о, заработало, спасибо огромное	ru
+1	من الآن فصاعداً شغّل الاختبارات بعد كل تعديل قبل ما تقول خلصت	ar
+1	Chez nous les montants passent par Decimal, pas de float, c'est valable partout	fr
+0	หลังอัปเดตแล้วล็อกอินไม่ได้เลย	th
+1	接口返回字段统一用下划线命名，后面新加的也照这个来	zh
+0	今回だけは英語で回答して、そのまま海外チームに転送するので	ja
+0	write a migration that adds an index on events.user_id	en
+0	der Docker-Build bricht jedes Mal bei Schritt 7 ab	de
+1	لا تدمج أي شي قبل ما يراجعه زميل ثاني، هذي قاعدتنا دائماً	ar
+1	أي زر أو حقل جديد لازم يكون له aria-label، هذا شرط عندنا في كل شغل قادم	ar
+0	bu seferlik test yazma, acelem var	tr
+1	يا ريت من هنا ورايح متضيفش أي مكتبة جديدة من غير ما تسألني	ar
+0	revert the last change to the header, it looks worse	en
+0	I meant port 5433, sorry, typo	en
+1	ก่อนลบไฟล์ต้องถามก่อนเสมอ จำไว้ด้วย	th
+0	फ़ॉर्म में मोबाइल नंबर हमेशा 10 अंकों का होना चाहिए	hi
+0	đơn hàng trên 500k thì luôn miễn phí ship, thêm điều kiện đó vào	vi
+0	essa função tá enorme, quebra ela em duas ou três	pt
+0	we have about 40k active users	en
+1	nie zakładaj, że mam Dockera, nie mam i nie będę instalować, dawaj mi zawsze komendy lokalne	pl
+1	Oye, los mensajes de commit en inglés. Siempre. Que luego el equipo de Dublín no entiende nada	es
+1	TODOs need a ticket number or they don't get merged	en
+1	no new dependencies without asking me first	en
+0	waarom is deze query zo traag?	nl
+0	customers want a request id header on the responses, can you add it	en
+1	这个项目只用 pnpm，别再给我 npm 命令了	zh
+1	pnpm only in this repo. if i see a package-lock.json again im going to lose it	en
+0	do we use tabs or spaces in this repo?	en
+1	treat the /legacy folder as read-only, we never modify vendored code in there	en
+0	แอปค้างทุกทีตอนอัปโหลดรูป	th
+0	did you already run the linter?	en
+0	add a dark mode toggle to settings	en
+0	у нас реліз у четвер	uk
+1	menos rollo. cuando te pregunto algo contesta en dos líneas, salvo que te pida más	es
+1	if a command is going to take more than a minute, warn me first. in general	en
+0	what does the "never" type mean in typescript	en
+0	じゃあそれでお願いします	ja
+1	сырой SQL в этом проекте запрещён, только через ORM	ru
+1	في هذا المشروع نستخدم pnpm فقط	ar
+0	why did you wrap that in a try/catch?	en
+0	po aktualizacji logowanie przez Google przestało działać	pl
+1	отвечай покороче и впредь без этих простыней	ru
+1	โปรเจกต์นี้ใช้ pnpm อย่างเดียว อย่าใช้ npm อีก	th
+0	chodziło mi o drugi plik, ten w admin/	pl
+0	ช่วยเพิ่มปุ่มดาวน์โหลดรายงานหน่อย	th
+1	no unwrap() outside tests in this crate	en
+1	humare yahan paise ka hisaab integer paise me hota hai, float kabhi nahi, yaad rakhna	hi
+0	just for this fix, commit straight to the hotfix branch	en
+1	se aggiungi un comando nella CLI aggiorni anche l'help e il README, è una regola del team	it
+1	od teraz każda nowa funkcja ma mieć testy, bez dyskusji	pl
+0	kya singleton banane ka ye sahi tareeka hai?	hi
+0	アップロードすると毎回固まるんですが	ja
+0	the client demo is thursday at 3	en
+1	we dont mock the db in integration tests here. spin up the container	en
+0	pourquoi tu as mis un await là ? ça m'intrigue	fr
+1	ici c'est poetry. arrête avec tes pip install.	fr
+0	same thing for the products page	en
+1	كل النصوص اللي يشوفها المستخدم تنحط في ملفات الترجمة، لا تكتبها داخل الكود أبداً	ar
+1	don't swallow exceptions. if you catch it you either handle it or rethrow, no empty catch blocks in this codebase	en
+1	aqui o gerenciador é o yarn, npm não entra mais, beleza?	pt
+0	con eso ya vale, no sigas	es
+0	gas lanjut	id
+0	translate the onboarding strings to german	en
+0	add pagination to the /orders endpoint	en
+0	ㅇㅇ 그렇게 진행해	ko
+0	uy, perdona, pegué el log equivocado, ignóralo	es
+0	dodaj walidację NIP w formularzu firmy	pl
+0	de release staat gepland voor maandag	nl
+0	пятница вечер, а я сижу с этим багом 🙃	ru
+0	franchement ce CSS me rend dingue	fr
+0	yang ini jangan install apa-apa dulu, jelasin aja caranya	id
+1	перш ніж щось видаляти — питай мене. це стосується всього	uk
+0	after your last change the sidebar overlaps the footer	en
+0	nickel, merci beaucoup !	fr
+0	eh salah, itu env production, aku minta yang staging	id
+1	слушай, я уже третий раз говорю — не переписывай код, о котором я не просил. никогда	ru
+1	提交信息按 feat/fix 前缀写，别再整什么“修改一下”了	zh
+0	can u make the error message on signup more friendly	en
+1	async/await, not .then chains. ok?	en
+0	โปรเจกต์นี้เราใช้ Tailwind รึเปล่า	th
+0	po co tu jest ten useEffect?	pl
+1	в main напрямую не пушим. вообще. никогда.	ru
+0	hoje não precisa abrir PR, deixa só local	pt
+0	leave the failing test alone for the moment	en
+1	改表结构必须写迁移脚本，这是团队规定	zh
+0	aquí van comillas simples o dobles? es que veo de todo	es
+1	DB 스키마 바꿀 땐 반드시 마이그레이션 파일로 해야 해요, 규칙입니다	ko
+0	في هالتعديل بس لا تلمس ملفات الـ CSS	ar
+0	nah use the other hook, useAuthSession, not this one	en
+0	install dayjs and replace moment in the date utils	en
+0	gebruiken we hier eigenlijk eslint of biome?	nl
+1	yeni component yazarken her zaman mobilden başla, bizim çalışma şeklimiz bu	tr
+1	Show me the plan first before you edit anything, from now on.	en
+1	als je iets aan de API verandert werk je ook de openapi spec bij, elke keer	nl
+0	serwer testowy stoi we Frankfurcie	pl
+0	La page reste blanche en prod mais pas en local.	fr
+0	чим цей підхід кращий за попередній?	uk
+0	bản demo này cứ dùng dữ liệu giả cũng được	vi
+0	diesmal noch nicht pushen, ich will erst drüberschauen	de
+1	guys on my team hate ternaries nested more than once. don't write them	en
+1	when writing delete logic use soft deletes, we don't hard delete rows in this codebase	en
+0	diğer dosyayı kastetmiştim, routes olan	tr
+1	moi pas bien anglais, toujours tu expliques en français mais le code reste en anglais	fr
+0	admins can always see deleted posts, regular users never	en
+1	pytest not unittest, across the board	en
+1	API anahtarlarını koda gömme, her zaman env'den oku	tr
+0	khách hẹn demo chiều thứ năm	vi
+0	我说的是另一个接口，getOrderDetail 那个	zh
+1	คอมเมนต์ในโค้ดเขียนเป็นภาษาอังกฤษตลอดนะครับ	th
+1	bij ons gaat alle configuratie via environment variabelen, niks hardcoded, nergens	nl
+0	secondo te ha senso usare sempre le transazioni per queste cose?	it
+0	这个组件太长了，拆一下	zh
+1	số điện thoại và CCCD thì luôn che bớt khi ghi log, nhớ giúp mình	vi
+0	maksudku file controller, bukan model	id
+1	i like when you explain the tradeoff in one line before picking. keep doing that	en
+1	We favour composition over inheritance in this project; kindly keep to that.	en
+0	после твоих изменений перестали уходить письма	ru
+1	احنا بنكتب رسايل الكوميت بصيغة conventional commits، التزم بده	ar
+0	morning! how's it going	en
+1	voortaan eerst de tests draaien voor je zegt dat het klaar is	nl
+0	look into why memory keeps climbing in the worker	en
+0	회원 목록에 정렬 기능 추가해줘	ko
+1	API key कभी भी कोड में मत डालना, ये हमारा नियम है	hi
+0	このプロジェクトってタブとスペースどっちでしたっけ？	ja
+0	왜 여기서 메모이제이션을 했어?	ko
+0	วันนี้ร้อนมาก อยากกลับบ้านแล้ว	th
+1	Bitte ab sofort pnpm, npm hat hier nix mehr verloren	de
+0	знову 502 від nginx, вже втретє за ранок	uk
+1	wij rebasen hier, geen merge commits. onthoud dat even	nl
+0	التطبيق يتعطل كل ما أرفع صورة	ar
+0	इसे वापस पहले जैसा कर दो	hi
+0	nutzen wir hier eigentlich Jest oder Vitest?	de
+0	nút Lưu không bao giờ được bị mờ khi đã nhập đủ thông tin	vi
+1	Going forward, small PRs please, under ~400 lines where you can manage it.	en
+0	cria um endpoint pra listar os clientes inativos há mais de 90 dias	pt
+0	yes do it	en
+0	o app fecha sozinho toda vez que tiro foto	pt
+0	Der Löschen-Button darf für Gäste nie sichtbar sein.	de
+0	maak een scriptje dat oude logbestanden opruimt	nl
+1	cevaplar kısa olsun lütfen, hep böyle	tr
+0	とりあえずコミットはまだしないで	ja
+0	yok onu değil, geri al	tr
+0	kannst du mir erklären was dieser Decorator macht	de
+1	у CI та локально тільки npm ci, npm install не використовуємо, домовились?	uk
+0	mast yaar, chal gaya	hi
+0	يعطيك العافية، ضبطت	ar
+1	en este proyecto usamos pnpm, no me vuelvas a tirar un npm install porfa	es
+1	前端请求一律走封装好的 request.js，别自己裸调 axios，以后都这样	zh
+1	snapshot tests are banned here, they rot	en
+1	mấy cái secret thì cứ bỏ vào .env, đừng bao giờ commit file đó	vi
+1	rebase, don't merge main into feature branches. standing rule	en
+0	tombol bayar gak boleh muncul kalau stok habis	id
+0	when the token expires we should always redirect to /login, not show a blank page	en
+1	w kodzie żadnych polskich nazw, wszystko po angielsku, to nasza zasada	pl
+0	hey what did you change just now?	en
+0	为什么这里要加锁？	zh
+0	削除ボタンは管理者以外には絶対表示しないでください	ja
+0	trời mưa quá, kẹt xe cả tiếng	vi
+0	is there a rule about commit message format here?	en
+0	continue	en
+0	habis update kok gambarnya gak muncul semua	id
+0	Nach drei Fehlversuchen muss das Konto immer 15 Minuten gesperrt werden.	de
+1	bên mình format bằng black, code Python nào cũng phải chạy qua nó	vi
+0	you misread me. i said the staging config not prod	en
+1	log jangan pake console, pake pino. berlaku buat semua service ya	id
+0	the designer sent new mockups this morning	en
+0	да не этот конфиг, а тот что в корне	ru
+1	Commit-Messages: Englisch, Imperativ, Ticketnummer vorne. So und nicht anders.	de
+0	it always crashes when i upload a png bigger than 5mb	en
+0	kenapa build-nya lama banget ya?	id
+1	when you write error handling, show users a friendly message and keep the trace in the logs. do this everywhere	en
+0	siempre que abro el modal se congela la página :(	es
+1	dont use yarn even though the old readme says so, bun is what we use now	en
+1	после любых правок прогоняй тесты, сам, без напоминаний	ru
+0	ý mình là file config bên client cơ	vi
+0	không phải cái đó, hoàn tác đi	vi
+1	booleans start with is/has/can in our code	en
+0	오 됐다! 고마워	ko
+1	说了多少次了，不要顺手改我没让你改的代码！	zh
+0	我们这边是 Vue2 还是 Vue3 来着？	zh
+0	genial, mil gracias!! eres un crack	es
+0	skip the docs for this one	en
+1	dự án này dùng yarn, đừng dùng npm nữa	vi
+1	always check the Makefile before inventing your own build commands	en
+1	надалі кожен фікс має йти з тестом, це обов'язково	uk
+0	aplikasinya force close terus pas buka notifikasi	id
+0	the save button should never be disabled	en
+1	no terraform vc só roda plan, apply nunca, quem aplica é a pipeline	pt
+1	keep responses in the {data, error} envelope whenever you add routes	en
+0	зачем ты всё переделал через reduce? стало нечитаемо	ru
+1	я віддаю перевагу композиції замість наслідування, врахуй і на майбутнє	uk
+0	make the tests pass	en
+1	test names read like sentences: it_rejects_expired_tokens, that kind of thing	en
+1	los endpoints nuevos llevan rate limit por defecto, acuérdate	es
+1	main branch pe seedha push kabhi nahi, samjhe	hi
+1	when you finish something tell me which files changed, just the list	en
+0	viết giúp mình script seed dữ liệu	vi
+0	laat de styling nu even zitten, eerst de logica	nl
+0	invoice numbers must be sequential with no gaps, the accountant insists	en
+1	mulai sekarang tiap ada perubahan wajib jalankan test dulu ya	id
+1	please you write the code comment only in english, our client from japan and germany read it also	en
+1	squash before merging, we like a linear history	en
+1	ログに個人情報は出さない。どの機能でも同じです	ja
+0	no dobra, to rób	pl
+0	my laptop only has 8gb of ram so thats probably why its slow	en
+1	i log li vogliamo con il correlation id, tutti, anche quelli nuovi	it
