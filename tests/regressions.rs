@@ -354,6 +354,8 @@ fn a_narrower_or_weaker_command_is_not_a_fix() {
         ("npx jest", "npx jest --config jest.smoke.config.js", false),
         ("pnpm test", "pnpm install --no-frozen-lockfile && pnpm test", false),
         ("npm test", "npm install left-pad && npm test", false),
+        ("make deploy", "make deploy ENV=production", false),
+        ("rails db:migrate", "RAILS_ENV=production rails db:migrate", false),
         ("npm run build\n# then end-to-end\nnpm run e2e", "npm run build", false),
         (
             "cd web && npm run build # prod\ncd web && npm run e2e",

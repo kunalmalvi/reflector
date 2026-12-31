@@ -213,10 +213,11 @@ const SETTINGS: &[&str] = &[
     "TZ",
 ];
 
-/// Whether a `NAME=value` may be added to a command.
+/// Whether a `NAME=value` may be added to a command. Pointing it at production is never a fix.
 fn harmless_setting(word: &str) -> bool {
-    word.split_once('=')
-        .is_some_and(|(name, value)| SETTINGS.contains(&name) && !value.is_empty())
+    word.split_once('=').is_some_and(|(name, value)| {
+        SETTINGS.contains(&name) && !value.is_empty() && !re!(r"(?i)prod|live").is_match(value)
+    })
 }
 
 /// What a command may need done before it can work.
