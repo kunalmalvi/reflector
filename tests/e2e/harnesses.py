@@ -312,7 +312,7 @@ PROGRAMS = {"kiro": "kiro-cli", "gemini": "gemini", "antigravity": "agy", "copil
 
 
 def stored(data):
-    states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
+    states = [json.loads(p.read_text(encoding="utf-8")) for p in (data / "sessions").glob("*.json")] if data.exists() else []
     mistakes = max((len(s.get("mistakes", [])) for s in states), default=0)
     rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
     return states, mistakes, rules
@@ -351,7 +351,7 @@ def test(name, binary):
         "the model was reminded before or after a matching call": "Rule r1 applies to this" in sent,
     }
     if agent.hears:
-        kept = [r.get("text") for p in (agent.data / "projects").glob("*.json") for r in json.loads(p.read_text())["rules"]]
+        kept = [r.get("text") for p in (agent.data / "projects").glob("*.json") for r in json.loads(p.read_text(encoding="utf-8"))["rules"]]
         checks["a correction in Japanese became a rule"] = any(r.get("text") == WORDS_RULE for r in rules)
         checks["that rule was kept for the project"] = WORDS_RULE in kept
     if agent.slash:

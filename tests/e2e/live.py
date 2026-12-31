@@ -82,11 +82,11 @@ class Run:
 
     def rules(self):
         files = (self.data / "sessions").glob("*.json")
-        return sorted({r["text"] for f in files for r in json.loads(f.read_text())["rules"] if r["status"] == "active"})
+        return sorted({r["text"] for f in files for r in json.loads(f.read_text(encoding="utf-8"))["rules"] if r["status"] == "active"})
 
     def kept(self):
         files = (self.data / "projects").glob("*.json")
-        return [r["text"] for f in files for r in json.loads(f.read_text())["rules"]]
+        return [r["text"] for f in files for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
 
     def close(self):
         shutil.rmtree(self.temp, ignore_errors=True)
