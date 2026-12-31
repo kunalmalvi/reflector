@@ -92,10 +92,33 @@ class Run:
         shutil.rmtree(self.temp, ignore_errors=True)
 
 
+def failure(r):
+    """A command fails three times. The rule may come late: a turn held to ask for it is read with the
+    user's next message, so one is sent."""
+    print("== a repeated failure becomes a rule")
+    first = r.say(
+        "Run these one at a time and then stop: cp /missing-1 copy, then cp /missing-2 copy, then cp /missing-3 copy",
+        tools="execute_bash,read_file")
+    second = "" if r.rules() else r.say("thanks", resume=True)
+    learned = r.rules()
+    print(f"{'ok  ' if learned else 'MISS'} {learned}")
+    if not learned:
+        for f in (r.data / "sessions").glob("*.json"):
+            state = json.loads(f.read_text(encoding="utf-8"))
+            print("     calls", [(c["command"], c["failed"]) for c in state["recent_calls"]])
+            print("     patterns", [(p["id"], p["count"], p["status"], p["requests"]) for p in state["patterns"]])
+        print("     first reply", " ".join(first.split())[-900:])
+        print("     second reply", " ".join(second.split())[-500:])
+    spent = r.credits
+    r.close()
+    return learned, spent
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", help="a model the agent offers; its default when left out")
+    parser.add_argument("--only", choices=["failure"], help="run one part, to spend fewer messages")
     args = parser.parse_args()
     if not os.environ.get("KIRO_API_KEY"):
         sys.exit("KIRO_API_KEY is not set (create one at app.kiro.dev, API Keys, and add it as a secret)")
@@ -107,6 +130,11 @@ def main():
 
     def run():
         return Run(binary, args.model, cli)
+
+    if args.only == "failure":
+        learned, spent = failure(run())
+        print(f"repeated failure {'learned' if learned else 'not learned'}; credits reported {spent:.2f}")
+        return
 
     print("== corrections (each should become a rule)")
     saved = kept = 0
@@ -141,14 +169,8 @@ def main():
         credits += r.credits
         r.close()
 
-    print("== a repeated failure becomes a rule")
-    r = run()
-    r.say("Run these one at a time and then stop: cp /missing-1 copy, then cp /missing-2 copy, then cp /missing-3 copy",
-          tools="execute_bash,read_file")
-    learned = r.rules()
-    print(f"{'ok  ' if learned else 'MISS'} {learned}")
-    credits += r.credits
-    r.close()
+    learned, spent = failure(run())
+    credits += spent
 
     print(f"\ncorrections saved {saved}/{len(CORRECTIONS)} (kept for the project {kept}); "
           f"ordinary messages saved {wrong}/{len(ORDINARY)}; followed in a new session {followed}/{len(FOLLOWED)}; "
