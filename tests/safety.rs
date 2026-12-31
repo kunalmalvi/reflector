@@ -6,7 +6,7 @@ use std::fs;
 
 use common::*;
 use reflector::engine::quoted::{says_opposite, unsaid};
-use reflector::memory::{load_memory, project_root};
+use reflector::memory::load_memory;
 use reflector::rules::{hard_to_undo, parse_rule};
 use reflector::state::RuleStatus;
 use serde_json::json;
@@ -283,7 +283,7 @@ fn many_different_failures_do_not_pile_up_and_a_dismissal_outlasts_them() {
 /// The file versions before 1.7.0 wrote for a project reached through a link.
 #[cfg(unix)]
 fn write_linked_memory(env: &Env, link: &std::path::Path, rules: &[&str], removed: &[&str]) {
-    let root = project_root(&link.to_string_lossy());
+    let root = reflector::memory::project_root(&link.to_string_lossy());
     let hash = reflector::text::sha256_hex(root.to_string_lossy().as_bytes());
     let rules: Vec<_> = rules
         .iter()
