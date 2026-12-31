@@ -11,7 +11,7 @@ use crate::state::{Config, MistakeType, Mode, PatternStatus, RuleStatus, Source,
 use crate::text::{overlap, tokenize, truncate};
 
 /// More rules than this from one message are not one person's instructions.
-const PER_TURN: usize = 2;
+const PER_TURN: usize = 5;
 /// Less than this says nothing about what was asked. A Chinese or Japanese character counts twice.
 const SHORTEST_QUOTE: usize = 4;
 
@@ -207,16 +207,23 @@ pub fn save_quoted(
     if cfg.mode == Mode::Off || !cfg.smart || !cfg.tracks(MistakeType::Recall) || state.last_prompt.turn != turn {
         return None;
     }
-    let mostly = heard(&quoted.said, &state.last_prompt.text);
+    // A long message may hold pasted text, so nothing is saved from it: the user is shown the rule
+    // and how to save it.
     if !state.last_prompt.typed {
-        return match mostly.filter(|_| state.last_prompt.pasted) {
-            Some(_) => {
-                refused("your message looks pasted (over 300 characters or 3 lines, or wrapped or fenced); /reflector add saves it")
-            }
-            None => None,
-        };
+        if !state.last_prompt.pasted {
+            return None;
+        }
+        let checked = validate_rule(&quoted.text, &[], None);
+        let parsed = checked.parsed.filter(|_| checked.errors.is_empty())?;
+        return Some(Heard {
+            id: None,
+            note: format!(
+                "your message is long, so no rule was saved from it. To save this one: /reflector add \"{}\"",
+                parsed.text
+            ),
+        });
     }
-    let mostly = mostly?;
+    let mostly = heard(&quoted.said, &state.last_prompt.text)?;
     let Some(parsed) = parse_rule(&quoted.text) else {
         let errors = validate_rule(&quoted.text, &[], None).errors;
         return refused(errors.first().map_or("", String::as_str));
@@ -262,7 +269,7 @@ pub fn save_quoted(
         return refused("you removed this rule before; /reflector add brings it back");
     }
     if mine.len() >= PER_TURN {
-        return refused("only two rules are saved from one message; /reflector add saves another");
+        return refused("only five rules are saved from one message; /reflector add saves another");
     }
 
     if let Some(old) = replaced(state, quoted, &parsed) {

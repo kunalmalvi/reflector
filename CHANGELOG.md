@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.0
+
+Corrections and failures that some harnesses lost are now caught. Every harness test sends a correction the phrase lists cannot read and checks that it becomes a rule.
+
+### Fixed
+
+- Kilo Code and OpenCode: a message sent with `run` arrives in quotation marks, so no correction in it was saved.
+- Copilot: in a resumed session, rules in the agent's reply could be missed because the transcript still ended with the turn before.
+- Kiro: failed commands, reads and edits were missed, and a reply that reached the session log late or answered a held turn was never read.
+- A rule the model wrote while your message held pasted text could be kept for the project after a later instruction of yours.
+
+### Changed
+
+- Up to 5 rules can be saved from one message, up from 2.
+- A correction in a long message now shows the rule and the `/reflector add` command that saves it.
+- Kiro CLI (engine V3) is now tested with the real tool.
+
 ## 1.4.0
 
 ### Added

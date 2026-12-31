@@ -1,14 +1,16 @@
 """A scripted model server for end-to-end tests, speaking the four protocols agent CLIs use.
 
-Anthropic Messages, OpenAI Responses, OpenAI Chat Completions and Gemini `generateContent`. The
-script sees the whole conversation as text plus the number of tool results since the newest user
+Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, Gemini `generateContent` and the
+service Kiro CLI calls. The script sees the whole conversation as text plus the number of tool results since the newest user
 prompt, and answers with text, a shell command, or both.
 """
 
 import json
+import struct
 import subprocess
 import sys
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHELL_TOOLS = ("Bash", "PowerShell", "bash", "powershell", "shell", "exec_command", "shell_command",
@@ -114,6 +116,22 @@ class Conversation:
                     self.turns.append(("result", list(texts(part))))
                 elif "text" in part:
                     self.turns.append(("user" if content.get("role") == "user" else "assistant", [part["text"]]))
+
+    def _kiro(self, body):
+        state = body.get("conversationState") or {}
+        for message in [*state.get("history", []), state.get("currentMessage") or {}]:
+            user, reply = message.get("userInputMessage"), message.get("assistantResponseMessage")
+            if user:
+                context = user.get("userInputMessageContext") or {}
+                for result in context.get("toolResults") or []:
+                    self.turns.append(("result", list(texts(result.get("content")))))
+                if user.get("content"):
+                    self.turns.append(("user", [user["content"]]))
+                for tool in context.get("tools") or []:
+                    spec = tool.get("toolSpecification") or {}
+                    self.tools.append((spec.get("name"), (spec.get("inputSchema") or {}).get("json")))
+            elif reply:
+                self.turns.append(("assistant", [reply.get("content") or ""]))
 
     @property
     def text(self):
@@ -262,6 +280,33 @@ def gemini_reply(text, call, body, number):
             "modelVersion": "fake", "responseId": f"r{number}"}
 
 
+# ------------------------------------------------------------------ Kiro
+
+KIRO_MODEL = {"modelId": "fake-model", "modelName": "Fake"}
+
+
+def event_frame(kind, payload):
+    """One message of an AWS event stream."""
+    headers = b""
+    for name, value in ((":message-type", "event"), (":event-type", kind), (":content-type", "application/json")):
+        headers += bytes([len(name)]) + name.encode() + b"\x07" + struct.pack(">H", len(value)) + value.encode()
+    body = json.dumps(payload).encode()
+    prelude = struct.pack(">II", 16 + len(headers) + len(body), len(headers))
+    message = prelude + struct.pack(">I", zlib.crc32(prelude)) + headers + body
+    return message + struct.pack(">I", zlib.crc32(message))
+
+
+def kiro_stream(text, call, number):
+    out = b""
+    if text is not None:
+        out += event_frame("assistantResponseEvent", {"content": text})
+    if call:
+        use = {"toolUseId": f"tooluse_{number}", "name": call[0]}
+        out += event_frame("toolUseEvent", {**use, "input": json.dumps(call[1]), "stop": False})
+        out += event_frame("toolUseEvent", {**use, "stop": True})
+    return out + event_frame("metadataEvent", {"stopReason": "TOOL_USE" if call else "END_TURN"})
+
+
 def serve(decide):
     """Starts the server. `decide(conversation)` returns (text or None, command or None).
 
@@ -290,6 +335,30 @@ def serve(decide):
             self.send_response(200)
             self.end_headers()
 
+        def send_bytes(self, data, kind):
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def kiro(self, target, body):
+            if target == "ListAvailableModels":
+                return self.send_json({"models": [KIRO_MODEL], "defaultModel": KIRO_MODEL})
+            if target != "GenerateAssistantResponse":
+                return self.send_json({})
+            conversation = Conversation("kiro", body, self.path)
+            number = len(seen) + 1
+            if conversation.tools:
+                seen.append(conversation)
+                text, command = decide(conversation)
+            else:  # the request for a session title
+                text, command = "ok", None
+            call = command if isinstance(command, tuple) else None
+            if call is None and command is not None:
+                call = shell_call(conversation.tools, command)
+            self.send_bytes(kiro_stream(text, call, number), "application/vnd.amazon.eventstream")
+
         def do_POST(self):
             raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             encoding = self.headers.get("Content-Encoding")
@@ -299,6 +368,9 @@ def serve(decide):
                 import gzip
                 raw = gzip.decompress(raw)
             body = json.loads(raw or b"{}")
+            target = self.headers.get("X-Amz-Target", "")
+            if target.startswith("Kiro"):
+                return self.kiro(target.rsplit(".", 1)[-1], body)
             protocol = protocol_of(self.path)
             if protocol == "count":
                 return self.send_json({"input_tokens": 1, "totalTokens": 1})

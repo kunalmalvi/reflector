@@ -259,6 +259,9 @@ record!(
         // Written from words the user typed, which were most of that message, in a turn where
         // nothing had failed: kept for the project like a typed instruction.
         user_words: bool,
+        // Written while the message held more than the user's own typing: nothing they type later
+        // makes it their instruction.
+        after_paste: bool,
     }
 );
 

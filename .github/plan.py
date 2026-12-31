@@ -71,7 +71,11 @@ RELEASE = {
 }
 HERMES = ("curl -fsSL https://hermesagent.com/install.sh | bash -s -- --skip-setup --no-gateway-service "
           "--skip-browser --skip-computer-use --branch v1.1.2")
+# macOS gets an application bundle, so its program is linked onto the PATH.
+KIRO = ("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0 --no-modify-path --force"
+        ' && { command -v kiro-cli || ln -s "/Applications/Kiro CLI.app/Contents/MacOS/kiro-cli" "$BIN/kiro-cli"; }')
 SCRIPT = {
+    "kiro": {system: KIRO for system in ("linux", "macos")},
     "grok": {system: "curl -fsSL https://x.ai/cli/install.sh | bash" for system in ("linux", "macos")},
     "hermes": {system: HERMES for system in ("linux", "macos")},
 }

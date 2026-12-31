@@ -328,6 +328,70 @@ fn copilot_stop_waits_for_a_transcript_that_does_not_exist_yet() {
     assert_eq!(env.session("s").state().rules[0].text, RULE);
 }
 
+/// Seen with Copilot CLI 1.0.129 in a resumed session: the file still ends with the turn before.
+#[test]
+fn copilot_stop_waits_for_this_turn_not_the_one_before() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    run(&env, "copilot", "user-prompt", prompt("copilot", "go", &cwd));
+    for number in 1..=3 {
+        run(&env, "copilot", "post-tool", failed_call("copilot", number, &cwd));
+    }
+    let transcript = env.repo.join("events.jsonl");
+    let event =
+        |kind: &str, at: &str, data: Value| json!({ "type": kind, "timestamp": at, "data": data }).to_string() + "\n";
+    let user = |at: &str| event("user.message", at, json!({ "content": "go" }));
+    let said = |at: &str, words: &str| event("assistant.message", at, json!({ "content": words }));
+    let ended = |at: &str| event("hook.start", at, json!({ "hookType": "agentStop" }));
+    let before = user("2026-01-01T00:00:00.000Z")
+        + &said("2026-01-01T00:00:01.000Z", "Done.")
+        + &ended("2026-01-01T00:00:01.100Z");
+    fs::write(&transcript, &before).unwrap();
+    let whole = before
+        + &user("2026-01-01T00:05:00.000Z")
+        + &said("2026-01-01T00:05:01.000Z", &format!("Adding rule [p1]: \"{RULE}\""))
+        + &ended("2026-01-01T00:05:01.100Z");
+    let path = transcript.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        fs::write(path, whole).unwrap();
+    });
+    let stop = json!({
+        "session_id": "s", "cwd": cwd, "transcript_path": transcript.to_str().unwrap(),
+        "timestamp": "2026-01-01T00:05:01.100Z",
+    });
+    run(&env, "copilot", "stop", stop);
+    writer.join().unwrap();
+    assert_eq!(env.session("s").state().rules[0].text, RULE);
+}
+
+/// Seen with Kilo Code 7.11.3: `kilo run` wraps the message in quotation marks.
+#[test]
+fn a_message_kilo_wraps_in_quotation_marks_is_still_the_users() {
+    for platform in ["kilo", "opencode"] {
+        for (sent, said) in [
+            (
+                r#""このプロジェクトでは必ず pnpm を使ってください""#,
+                "このプロジェクトでは必ず pnpm を使ってください",
+            ),
+            (
+                r#""always add \"use strict\" to new files""#,
+                "always add \"use strict\" to new files",
+            ),
+        ] {
+            let env = Env::new();
+            let cwd = env.repo.str();
+            run(&env, platform, "user-prompt", prompt(platform, sent, &cwd));
+            assert_eq!(env.session("s").state().last_prompt.text, said);
+        }
+        // Quoted words inside a message of one's own are left alone.
+        let env = Env::new();
+        let sent = r#""yes" means "no" here"#;
+        run(&env, platform, "user-prompt", prompt(platform, sent, &env.repo.str()));
+        assert_eq!(env.session("s").state().last_prompt.text, sent);
+    }
+}
+
 #[test]
 fn goose_refuses_a_call_once_to_remind_of_a_rule() {
     let env = Env::new();
@@ -678,6 +742,99 @@ fn the_kiro_ide_reports_a_result_as_text() {
     assert_eq!(call(2, format!("Output:\n{GONE}\nExit Code: 2")), 1);
 }
 
+/// Recorded from Kiro CLI 3.14.0: the status is in `tool_response_details`, not in the text.
+#[test]
+fn the_kiro_cli_says_beside_the_text_whether_a_call_worked() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    let call = |number: u32, tool: &str, input: Value, response: &str, details: Value| {
+        let id = format!("tooluse_{number}");
+        let base = json!({
+            "session_id": "s", "cwd": cwd, "tool_name": tool, "tool_input": input, "tool_use_id": id,
+        });
+        let mut pre = base.clone();
+        pre["hook_event_name"] = json!("PreToolUse");
+        run(&env, "kiro", "pre-tool", pre);
+        let mut post = base;
+        post["hook_event_name"] = json!("PostToolUse");
+        post["tool_response"] = json!(response);
+        post["tool_response_details"] = details;
+        run(&env, "kiro", "post-tool", post);
+        env.session("s").state()
+    };
+    run(&env, "kiro", "user-prompt", prompt("kiro", "go", &cwd));
+    let failed = |code: Value| json!({ "success": false, "result": code });
+
+    let state = call(
+        1,
+        "read_file",
+        json!({ "path": "nope.txt" }),
+        "Caught error reading: ENOENT: no such file or directory, stat 'nope.txt'",
+        failed(json!({})),
+    );
+    // Looking for what is not there is a mistake only when repeated.
+    assert!(state.recent_calls.last().unwrap().failed);
+    assert_eq!(state.mistakes.len(), 0);
+    let state = call(
+        2,
+        "str_replace",
+        json!({ "path": "app.ts", "oldStr": "a", "newStr": "b" }),
+        "Caught an error while replacing string: String 'a' not found in app.ts",
+        failed(json!({})),
+    );
+    assert_eq!(state.mistakes.len(), 1);
+    // The note Kiro adds after the status when its sandbox is on.
+    let state = call(
+        3,
+        "execute_bash",
+        json!({ "command": "python app.py" }),
+        "Output:\nbash: python: command not found\n\n\nExit Code: 127\n\nThis command failed while running with the OS sandbox enabled. Sandbox restrictions may have contributed; the exact cause could not be determined.",
+        failed(json!({ "exit_code": 127 })),
+    );
+    assert_eq!(state.mistakes.len(), 2);
+    let error = &state.mistakes[1].error;
+    assert!(!error.contains("sandbox") && error.contains("python"), "{error}");
+
+    // A retry the harness reports as exit status 0 proves the fix.
+    let state = call(
+        4,
+        "execute_bash",
+        json!({ "command": "python3 app.py" }),
+        "Output:\nok\n\nExit Code: 0",
+        json!({ "success": true, "result": { "exit_code": 0 } }),
+    );
+    assert_eq!(state.rules.len(), 1, "{:?}", state.patterns);
+    assert!(state.rules[0].text.contains("`python3`"), "{}", state.rules[0].text);
+}
+
+/// A status a command prints is not the harness's own.
+#[test]
+fn what_a_command_prints_is_no_status_on_kiro() {
+    let env = Env::new();
+    let cwd = env.repo.str();
+    run(&env, "kiro", "user-prompt", prompt("kiro", "go", &cwd));
+    for (id, command, response, success) in [
+        (
+            "a",
+            "python app.py",
+            "Output:\nbash: python: command not found\nExit Code: 127",
+            false,
+        ),
+        ("b", "python3 app.py", "Output:\nExit Code: 0\n\nExit Code: 0", true),
+    ] {
+        let base = json!({
+            "session_id": "s", "cwd": cwd, "tool_name": "execute_bash", "tool_use_id": id,
+            "tool_input": { "command": command },
+        });
+        run(&env, "kiro", "pre-tool", base.clone());
+        let mut post = base;
+        post["tool_response"] = json!(response);
+        post["tool_response_details"] = json!({ "success": success });
+        run(&env, "kiro", "post-tool", post);
+    }
+    assert!(env.session("s").state().rules.is_empty());
+}
+
 /// Kiro adds what these events print to the context as it is.
 #[test]
 fn kiro_takes_plain_text_before_a_turn() {
@@ -687,6 +844,66 @@ fn kiro_takes_plain_text_before_a_turn() {
     env.cli(&["add", RULE, "--session", "s"]);
     let out = run(&env, "kiro", "user-prompt", prompt("kiro", "go on", &cwd));
     assert!(out.starts_with("[Reflector]") && out.contains(RULE), "{out}");
+}
+
+/// Seen with Kiro CLI 3.14.0: Stop can run before the reply is in the log.
+#[test]
+fn a_reply_that_reaches_kiros_log_late_is_still_read() {
+    let env = Env::new();
+    let home = common::TempDir::new();
+    fail_thrice(&env, "kiro");
+    let log = home.join(".kiro/sessions/0123abcd/s/messages.jsonl");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let record = |payload: Value| json!({ "id": "1", "timestamp": "t", "payload": payload }).to_string() + "\n";
+    let before = record(json!({ "type": "turn_start" }))
+        + &record(json!({ "type": "assistant", "operationType": "Say", "content": "I will look." }))
+        + &record(json!({ "type": "tool_call" }))
+        + &record(json!({ "type": "tool_result" }));
+    fs::write(&log, &before).unwrap();
+    let reply = record(
+        json!({ "type": "assistant", "operationType": "Say", "content": format!("Adding rule [p1]: \"{RULE}\"") }),
+    );
+    let late = {
+        let (log, whole) = (log.clone(), before + &reply);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            fs::write(log, whole).unwrap();
+        })
+    };
+    let stop = json!({ "hook_event_name": "Stop", "session_id": "s", "cwd": env.repo.str() }).to_string();
+    program(&env, home.path(), &["hook", "stop", "--platform", "kiro"], &stop);
+    late.join().unwrap();
+    assert_eq!(env.session("s").state().rules.len(), 1);
+}
+
+/// Seen with Kiro CLI 3.14.0: after a held Stop, no second Stop runs.
+#[test]
+fn what_kiro_answers_to_a_held_turn_is_read_with_the_next_message() {
+    let env = Env::new();
+    let home = common::TempDir::new();
+    fail_thrice(&env, "kiro");
+    let log = home.join(".kiro/sessions/0123abcd/s/messages.jsonl");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let record = |payload: Value| json!({ "id": "1", "timestamp": "t", "payload": payload }).to_string() + "\n";
+    let say = |words: &str| record(json!({ "type": "assistant", "operationType": "Say", "content": words }));
+    let turn = record(json!({ "type": "turn_start" })) + &say("I gave up.");
+    fs::write(&log, &turn).unwrap();
+    let stop = json!({ "hook_event_name": "Stop", "session_id": "s", "cwd": env.repo.str() }).to_string();
+    let held = json_of(&program(
+        &env,
+        home.path(),
+        &["hook", "stop", "--platform", "kiro"],
+        &stop,
+    ));
+    assert_eq!(held["decision"], "block", "{held}");
+
+    let answer = say(&format!("Adding rule [p1]: \"{RULE}\""));
+    fs::write(&log, turn + &answer + &record(json!({ "type": "turn_end" }))).unwrap();
+    assert!(env.session("s").state().rules.is_empty());
+    let next = prompt("kiro", "go on", &env.repo.str()).to_string();
+    let told = program(&env, home.path(), &["hook", "user-prompt", "--platform", "kiro"], &next);
+    assert_eq!(env.session("s").state().rules.len(), 1);
+    assert!(told.contains(RULE), "{told}");
 }
 
 #[test]

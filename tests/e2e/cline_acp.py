@@ -22,6 +22,8 @@ def newest_session():
 
 
 def main():
+    # A Windows console encoding cannot print every language.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     split = sys.argv.index("--")
     cli, prompt = sys.argv[1:split], sys.argv[split + 1]
     session = newest_session()

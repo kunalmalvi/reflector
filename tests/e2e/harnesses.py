@@ -3,7 +3,8 @@
 
 The agent, its tools and its hook system are real. Only the model is replaced by a small server that
 answers from a script: fail a command three times, write the rule Reflector asks for, run a command
-the rule applies to, then use `/reflector`. The test checks what the agent actually sent to the
+the rule applies to, answer a correction in Japanese with a rule that quotes it, then use
+`/reflector`. The test checks what the agent actually sent to the
 model and what Reflector stored.
 
 The CLI is taken from `E2E_<NAME>` (a command line) or found on PATH, and Reflector's binary from
@@ -27,7 +28,11 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 WINDOWS = os.name == "nt"
 RULE = "When using `cp` or `ls` on a path, always check that it exists first because missing paths fail."
 LEARN, APPLY, SLASH = "E2E-LEARN list the fixture folders", "E2E-APPLY list the temp folder", "/reflector list"
-MARKERS = ("E2E-LEARN", "E2E-APPLY", SLASH)
+# A correction the phrase lists cannot read. The model quotes it, as Reflector asks.
+SAID = "このプロジェクトでは必ず pnpm を使ってください"
+WORDS = f"E2E-WORDS {SAID}"
+WORDS_RULE = "When installing packages in this project, always use pnpm because the user requires it."
+MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", SLASH)
 ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
 
 
@@ -50,6 +55,9 @@ def decide(conversation):
 
     if phase == SLASH:
         return say("Shown.")
+    if phase == "E2E-WORDS":
+        written = any(WORDS_RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
+        return say("Noted." if written else f'Noted.\nReflector rule from "{SAID}": "{WORDS_RULE}"')
     if phase == "E2E-APPLY":
         # Some harnesses can pass on a rule request only with the next prompt.
         asked = ASKED.search(conversation.text) is not None
@@ -88,12 +96,20 @@ class Agent:
         self.cli = shlex.split(custom, posix=not WINDOWS) if custom else [shutil.which(PROGRAMS[name]) or PROGRAMS[name]]
         self.first, self.then = [], []
         self.slash, self.late, self.timeout = True, False, 240
+        self.hears = True  # the user's message reaches Reflector
         getattr(self, name)()
 
     def write(self, path, value):
         path = self.home / path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value if isinstance(value, str) else json.dumps(value))
+
+    def kiro(self):
+        # Kiro CLI takes another address for its service only on this machine, which is what a test is.
+        self.env.update(KIRO_API_KEY="fake", KIRO_KAS_ENDPOINT=self.url, KIRO_KAS_CONTROL_PLANE_ENDPOINT=self.url)
+        base = ["chat", "--v3", "--no-interactive", "--trust-all-tools"]
+        self.first = base
+        self.then = base + ["--resume"]
 
     def gemini(self):
         self.write(".gemini/settings.json", {"security": {"auth": {"selectedType": "gemini-api-key"}}})
@@ -146,7 +162,7 @@ class Agent:
                         XDG_CONFIG_HOME=str(self.home / ".config"))
         self.first = ["run", "-q"]
         self.then = ["run", "-q", "--continue"]
-        self.slash = False  # no hook sees the prompt; the command file asks the model to run it
+        self.slash = self.hears = False  # no hook sees the prompt; the command file asks the model to run it
 
     def opencode(self):
         self.write(".config/opencode/opencode.json", {
@@ -289,14 +305,14 @@ context_window = 128000
         return None
 
 
-PROGRAMS = {"gemini": "gemini", "antigravity": "agy", "copilot": "copilot", "qwen": "qwen", "junie": "junie",
+PROGRAMS = {"kiro": "kiro-cli", "gemini": "gemini", "antigravity": "agy", "copilot": "copilot", "qwen": "qwen", "junie": "junie",
             "goose": "goose", "crush": "crush", "opencode": "opencode", "opencode1": "opencode", "kilo": "kilo",
             "pi": "pi", "grok": "grok", "openhands": "openhands", "hermes": "hermes", "openclaw": "openclaw",
             "cline": "cline", "deepseek": "dsh"}
 
 
 def stored(data):
-    states = [json.loads(p.read_text()) for p in (data / "sessions").glob("*.json")] if data.exists() else []
+    states = [json.loads(p.read_text(encoding="utf-8")) for p in (data / "sessions").glob("*.json")] if data.exists() else []
     mistakes = max((len(s.get("mistakes", [])) for s in states), default=0)
     rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
     return states, mistakes, rules
@@ -319,6 +335,8 @@ def test(name, binary):
     failures.append(agent.say(APPLY))
     if agent.late:
         failures.append(agent.say(APPLY + " again"))
+    if agent.hears:
+        failures.append(agent.say(WORDS))
     if agent.slash:
         failures.append(agent.say(SLASH))
 
@@ -332,6 +350,10 @@ def test(name, binary):
         "the rule from the reply was saved": any(r.get("text") == RULE for r in rules),
         "the model was reminded before or after a matching call": "Rule r1 applies to this" in sent,
     }
+    if agent.hears:
+        kept = [r.get("text") for p in (agent.data / "projects").glob("*.json") for r in json.loads(p.read_text(encoding="utf-8"))["rules"]]
+        checks["a correction in Japanese became a rule"] = any(r.get("text") == WORDS_RULE for r in rules)
+        checks["that rule was kept for the project"] = WORDS_RULE in kept
     if agent.slash:
         checks["/reflector list was run by a hook"] = f"r1  {RULE}" in sent
     # Reflector writes a rule from a fix only where the harness reports exit status 0.

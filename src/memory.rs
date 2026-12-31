@@ -294,6 +294,9 @@ fn instructed(state: &State, rule: &Rule) -> bool {
 
 /// Whether the user's own typed instruction, noticed as one, asks for what this rule says.
 fn noticed(state: &State, rule: &Rule) -> bool {
+    if rule.after_paste {
+        return false;
+    }
     rule.pattern_id
         .as_deref()
         .and_then(|id| state.patterns.iter().find(|p| p.id == id && p.instructed))

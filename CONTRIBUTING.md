@@ -4,7 +4,7 @@ Thank you for helping. Small fixes and large features are both welcome.
 
 ## Ways to help
 
-- **Try a beta harness** (Cursor, Devin, Kiro, Augment, Amp, Factory Droid) and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml). Nobody has been able to run these yet.
+- **Try a beta harness** (Cursor, Devin, Augment, Amp, Factory Droid, and the Kiro IDE) and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml). Nobody has been able to run these yet.
 - **Report a bug** with the [bug template](https://github.com/kunalmalvi/reflector/issues/new?template=bug_report.yml). The output of `/reflector report` or `reflector doctor` helps a lot. Check it for anything private first.
 - **Improve detection.** A correction that Reflector missed, or a normal message it mistook for one, is a great test case.
 - **Improve the docs.**
@@ -57,6 +57,8 @@ To run one harness end to end (with its CLI installed):
 cargo build --release
 E2E_REFLECTOR=target/release/reflector python3 tests/e2e/harnesses.py <name>
 ```
+
+To measure it with a real model (18 messages, which cost credits), install Kiro CLI, set `KIRO_API_KEY` and run `python3 tests/e2e/live.py`.
 
 ## Continuous integration
 

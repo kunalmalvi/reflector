@@ -543,6 +543,7 @@ fn ran(hook: &Hook) -> Ran {
     let set = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
     let unfinished = set(tool_input, "run_in_background")
         || set(tool_input, "is_background")
+        || set(tool_input, "start_in_background")
         || set(tool_input, "background")
         || set(hook.input, "is_interrupt")
         || set(response, "interrupted")
@@ -1156,7 +1157,7 @@ fn on_stop(
     if !reply.quoted.is_empty() {
         let removed = load_memory(hook.store, home_of(hook, state)).removed;
         let mut refusals = 0;
-        for quoted in reply.quoted.iter().take(4) {
+        for quoted in reply.quoted.iter().take(8) {
             if let Some(heard) = save_quoted(state, quoted, &removed, &from_words, &cfg) {
                 // One reason is enough; a reply can hold any number of bad lines.
                 refusals += usize::from(heard.id.is_none());
