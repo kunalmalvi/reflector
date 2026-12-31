@@ -58,6 +58,8 @@ cargo build --release
 E2E_REFLECTOR=target/release/reflector python3 tests/e2e/harnesses.py <name>
 ```
 
+To measure it with a real model (18 messages, which cost credits), install Kiro CLI, set `KIRO_API_KEY` and run `python3 tests/e2e/live.py`.
+
 ## Continuous integration
 
 Pull requests run on Linux, Windows and macOS. A change to documentation alone runs nothing.
