@@ -19,13 +19,13 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start"><b>Quick start</b></a> &nbsp;·&nbsp;
-  <a href="#what-it-does"><b>What it does</b></a> &nbsp;·&nbsp;
-  <a href="#supported-harnesses"><b>Tools</b></a> &nbsp;·&nbsp;
-  <a href="#performance"><b>Performance</b></a> &nbsp;·&nbsp;
-  <a href="#privacy-and-security"><b>Privacy</b></a> &nbsp;·&nbsp;
-  <a href="#know-the-limits"><b>Limits</b></a> &nbsp;·&nbsp;
-  <a href="#faq"><b>FAQ</b></a>
+  <a href="#-quick-start"><b>🚀 Quick start</b></a> &nbsp;·&nbsp;
+  <a href="#-what-it-does"><b>✨ What it does</b></a> &nbsp;·&nbsp;
+  <a href="#-supported-harnesses"><b>🤝 Tools</b></a> &nbsp;·&nbsp;
+  <a href="#-performance"><b>⚡ Performance</b></a> &nbsp;·&nbsp;
+  <a href="#-privacy-and-security"><b>🔒 Privacy</b></a> &nbsp;·&nbsp;
+  <a href="#-know-the-limits"><b>📏 Limits</b></a> &nbsp;·&nbsp;
+  <a href="#-faq"><b>❓ FAQ</b></a>
 </p>
 
 <p align="center">
@@ -44,11 +44,11 @@
 
 ---
 
-## Why it matters
+## 🤔 Why it matters
 
 Coding agents repeat themselves. One runs the tests from the wrong directory, works out the fix, and twenty minutes later runs them from the wrong directory again. You correct it, and the correction is gone after the next context compaction.
 
-| When this happens | Without Reflector | With Reflector |
+| When this happens | 😵 Without Reflector | 🎯 With Reflector |
 |---|---|---|
 | The agent works out a fix | It works it out again next week | A rule: after one failure for a wrong folder or a missing program, after two or three otherwise |
 | You correct it | Gone after compaction or a new chat, unless you write it down | A rule that is loaded again |
@@ -65,46 +65,46 @@ When <situation>, always|never <action> because <reason>.
 
 Reflector runs inside your AI coding tool (the *harness*) through hooks. It is not a separate app. It has no model of its own and needs no API key: when wording is needed, the harness's own model writes the rule.
 
-## What it does
+## ✨ What it does
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3><a href="#learns-a-fix-after-one-failure">Learns from proven fixes</a></h3>
+      <h3><a href="#-learns-a-fix-after-one-failure">🎯 Learns from proven fixes</a></h3>
       One failure is enough for a wrong folder or a missing program, once your tool confirms the retry.
     </td>
     <td width="50%" valign="top">
-      <h3><a href="#corrections-in-any-language">Corrections in any language</a></h3>
+      <h3><a href="#-corrections-in-any-language">🌍 Corrections in any language</a></h3>
       Your model quotes you. Reflector checks the words are yours.
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <h3><a href="#teach-one-agent-and-the-others-know-it">One memory for every tool</a></h3>
+      <h3><a href="#-teach-one-agent-and-the-others-know-it">🧠 One memory for every tool</a></h3>
       Teach Claude Code, and Codex or Copilot knows it next time.
     </td>
     <td valign="top">
-      <h3><a href="#how-it-learns">Reminds at the right moment</a></h3>
+      <h3><a href="#-how-it-learns">⏰ Reminds at the right moment</a></h3>
       The rule returns with the matching command, tool or file.
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <h3><a href="#learns-a-fix-after-one-failure">Stops blind retries</a></h3>
+      <h3><a href="#-learns-a-fix-after-one-failure">🛑 Stops blind retries</a></h3>
       Warns before a failed call runs again, where your tool allows it, and can block it.
     </td>
     <td valign="top">
-      <h3><a href="#does-the-rule-work">Checks its own rules</a></h3>
+      <h3><a href="#-does-the-rule-work">📊 Checks its own rules</a></h3>
       Measures whether each rule stopped its mistake.
     </td>
   </tr>
   <tr>
     <td valign="top">
-      <h3><a href="#project-memory">Careful what it remembers</a></h3>
+      <h3><a href="#-project-memory">🧐 Careful what it remembers</a></h3>
       By default, a failing tool's output cannot put a rule into project memory.
     </td>
     <td valign="top">
-      <h3><a href="#privacy-and-security">Private</a></h3>
+      <h3><a href="#-privacy-and-security">🔒 Private</a></h3>
       No network and no telemetry. Secrets are redacted before anything is stored.
     </td>
   </tr>
@@ -112,7 +112,7 @@ Reflector runs inside your AI coding tool (the *harness*) through hooks. It is n
 
 Also: it groups the same error when paths, line numbers or ids differ, warns about stale edits and runs of failures, hands rules to subagents, and never blocks your agent if something inside it goes wrong.
 
-## Quick start
+## 🚀 Quick start
 
 **1. Install** it in your tool.
 
@@ -145,7 +145,7 @@ On Windows use `reflector\dist\reflector.exe`.
 **3. Work as usual.** Correct the agent when it is wrong. `/reflector list` shows what it has learned.
 
 <details>
-<summary><b>Systems, processors and how to remove it</b></summary>
+<summary><b>📦 Systems, processors and how to remove it</b></summary>
 
 There is nothing to compile: the repository ships ready-made programs.
 
@@ -159,9 +159,9 @@ To remove it: `~/.reflector/bin/reflector uninstall <harness>` (on Windows, `%US
 
 </details>
 
-## See it in action
+## 🎬 See it in action
 
-### Learns a fix after one failure
+### 🎯 Learns a fix after one failure
 
 The agent's test run fails, and it finds that it has to run from `backend`:
 
@@ -186,7 +186,7 @@ The rule goes into the agent's context. If the agent makes the old call anyway, 
 ```
 
 <details>
-<summary><b>What counts as proof</b></summary>
+<summary><b>🔍 What counts as proof</b></summary>
 
 Reflector writes a rule of its own only when all of this holds:
 
@@ -200,7 +200,7 @@ Reflector does not see changes you make yourself.
 
 </details>
 
-### Corrections in any language
+### 🌍 Corrections in any language
 
 A fixed list of phrases misses most of what people actually say. So your AI model, which understands you, can write the rule, and Reflector checks it before saving. Reflector does not read the language at all. It only checks that the quoted words are yours, so this works in any language your model reads:
 
@@ -233,7 +233,7 @@ The quote shows the words are yours, not that the rule says what you meant. So y
 
 The model is told about this once, and again every 20 messages (about 140 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns it off. Goose is not told, because it could only be told by refusing a call.
 
-### Teach one agent, and the others know it
+### 🧠 Teach one agent, and the others know it
 
 A fix confirmed in Claude Code, or a "from now on …" you typed there, is already known when you next open Codex, Gemini CLI or Copilot in the same project. No files are added to your repository. The next session starts like this:
 
@@ -245,7 +245,7 @@ Reflector: loaded 2 rules remembered for this project ($reflector memory)
   r2. When installing packages here, always use pnpm because the user requires it.
 ```
 
-### Does the rule work?
+### 📊 Does the rule work?
 
 `/reflector report` shows what happened after each rule:
 
@@ -256,7 +256,7 @@ Reflector: loaded 2 rules remembered for this project ($reflector memory)
 
 A rule that does not stop its mistake is sent back to the model to be rewritten.
 
-## How it learns
+## 🎓 How it learns
 
 Reflector acts as soon as the evidence is strong enough, and waits when it is not.
 
@@ -286,9 +286,9 @@ A single native program, written in Rust, handles every hook. Rules are validate
 
 Details: [when a rule is created and how mistakes are grouped](skills/reflector/references/mistake-classification.md) · [rule validation](skills/reflector/references/rule-validation.md)
 
-## Supported harnesses
+## 🤝 Supported harnesses
 
-### Tested with the real tool
+### ✅ Tested with the real tool
 
 When the program changes, CI installs Reflector into the real tool, has it work through a failing task, and checks that a rule is requested, saved, applied and given to the next session, also when the model answers only on the second request. Claude Code and Codex have their own test. For the tools set up with `reflector install`, it then uninstalls and checks that nothing is left. A scripted stand-in plays the AI model. Checks run on Linux and, for most tools, Windows and macOS.
 
@@ -319,7 +319,7 @@ Two things differ between tools:
 - **Rules Reflector writes itself** need the tool to report that the retry ended with exit status 0. Gemini CLI and Crush do not, so there the model is asked for a rule after repeated failures. The same is expected of Devin, Factory Droid and Augment.
 - **No "rule saved" notice** appears in Antigravity, OpenCode, Kilo Code, Cline, DeepSeek, OpenClaw, Goose, Crush, OpenHands, Hermes, Cursor, Devin or Kiro. `/reflector list` shows the rules there.
 
-### Beta: built from the docs, help wanted
+### 🧪 Beta: built from the docs, help wanted
 
 These need paid accounts, so **nobody has run them yet**. If you use one, please [tell us how it goes](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml). It is the most useful thing you can contribute.
 
@@ -333,7 +333,7 @@ These need paid accounts, so **nobody has run them yet**. If you use one, please
 
 Aider, Zed and Warp have no hooks yet, so Reflector cannot run in them.
 
-## Commands
+## 💬 Commands
 
 Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex. In a terminal, run the program from your project folder: `~/.reflector/bin/reflector <command>` after `install`, or `dist/reflector <command>` in a clone.
 
@@ -350,7 +350,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `doctor` · `selftest` | Check the installation |
 
 <details>
-<summary><b>All other commands and options</b></summary>
+<summary><b>🧰 All other commands and options</b></summary>
 
 | Command | What it does |
 |---|---|
@@ -375,7 +375,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 
 </details>
 
-## Project memory
+## 💾 Project memory
 
 Rules are kept for the project and loaded into its later sessions, whichever harness runs them. A project is the folder with the nearest `.git`.
 
@@ -396,7 +396,7 @@ A rule the model wrote because something kept failing stays in its session, sinc
 - **Self-correcting:** a remembered rule is dropped if in two sessions its mistake comes back twice. A newer instruction that reverses it, or that your model marks as a change to it, replaces it; an exception for a narrower case does not. Unused rules expire after 30 days.
 - **Careful:** a `cd` rule travels only if it was learned at the project's root, and is left out while its folder is missing. A rule that names what looks like a web address, or a download or remote-shell command, is never kept without `remember`.
 
-## Performance
+## ⚡ Performance
 
 Medians for the released Linux x86_64 program (1.5.1) on an 8-CPU machine, including starting the program:
 
@@ -411,22 +411,22 @@ Medians for the released Linux x86_64 program (1.5.1) on an 8-CPU machine, inclu
 
 A very large session takes about 50 ms a step.
 
-## Privacy and security
+## 🔒 Privacy and security
 
 - **Local only.** The program makes no network connections.
-- **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#project-memory) outlives a session, and `/reflector memory off` stops that.
+- **Little is kept.** Mistake logs live in one file per conversation, pruned after 72 hours, and `/clear` deletes it where the tool tells hooks about it, as Claude Code does. Only [rule text](#-project-memory) outlives a session, and `/reflector memory off` stops that.
 - **Secrets are redacted** before anything is written: API keys, GitHub and Slack tokens, JWTs, private keys, passwords in URLs, and values such as `AWS_SECRET_ACCESS_KEY=`. A rule that holds one is refused. Redaction recognises known formats, so a secret in an unusual format can get through. On Linux and macOS, only you can read the files.
 - **Rules are checked for safety.** Rules that try to skip checks, override instructions or leak secrets are refused. The check matches known wordings, so read your rules with `/reflector list`; rules Reflector writes itself use only the agent's command and fixed phrases.
 - **Fails open.** A problem inside Reflector never blocks your agent.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
 
-## Know the limits
+## 📏 Know the limits
 
 Better you hear these from us.
 
 - **A rule is a reminder, not a lock.** The agent can still ignore it. The report tells you when it did, and `preflight block` can refuse an identical failing call.
-- **The built-in phrase lists are English.** Everything else depends on your model quoting you, and a small model misses a lot. See [the measurements](#corrections-in-any-language).
+- **The built-in phrase lists are English.** Everything else depends on your model quoting you, and a small model misses a lot. See [the measurements](#-corrections-in-any-language).
 - **A long message saves nothing by itself.** Over 300 characters or 3 lines, you get the command to save the rule.
 - **A short paste without quotation marks looks like your own typing.**
 - **Changes you make yourself are not seen.**
@@ -434,10 +434,10 @@ Better you hear these from us.
 - **Not yet run for real:** Cursor, Devin, Augment, Amp, Factory Droid, and the Kiro IDE and Web.
 - **It is new.** Machines have tested it heavily and people only a little. Please [report what goes wrong](https://github.com/kunalmalvi/reflector/issues/new/choose).
 
-## Configuration
+## 🔧 Configuration
 
 <details>
-<summary><b>config.json and environment variables</b></summary>
+<summary><b>📝 config.json and environment variables</b></summary>
 
 Defaults live in `config.json` in the state folder:
 
@@ -472,7 +472,7 @@ Defaults live in `config.json` in the state folder:
 
 </details>
 
-## FAQ
+## ❓ FAQ
 
 <details>
 <summary><b>Does it cost extra?</b></summary>
@@ -483,19 +483,19 @@ No. Rules learned from a confirmed fix cost nothing, because Reflector writes th
 <details>
 <summary><b>Does it slow my agent down?</b></summary>
 
-No more than a few milliseconds a step. See [performance](#performance).
+No more than a few milliseconds a step. See [performance](#-performance).
 </details>
 
 <details>
 <summary><b>Will it learn the wrong thing?</b></summary>
 
-It writes rules on its own only from proof, as [described above](#how-it-learns). Rules the model writes are its own judgement and can be wrong. You can see every rule with `/reflector list`, undo one with `/reflector remove` or `dismiss` (Reflector does not write it again), approve each rule yourself with `mode confirm`, or turn early learning off with `smart off`.
+It writes rules on its own only from proof, as [described above](#-how-it-learns). Rules the model writes are its own judgement and can be wrong. You can see every rule with `/reflector list`, undo one with `/reflector remove` or `dismiss` (Reflector does not write it again), approve each rule yourself with `mode confirm`, or turn early learning off with `smart off`.
 </details>
 
 <details>
 <summary><b>Does it catch every correction?</b></summary>
 
-No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#corrections-in-any-language). That last part is only as good as the model: a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
+No. It recognises common English ways of saying something is wrong, notices when the agent replies "You're right", and lets your model [record a correction by quoting you](#-corrections-in-any-language). That last part is only as good as the model: a small one records less, and may record something you did not mean as a standing instruction. `/reflector list` shows every rule, and `/reflector add "…"` adds one yourself.
 </details>
 
 <details>
@@ -510,7 +510,7 @@ Run `/reflector doctor`, which shows whether your tool is running the hooks. `/r
 Update and restart. Your settings, sessions and memory are read as they are. Node.js is no longer needed and the web console was removed.
 </details>
 
-## Building from source
+## 🔨 Building from source
 
 Needs Rust 1.89 or newer.
 
@@ -521,7 +521,7 @@ python3 scripts/smoke.py   # runs the plugin's hook commands
 ```
 
 <details>
-<summary><b>Repository layout</b></summary>
+<summary><b>📁 Repository layout</b></summary>
 
 ```
 src/                     The program (see .claude/CLAUDE.md for each module)
@@ -538,17 +538,17 @@ scripts/                 smoke.py and vendor.sh
 
 </details>
 
-## Contributing
+## 🙌 Contributing
 
 Contributions are welcome, from a typo fix to a new harness. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Good places to help:
 
-- **Try a beta harness** and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml).
-- **Use it for a week** and report a correction it missed or a message it took for one.
-- **Improve the docs.**
+- 🧪 **Try a beta harness** and [report what happens](https://github.com/kunalmalvi/reflector/issues/new?template=harness_report.yml).
+- 🐞 **Use it for a week** and report a correction it missed or a message it took for one.
+- 📝 **Improve the docs.**
 
-## Documentation
+## 📚 Documentation
 
 | Read | For |
 |---|---|
@@ -559,7 +559,7 @@ Good places to help:
 | [CHANGELOG.md](CHANGELOG.md) | What changed |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Building and testing · reporting a security problem |
 
-## License
+## 📄 License
 
 [MIT](LICENSE). Free to use, change and share.
 
