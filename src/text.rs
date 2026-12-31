@@ -147,9 +147,42 @@ pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Characters kept of each end of a very large tool output.
+const HALF: usize = 20_000;
+
+/// `clip(&redact(s))`, without scanning what is thrown away: megabytes of output cost no more than
+/// kilobytes. Each end is redacted with as much again to spare, cut at a line or a space, so that no
+/// credential is cut in two before it is recognised.
+pub fn redact_clip(s: &str) -> String {
+    // A private key is removed from its first line to its last, however far apart they are.
+    if s.contains("PRIVATE KEY") {
+        return clip(&redact(s));
+    }
+    let end = take_chars(s, HALF * 2).len();
+    let start = s.len() - last_chars(s, HALF * 2).len();
+    let gap = |c: char| c == '\n';
+    let head = s[end..]
+        .find(gap)
+        .filter(|&i| i <= HALF)
+        .or_else(|| s[end..].find(char::is_whitespace))
+        .map_or(s.len(), |i| end + i);
+    let tail = s[..start]
+        .rfind(gap)
+        .filter(|&i| start - i <= HALF)
+        .or_else(|| s[..start].rfind(char::is_whitespace))
+        .unwrap_or(0);
+    if head >= tail {
+        return clip(&redact(s));
+    }
+    format!(
+        "{}\n{}",
+        take_chars(&redact(&s[..head]), HALF),
+        last_chars(&redact(&s[tail..]), HALF)
+    )
+}
+
 /// Keeps the start and end of very large tool output; that is where errors are reported.
 pub fn clip(s: &str) -> String {
-    const HALF: usize = 20_000;
     if s.len() <= HALF * 2 || s.chars().count() <= HALF * 2 {
         return s.to_owned();
     }

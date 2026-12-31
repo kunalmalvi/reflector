@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use common::{Env, Session};
 use reflector::detect::detect_correction;
 use reflector::rules::validate_rule;
-use reflector::text::{redact, strip_quotes, tokenize};
+use reflector::text::{clip, redact, redact_clip, strip_quotes, tokenize};
 use serde_json::{json, Value};
 
 /// Assembled at run time so secret scanners do not flag this file.
@@ -209,6 +209,46 @@ fn a_long_prompt_is_cut_without_losing_a_secret_across_the_cut() {
     assert!(state.last_prompt.text.contains("password="));
     assert!(!state.last_prompt.text.contains("s3cret"), "{}", state.last_prompt.text);
     assert!(!everything_on_disk(&env).contains("s3cret"));
+}
+
+/// Only the two ends of a huge output are read, and no secret near a cut gets through.
+#[test]
+fn a_huge_output_is_cut_down_before_it_is_scanned() {
+    let secret = format!("password={PW}{PW}");
+    let line = "2026-01-01 INFO request handled\n";
+    // Around each place where an end is cut, on lines and in one long line.
+    for filler in [line, "word "] {
+        for at in [0, 19_960, 20_000, 39_960, 40_000, 40_040] {
+            let pad = filler.repeat(1 + at / filler.len());
+            let big = filler.repeat(3_000_000 / filler.len());
+            for text in [
+                format!("{}{secret} {big}", &pad[..at]),
+                format!("{big}{secret} {}", &pad[..at]),
+            ] {
+                let started = Instant::now();
+                let kept = redact_clip(&text);
+                assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+                assert!(!kept.contains("s3cret"), "{filler:?} at {at}");
+                assert!(kept.chars().count() <= 40_001);
+            }
+        }
+    }
+    // A private key longer than what is kept goes, wherever it begins.
+    let key: String = (0..1_500).map(|i| format!("{PW}{PW}{PW}{PW}{i}\n")).collect();
+    let block = format!("-----BEGIN PGP PRIVATE KEY BLOCK-----\n{key}-----END PGP PRIVATE KEY BLOCK-----\n");
+    for (before, after) in [(0, 0), (19_000, 19_000), (39_000, 0), (100_000, 0), (100_000, 100_000)] {
+        let kept = redact_clip(&format!(
+            "{}{block}{}",
+            line.repeat(before / 32),
+            line.repeat(after / 32)
+        ));
+        assert!(!kept.contains("s3cret"), "{before} {after}");
+    }
+    // What fits is untouched.
+    let small = line.repeat(100);
+    assert_eq!(redact_clip(&small), small);
+    let big = line.repeat(100_000);
+    assert_eq!(redact_clip(&big), clip(&redact(&big)));
 }
 
 #[test]
