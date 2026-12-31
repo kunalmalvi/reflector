@@ -12,7 +12,7 @@ use crate::detect::{
     call_targets, changes_directory, only_looks, own_status, shell_commands, CallTargets, Joint, WRAPPERS,
 };
 use crate::state::{Attempt, Call, Config, Fix, OpenFailure, Pattern, PatternStatus, Preflight, State};
-use crate::text::{plural, truncate};
+use crate::text::{fnv1a_hex, plural, truncate};
 
 pub struct Guard {
     pub text: String,
@@ -147,10 +147,12 @@ fn steps(line: &str) -> Option<Vec<Step>> {
         return None;
     }
     let mut steps = Vec::new();
+    let mut instead = false;
     for (joint, words) in shell_commands(line)? {
-        // What follows `||` runs only if this failed.
-        if joint == Joint::Or {
-            break;
+        // What follows `||`, and its pipeline, runs only if the command before it failed.
+        instead = joint == Joint::Or || instead && joint == Joint::Pipe;
+        if instead {
+            continue;
         }
         let mut words = words.into_iter().peekable();
         let mut step = Step {
@@ -190,15 +192,31 @@ fn steps(line: &str) -> Option<Vec<Step>> {
     Some(steps)
 }
 
-/// Words that switch off a check or a protection. Nothing with one of them in it is offered as a fix.
-fn lowers_guard(word: &str) -> bool {
-    re!(r"(?i)ssl|tls|verif|husky|skip|insecure|ignore|force|unsafe|disable|no-?check|trusted-host|certificate|hookspath|allow")
-        .is_match(word)
-}
+/// Variables that say where to look or how to report. Any other that a fix adds may change what a
+/// command checks, deletes or trusts, whatever its name suggests.
+const SETTINGS: &[&str] = &[
+    "APP_ENV",
+    "CGO_ENABLED",
+    "DEBUG",
+    "DJANGO_SETTINGS_MODULE",
+    "ENV",
+    "GOPATH",
+    "JAVA_HOME",
+    "LANG",
+    "LC_ALL",
+    "NODE_ENV",
+    "NODE_PATH",
+    "PORT",
+    "PYTHONPATH",
+    "RAILS_ENV",
+    "RUST_BACKTRACE",
+    "TZ",
+];
 
-/// A variable that may be added to a command. `make ENV=ci` is one too.
+/// Whether a `NAME=value` may be added to a command.
 fn harmless_setting(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| !lowers_guard(name))
+    word.split_once('=')
+        .is_some_and(|(name, value)| SETTINGS.contains(&name) && !value.is_empty())
 }
 
 /// What a command may need done before it can work.
@@ -227,16 +245,31 @@ const PREREQUISITES: &[&[&str]] = &[
 ];
 
 fn prerequisite(step: &Step) -> bool {
+    if step.raised || !step.env.iter().all(|v| harmless_setting(v)) {
+        return false;
+    }
+    let words: Vec<&str> = step.words.iter().map(String::as_str).collect();
     // A make target can be anything, so only the usual ways of preparing count.
-    let prepares = match step.words.split_first() {
-        Some((make, targets)) if make == "make" => targets
+    if let Some((&"make", targets)) = words.split_first() {
+        return targets
             .iter()
-            .all(|t| matches!(t.as_str(), "build" | "deps" | "setup" | "install" | "generate")),
-        _ => PREREQUISITES
-            .iter()
-            .any(|p| step.words.len() >= p.len() && step.words.iter().zip(*p).all(|(a, b)| a == b)),
-    };
-    prepares && !step.raised && !step.env.iter().chain(&step.words).any(|w| lowers_guard(w))
+            .all(|t| matches!(*t, "build" | "deps" | "setup" | "install" | "generate"));
+    }
+    PREREQUISITES.iter().any(|p| {
+        words.starts_with(p) && {
+            // Restoring what the project lists, not adding to it.
+            let restores = matches!(
+                p[0],
+                "npm" | "pnpm" | "yarn" | "bun" | "uv" | "poetry" | "bundle" | "composer"
+            ) && p.last() != Some(&"build");
+            words[p.len()..].iter().all(|w| {
+                matches!(
+                    *w,
+                    "-d" | "--build" | "--wait" | "--frozen-lockfile" | "--frozen" | "-q" | "--quiet"
+                ) || !restores && !w.starts_with('-')
+            })
+        }
+    })
 }
 
 /// The number of words that belong to a flag that may be added to `program` when running a command
@@ -244,12 +277,14 @@ fn prerequisite(step: &Step) -> bool {
 fn addable(program: &str, flag: &str) -> Option<usize> {
     let (name, given) = flag.split_once('=').map_or((flag, false), |(name, _)| (name, true));
     let values = match (program, name) {
-        (_, "-v" | "--verbose" | "--no-cache" | "--no-color" | "--no-pager" | "--no-daemon" | "--")
+        // `-v` removes volumes in `docker compose down` and asks `make` for its version.
+        ("pytest" | "go" | "cargo" | "curl" | "ssh" | "rsync", "-v")
+        | (_, "--verbose" | "--no-cache" | "--no-color" | "--no-pager" | "--no-daemon" | "--")
         | (_, "--legacy-peer-deps" | "--prefer-offline" | "--offline")
         | ("pip" | "pip3", "--user")
         | ("mkdir", "-p" | "--parents")
         | ("cp", "-r" | "-R" | "--recursive") => 0,
-        (_, "--prefix" | "--cwd" | "--rootdir" | "--config" | "--workdir" | "--env-file" | "--directory")
+        (_, "--prefix" | "--cwd" | "--rootdir" | "--workdir" | "--env-file" | "--directory")
         | (_, "--color" | "--timeout" | "--testTimeout" | "--test-threads")
         | ("git" | "make", "-C")
         | ("make" | "docker-compose" | "kubectl", "-f")
@@ -298,7 +333,7 @@ fn same_step(failed: &Step, worked: &Step, missing: bool) -> bool {
             };
             for _ in 0..values {
                 if run
-                    .next_if(|v| wanted.peek() != Some(v) && !v.starts_with('-') && !lowers_guard(v))
+                    .next_if(|v| wanted.peek() != Some(v) && !v.starts_with('-'))
                     .is_none()
                 {
                     break;
@@ -337,19 +372,43 @@ fn reruns(pattern: &Pattern, fix: &Fix) -> bool {
             .all(|w| prerequisite(w) || work.iter().any(|f| same_step(f, w, missing)))
 }
 
+/// What a call does, so that the same command written another way is known again: `cd .`, where
+/// its output goes and how much of it is shown make no difference.
+pub(crate) fn work_key(command: &str, input_hash: &str) -> String {
+    let work: Vec<String> = steps(command)
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| s.words != ["cd", "."])
+        .map(|s| format!("{}|{}|{}", s.raised, s.env.join(" "), s.words.join(" ")))
+        .collect();
+    if work.is_empty() {
+        input_hash.to_owned()
+    } else {
+        fnv1a_hex(&work.join("\n"))
+    }
+}
+
+/// The key of the latest call with this input.
+pub(crate) fn key_of(state: &State, input_hash: &str) -> String {
+    let call = state.recent_calls.iter().rev().find(|c| c.input_hash == input_hash);
+    call.map(|c| c.work.clone())
+        .filter(|work| !work.is_empty())
+        .unwrap_or_else(|| input_hash.to_owned())
+}
+
 /// Notes that the call about to run may change files or services.
-pub(crate) fn note_change(state: &mut State, input_hash: &str) {
-    if state.last_change_hash != input_hash {
+pub(crate) fn note_change(state: &mut State, work: &str) {
+    if state.last_change_hash != work {
         state.other_change_call = state.last_change_call;
-        input_hash.clone_into(&mut state.last_change_hash);
+        work.clone_into(&mut state.last_change_hash);
     }
     state.last_change_call = state.clock.tool_calls;
 }
 
-/// Whether anything that could matter has happened since call number `call`. Running `input_hash`
-/// again changes nothing by itself.
-pub(crate) fn changed_since(state: &State, call: i64, input_hash: &str) -> bool {
-    let other = if state.last_change_hash == input_hash {
+/// Whether anything that could matter has happened since call number `call`. Doing `work` again
+/// changes nothing by itself.
+pub(crate) fn changed_since(state: &State, call: i64, work: &str) -> bool {
+    let other = if state.last_change_hash == work {
         state.other_change_call
     } else {
         state.last_change_call
@@ -372,7 +431,7 @@ pub fn preflight_check(state: &mut State, input_hash: &str, dir: &str, cfg: &Con
         return None;
     }
     // Running something again after an edit, a build or an install is normal.
-    if changed_since(state, failed.call, input_hash) {
+    if changed_since(state, failed.call, &key_of(state, input_hash)) {
         return None;
     }
     let this_turn = failed.turn == state.clock.turn;
@@ -517,6 +576,7 @@ pub fn note_call(state: &mut State, new: &Announced) {
         ..
     } = new;
     let call = Call {
+        work: work_key(&targets.command, new.input_hash),
         after_cd: state.shell_moved,
         dir: new.dir.to_owned(),
         input_hash: new.input_hash.to_owned(),

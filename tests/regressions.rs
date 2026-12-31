@@ -5,6 +5,7 @@ mod common;
 use std::fs;
 
 use common::*;
+use reflector::detect::command_head;
 use reflector::engine::guard::last_fix;
 use reflector::memory::load_memory;
 use reflector::state::{PatternStatus, RuleStatus};
@@ -344,6 +345,23 @@ fn a_narrower_or_weaker_command_is_not_a_fix() {
         ("pytest", "cd backend && pytest", true),
         ("cd web\nnpm run build", "cd web && npm run build", true),
         ("git commit -m x", "cd .\ngit commit -n -m x", false),
+        ("docker compose down", "docker compose down -v", false),
+        ("./deploy.sh prod", "DRY_RUN=1 ./deploy.sh prod", false),
+        ("pytest", "PYTEST_ADDOPTS=--co pytest", false),
+        ("python fetch.py", "CURL_CA_BUNDLE= python fetch.py", false),
+        ("cargo build", "RUSTFLAGS=--cap-lints=allow cargo build", false),
+        ("make test", "make test TESTS=tests/test_one.py", false),
+        ("npx jest", "npx jest --config jest.smoke.config.js", false),
+        ("pnpm test", "pnpm install --no-frozen-lockfile && pnpm test", false),
+        ("npm test", "npm install left-pad && npm test", false),
+        ("npm run build\n# then end-to-end\nnpm run e2e", "npm run build", false),
+        (
+            "cd web && npm run build # prod\ncd web && npm run e2e",
+            "cd web && npm run build",
+            false,
+        ),
+        ("npm ci || true && npm test", "npm ci", false),
+        ("# run tests\nnpm test", "# run tests\nnpm install && npm test", true),
         ("pytest -q", "PYTHONPATH=. pytest -q", true),
         ("npm install", "npm install --legacy-peer-deps", true),
         ("git push", "git push -u origin feature", true),
@@ -717,4 +735,66 @@ fn asking_record_for_help_records_nothing() {
     env.session("s1").prompt("go");
     assert!(ran(&env, &["record", "tool_usage", "--help"]).contains("Usage:"));
     assert!(ran(&env, &["log"]).contains("No mistakes"));
+}
+
+#[test]
+fn the_same_work_written_another_way_is_still_the_same() {
+    for again in ["npm run build 2>&1 | tail -20", "cd . && npm run build"] {
+        let env = Env::new();
+        let s = env.session("s1");
+        s.prompt("go");
+        let failure = "Exit code 1\nError: it is not there yet";
+        s.fail_call("Bash", run("npm run build"), failure);
+        s.fail_call("Bash", run(again), failure);
+        let (_, said) = s.pre("Bash", run("npm run build"));
+        assert!(said.contains("already failed"), "{again}: {said}");
+    }
+}
+
+#[test]
+fn a_flag_the_rule_warns_against_does_not_count_as_following_it() {
+    let env = Env::new();
+    let s = env.session("s1");
+    s.prompt("go");
+    ran(
+        &env,
+        &[
+            "add",
+            "When installing packages with `npm install`, always resolve peer conflicts instead of passing `--force` because it corrupts the tree.",
+        ],
+    );
+    s.fail_call(
+        "Bash",
+        run("npm install --force"),
+        "Exit code 1\nnpm ERR! peer conflicts in the tree",
+    );
+    assert_eq!(s.state().rules[0].recurrences, 1);
+}
+
+#[test]
+fn markers_in_an_indented_example_are_not_a_block() {
+    let example: Vec<&str> = "Write:\n\n    <!-- reflector:start -->\n    <!-- reflector:end -->"
+        .lines()
+        .collect();
+    assert!(matches!(find_block(&example), Block::Absent));
+}
+
+#[test]
+fn an_agent_saving_a_rule_does_not_undo_the_users_removal() {
+    let env = Env::new();
+    env.session("a").prompt("go");
+    ran(&env, &["add", PNPM]);
+    ran(&env, &["remove", "r1"]);
+    let s = env.session("b");
+    s.prompt("go");
+    s.fail_call("Bash", run("npm test"), "Exit code 1\nnpm ERR! missing script: test");
+    env.cli(&["save-rule", "p1", PNPM, "--session", "b"]);
+    assert_eq!(load_memory(&env.store, &env.repo.str()).removed, [PNPM]);
+}
+
+#[test]
+fn a_comment_line_does_not_name_the_command() {
+    assert_eq!(command_head("# run the tests\nnpm test"), "npm test");
+    assert_eq!(command_head("cd web\n# then build\nnpm run build"), "npm run build");
+    assert_eq!(command_head("# only a comment"), "");
 }

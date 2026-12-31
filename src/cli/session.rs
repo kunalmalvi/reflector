@@ -358,7 +358,10 @@ fn change(cmd: &Command, state: &mut State, cfg: &Config) -> io::Result<Output> 
         }
         _ => threshold(cmd, state, cfg)?,
     };
-    wanted_again(cmd, state, &before)?;
+    // Only what the user puts back: an agent saving a rule does not undo the user's removal.
+    if matches!(cmd.name.as_str(), "add" | "revise" | "approve" | "import" | "pack") {
+        wanted_again(cmd, state, &before)?;
+    }
     Ok(output)
 }
 

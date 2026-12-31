@@ -8,7 +8,7 @@ pub mod guard;
 pub mod messages;
 pub mod quoted;
 
-use self::guard::changed_since;
+use self::guard::{changed_since, key_of};
 use crate::detect::{call_targets, Detection};
 use crate::rules::{live, parse_rule, rule_triggers, validate_rule};
 use crate::state::{
@@ -288,11 +288,24 @@ fn names_files(triggers: &Triggers) -> bool {
 /// Whether a command already has every option the rule says to always use.
 fn followed(rule: &str, command: &str) -> bool {
     let Some(parsed) = parse_rule(rule) else { return false };
-    if !parsed.text.contains(", always ") {
+    let Some((_, asks)) = parsed.text.split_once(", always ") else {
         return false;
-    }
-    let asked: Vec<&str> = parsed
-        .text
+    };
+    // What the rule warns against is not what it asks for.
+    let end = [
+        " instead",
+        " rather ",
+        " never ",
+        " not ",
+        " without ",
+        " avoid",
+        " because ",
+    ]
+    .iter()
+    .filter_map(|word| asks.find(word))
+    .min()
+    .unwrap_or(asks.len());
+    let asked: Vec<&str> = asks[..end]
         .split('`')
         .skip(1)
         .step_by(2)
@@ -372,8 +385,9 @@ pub fn record_mistake(state: &mut State, det: &Detection, cfg: &Config) -> Outco
     // A call that has since worked and fails again is flaky, not blindly repeated.
     let identical = !det.input_hash.is_empty()
         && state.failed_calls.contains_key(&det.input_hash)
-        && before
-            .is_some_and(|m| m.input_hash == det.input_hash && !changed_since(state, m.tool_call, &det.input_hash));
+        && before.is_some_and(|m| {
+            m.input_hash == det.input_hash && !changed_since(state, m.tool_call, &key_of(state, &det.input_hash))
+        });
     // Edit, run, fail, edit again is how code gets written: one occurrence per turn.
     let iterating = det.source == Source::Tool
         && det.kind == MistakeType::Code
@@ -517,7 +531,8 @@ fn needed(state: &State, index: usize, det: &Detection, cfg: &Config) -> i64 {
     let blind_retry = ids.len() >= 2
         && state.failed_calls.contains_key(&det.input_hash)
         && mistake(state, &ids[ids.len() - 2]).is_some_and(|before| {
-            before.input_hash == det.input_hash && !changed_since(state, before.tool_call, &det.input_hash)
+            before.input_hash == det.input_hash
+                && !changed_since(state, before.tool_call, &key_of(state, &det.input_hash))
         });
     if deterministic && same_thing || blind_retry {
         sooner

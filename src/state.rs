@@ -295,6 +295,8 @@ record!(
         after_cd: bool,
         // A look that found nothing: an answer, not one of a run of failures.
         probe: bool,
+        // What it does, so that the same command written another way is known again.
+        work: String,
     }
 );
 

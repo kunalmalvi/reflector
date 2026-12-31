@@ -135,6 +135,18 @@ pub enum Block {
     Open,
 }
 
+/// Whether a line is in an indented code block: four spaces in, and not the content of a list item.
+fn is_code(lines: &[&str], at: usize) -> bool {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let own = indent(lines[at]);
+    own > 3
+        && !lines[..at]
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty() && indent(line) < own)
+            .is_some_and(|line| re!(r"^\s*([-*+]|\d+\.)\s").is_match(line))
+}
+
 /// A code fence: three or more backticks or tildes, and what follows. What follows backticks holds
 /// none, so a line that starts with ```` ```npm test``` ```` is prose.
 fn fence(text: &str) -> Option<(&str, &str)> {
@@ -161,8 +173,8 @@ pub fn find_block(lines: &[&str]) -> Block {
             }
             // Four spaces in, a line is code and opens nothing.
             (Some((mark, _)), None) if indent <= 3 => open = Some((mark, indent)),
-            (_, None) if line.trim() == MARKER_START => starts.push(i),
-            (_, None) if line.trim() == MARKER_END => ends.push(i),
+            (_, None) if line.trim() == MARKER_START && !is_code(lines, i) => starts.push(i),
+            (_, None) if line.trim() == MARKER_END && !is_code(lines, i) => ends.push(i),
             _ => {}
         }
     }

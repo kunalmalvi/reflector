@@ -356,8 +356,11 @@ pub fn shell_commands(line: &str) -> Option<Vec<(Joint, Vec<String>)>> {
                 continue;
             }
             '\\' => {
-                word.push(c);
-                word.extend(chars.next());
+                // At the end of a line it joins the next one to this.
+                if chars.next_if_eq(&'\n').is_none() {
+                    word.push(c);
+                    word.extend(chars.next());
+                }
                 continue;
             }
             '`' | '(' | ')' => return None,
@@ -394,8 +397,11 @@ pub fn shell_commands(line: &str) -> Option<Vec<(Joint, Vec<String>)>> {
         if let Some(joins) = joins {
             if !words.is_empty() {
                 commands.push((joint, std::mem::take(&mut words)));
+                joint = joins;
+            } else if joins != Joint::Then {
+                // A new line after `&&`, `||` or `|` does not end the command.
+                joint = joins;
             }
-            joint = joins;
         }
     }
     if !word.is_empty() {
@@ -477,6 +483,21 @@ pub fn start_dir(cwd: &str, input: &Value) -> String {
 /// A command as it is stored, on one line: a new line that ends a command stays visible as `;`, or
 /// `cd web` on one line and `npm test` on the next would read as one command.
 pub fn on_one_line(command: &str) -> String {
+    if let Some(commands) = shell_commands(command) {
+        let mut line = String::new();
+        for (joint, words) in commands {
+            line.push_str(match joint {
+                _ if line.is_empty() => "",
+                Joint::Start | Joint::Then => "; ",
+                Joint::And => " && ",
+                Joint::Or => " || ",
+                Joint::Pipe => " | ",
+                Joint::Back => " & ",
+            });
+            line.push_str(&words.join(" "));
+        }
+        return one_line(&line);
+    }
     let joined = re!(r"\\\r?\n").replace_all(command, " ");
     let joined = re!(r"(&&|\|\||\||;)[ \t\r]*\n").replace_all(&joined, "${1} ");
     one_line(&re!(r"[ \t\r]*\n\s*").replace_all(joined.trim(), "; "))
@@ -490,7 +511,8 @@ pub fn command_head(command: &str) -> String {
         .split(command.trim())
         .into_iter()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        // Agents often head a command with a line saying what it is for.
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
         .collect();
     let setup = re!(r"^(cd|pushd|popd|export|source|\.|set|unset)(?-u:\b)");
     let Some(segment) = segments

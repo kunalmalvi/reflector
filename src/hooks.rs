@@ -14,8 +14,8 @@ use crate::detect::{
     leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call, Detection,
 };
 use crate::engine::guard::{
-    check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, mark_call_failed, note_call,
-    note_change, note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
+    check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, key_of, mark_call_failed,
+    note_call, note_change, note_file_read, note_shell_read, preflight_check, stale_edit_guard, Announced,
 };
 use crate::engine::messages::{
     build_revision_request, build_rule_request, build_warning, parse_agent_reply, rules_block, rules_hash, Reply,
@@ -500,7 +500,8 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             }
             // Judged from the command as given: the stored copy is cut short and on one line.
             if targets.changes || !leaves_unchanged(tool, &targets.command) {
-                note_change(state, &hash);
+                let work = key_of(state, &hash);
+                note_change(state, &work);
             }
         }
         if cfg.reminders {
