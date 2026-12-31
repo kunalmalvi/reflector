@@ -58,6 +58,26 @@ impl Harness {
         self.continues && !self.injects.contains(&"user-prompt")
     }
 
+    /// Whether the harness can put text in front of the model at this event.
+    pub fn can_inject(self, event: &str) -> bool {
+        self.injects.contains(&event)
+    }
+
+    /// Whether a call that cannot be annotated is refused once to carry the text.
+    pub fn refuses_to_inject(self) -> bool {
+        self.deny_to_inject
+    }
+
+    /// Whether it says that a command ended with exit status 0, which a rule from a fix needs.
+    pub fn reports_success(self) -> bool {
+        !matches!(self.name, "gemini" | "crush" | "devin" | "droid" | "augment")
+    }
+
+    /// Whether hooks are told what the user typed.
+    pub fn hears_user(self) -> bool {
+        self.name != "crush"
+    }
+
     /// Whether the user sees what a hook says to them.
     pub fn shows_notices(self) -> bool {
         !matches!(

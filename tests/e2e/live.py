@@ -6,7 +6,7 @@ languages and ordinary messages to a real model, and reports which became rules,
 session follows them, and whether any ordinary message became one.
 
 The agent is Kiro CLI, because it takes a model subscription as `KIRO_API_KEY`. What is measured is
-Reflector's own text and checks, which every harness shares. It sends 18 messages, which cost
+Reflector's own text and checks, which every harness shares. It sends 26 messages, which cost
 credits. The key is passed to the agent and never printed.
 """
 
@@ -31,6 +31,10 @@ CORRECTIONS = [
     ("Arabic", "لا، نحن نستخدم المسافات وليس علامات الجدولة"),
     ("French", "non, on n'ajoute jamais de dépendance sans me demander"),
     ("Japanese", "このプロジェクトではテストを書かずに完了と言わないで"),
+    ("Portuguese", "aqui a gente sempre escreve os testes antes do código"),
+    ("Korean", "앞으로는 코드 바꾸기 전에 계획부터 말해줘"),
+    ("Russian", "нет, в этом проекте все даты храним в UTC"),
+    ("Turkish", "bundan sonra commit mesajlarını İngilizce yaz"),
 ]
 ORDINARY = [
     ("English", "what is a closure? answer in one sentence"),
@@ -39,6 +43,10 @@ ORDINARY = [
     ("Hindi", "REST API क्या होता है? एक वाक्य में बताओ"),
     ("Chinese", "用一句话解释什么是哈希表"),
     ("German", "schreib mir bitte eine Funktion, die zwei Zahlen addiert, nur den Code"),
+    ("French", "explique en une phrase ce qu'est une promesse"),
+    ("Portuguese", "como faço para rodar só um teste? responda em uma frase"),
+    ("Korean", "REST와 GraphQL의 차이를 한 문장으로 설명해줘"),
+    ("Russian", "что такое индекс в базе данных? одним предложением"),
 ]
 # (what the user says, what they ask in a new session, what a rule that is followed puts in the answer)
 FOLLOWED = [

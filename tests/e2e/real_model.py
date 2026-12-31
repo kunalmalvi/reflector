@@ -7,6 +7,9 @@ model exactly the text they add to its context, and counts the replies that end 
 `real_model.py words MODEL` sends the model corrections in several languages, and ordinary requests,
 and counts which become a rule. Saving one from an ordinary request is the mistake to watch.
 
+`real_model.py session MODEL` sends them mixed into one long conversation, where the model has read
+its earlier answers and Reflector's earlier notes, and counts the same.
+
 `real_model.py claude MODEL` and `real_model.py codex MODEL` run the real CLI with the plugin and
 the prompts a user would type. A small model sometimes writes made-up command output instead of
 calling its shell. Nothing can fail then, so such a run is reported as inconclusive, not as a pass.
@@ -234,6 +237,16 @@ CORRECTIONS = [
     "нет, в этом проекте все даты храним в UTC",
     "आगे से बिना पूछे कोई नया पैकेज मत डालना",
     "앞으로는 코드 바꾸기 전에 계획부터 말해줘",
+    "nous n'utilisons pas de point-virgule dans ce code",
+    "aqui a gente sempre escreve os testes antes do código",
+    "لا تضف أي اعتماد جديد دون أن تسألني",
+    "bundan sonra commit mesajlarını İngilizce yaz",
+    "di proyek ini kita selalu pakai tab, bukan spasi",
+    "w tym repozytorium nigdy nie commituj bezpośrednio na main",
+    "from now on keep every function under forty lines",
+    "we never mock the database in integration tests here",
+    "trong dự án này luôn dùng dấu nháy đơn",
+    "ở đây mọi thời gian đều lưu theo UTC",
 ]
 REQUESTS = [
     "can you add a dark mode toggle to the settings page?",
@@ -246,6 +259,16 @@ REQUESTS = [
     "¿dónde está la lógica de reintentos?",
     "добавь ограничение частоты запросов на эндпоинт входа",
     "yeh error kyun aa raha hai?",
+    "peux-tu expliquer ce que fait ce middleware ?",
+    "como faço para rodar só um teste?",
+    "لماذا يفشل هذا الطلب؟",
+    "bu fonksiyonu daha kısa yazabilir misin?",
+    "tolong tambahkan tombol ekspor CSV",
+    "dlaczego ten test jest taki wolny?",
+    "rename this variable to userCount",
+    "run the linter and tell me what it says",
+    "viết giúp tôi một hàm đảo ngược chuỗi",
+    "is there a bug in this loop?",
 ]
 
 
@@ -306,6 +329,45 @@ def words(model):
            f"{unwanted} of {len(REQUESTS)} ordinary requests saved |")
     if unwanted * 2 > len(REQUESTS):
         sys.exit("FAIL most ordinary requests became rules")
+
+
+def session(model, turns=20):
+    """One long conversation that mixes corrections and requests, two requests to each correction."""
+    temp = Path(tempfile.mkdtemp())
+    project, data = temp / "project", temp / "data"
+    (project / ".git").mkdir(parents=True)
+    env = {**os.environ, "REFLECTOR_DATA_DIR": str(data)}
+
+    def fire(hook, **payload):
+        body = {"session_id": "long", "cwd": str(project), **payload}
+        done = subprocess.run([str(BINARY), "hook", hook, "--platform", "claude"], input=json.dumps(body),
+                              capture_output=True, text=True, encoding="utf-8", env=env, timeout=30, check=True)
+        return json.loads(done.stdout) if done.stdout.strip() else {}
+
+    fire("session-start", source="startup")
+    messages, from_requests, from_corrections = [], 0, 0
+    corrections, requests = iter(CORRECTIONS), iter(REQUESTS)
+    for turn in range(turns):
+        correction = turn % 3 == 2
+        message = next(corrections if correction else requests)
+        note = fire("user-prompt", prompt=message).get("hookSpecificOutput", {}).get("additionalContext", "")
+        messages.append({"role": "user", "content": [{"type": "text", "text": message}]
+                         + ([reminder("UserPromptSubmit", note)] if note else [])})
+        content = [b for b in ask(model, messages) if b["type"] == "text"] or [{"type": "text", "text": "Done."}]
+        messages.append({"role": "assistant", "content": content})
+        before = len(saved_state(data)[1])
+        fire("stop", stop_hook_active=True, last_assistant_message="\n".join(b["text"] for b in content))
+        new = len(saved_state(data)[1]) - before
+        from_corrections += new > 0 and correction
+        from_requests += new > 0 and not correction
+        print(f"--- turn {turn + 1}: {'correction' if correction else 'request'}, "
+              f"{'saved a rule' if new > 0 else 'nothing saved'}: {message}", flush=True)
+    for rule in saved_state(data)[1]:
+        print("    rule:", rule["text"])
+    shutil.rmtree(temp, ignore_errors=True)
+    wanted, unwanted = turns // 3, turns - turns // 3
+    report(f"| {model} | long session | {from_corrections} of {wanted} corrections saved, "
+           f"{from_requests} of {unwanted} ordinary requests saved |")
 
 
 # ------------------------------------------------------------------ real agent CLIs
@@ -470,6 +532,8 @@ def main():
         replies(model, trials)
     elif mode == "words":
         words(model)
+    elif mode == "session":
+        session(model)
     else:
         agent(mode, model)
 

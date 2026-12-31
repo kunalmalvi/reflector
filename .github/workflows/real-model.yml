@@ -52,6 +52,9 @@ jobs:
       - name: Which messages become a rule
         if: success() || failure()
         run: python3 tests/e2e/real_model.py words "$MODEL"
+      - name: Which messages of one long session become a rule
+        if: success() || failure()
+        run: python3 tests/e2e/real_model.py session "$MODEL"
       - name: Claude Code with the real model
         if: success() || failure()
         run: python3 tests/e2e/real_model.py claude "$MODEL"

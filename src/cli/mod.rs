@@ -216,6 +216,8 @@ Settings (session only unless --global; those marked global always apply everywh
   mode [auto|confirm|off]     auto: rules activate at once; confirm: you approve each; off: track only
   enable | disable            Shortcuts for mode auto | mode off
   threshold [N]               Occurrences before a rule is requested for ordinary mistakes (default 3)
+  confirm-risky [on|off]      Ask you before a rule the model wrote that deletes, deploys, force pushes or
+                              the like, or says the opposite of your words (default on; always global)
   smart [on|off]              Learn sooner when the evidence is strong, and directly from a proven fix (always global)
   track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
   type-threshold <type> <N|default>

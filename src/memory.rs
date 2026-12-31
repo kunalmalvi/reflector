@@ -82,6 +82,50 @@ fn memory_file(store: &Store, root: &str) -> PathBuf {
     store.dir.join("projects").join(format!("{}.json", &hash[..16]))
 }
 
+/// Where a project's memory is: one file however its folder is reached, through a link or not.
+struct Place {
+    /// The project's real folder.
+    root: String,
+    file: PathBuf,
+    /// Where versions before 1.7.0 kept it, when the folder was reached through a link.
+    linked: Option<PathBuf>,
+}
+
+fn place(store: &Store, cwd: &str) -> Place {
+    let spelled = project_root(cwd).to_string_lossy().into_owned();
+    let start = resolve(if cwd.is_empty() { "." } else { cwd });
+    let real = std::fs::canonicalize(&start).map_or(start, without_verbatim);
+    let root = project_root(&real.to_string_lossy()).to_string_lossy().into_owned();
+    let file = memory_file(store, &root);
+    let linked = Some(memory_file(store, &spelled)).filter(|old| *old != file && old.is_file());
+    Place { root, file, linked }
+}
+
+/// Windows spells a real path `\\?\C:\…`, which is not what a program's directory looks like.
+fn without_verbatim(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
+/// Adds what `other` holds and `data` does not.
+fn merge(data: &mut Memory, other: Memory) {
+    for gone in other.removed {
+        if !data.removed.contains(&gone) {
+            data.removed.push(gone);
+        }
+    }
+    for mut rule in other.rules {
+        if data.removed.contains(&rule.text) || data.rules.iter().any(|k| k.text == rule.text) {
+            continue;
+        }
+        rule.id = format!("k{}", data.next_id);
+        data.next_id += 1;
+        data.rules.push(rule);
+    }
+}
+
 fn read(file: &std::path::Path, root: &str) -> io::Result<Memory> {
     let raw = read_if_present(file)?;
     Ok(raw
@@ -100,18 +144,28 @@ pub fn load_memory(store: &Store, cwd: &str) -> Memory {
 }
 
 pub fn try_load_memory(store: &Store, cwd: &str) -> io::Result<Memory> {
-    let root = project_root(cwd).to_string_lossy().into_owned();
-    read(&memory_file(store, &root), &root)
+    let place = place(store, cwd);
+    let mut data = read(&place.file, &place.root)?;
+    if let Some(old) = &place.linked {
+        merge(&mut data, read(old, &place.root)?);
+    }
+    Ok(data)
 }
 
 pub fn update_memory<T>(store: &Store, cwd: &str, work: impl FnOnce(&mut Memory) -> T) -> io::Result<T> {
-    let root = project_root(cwd).to_string_lossy().into_owned();
-    let file = memory_file(store, &root);
-    with_lock(&file, || {
-        quarantine_if_corrupt(&file, |v| v.get("rules").is_some_and(Value::is_array));
-        let mut data = read(&file, &root)?;
+    let place = place(store, cwd);
+    with_lock(&place.file, || {
+        quarantine_if_corrupt(&place.file, |v| v.get("rules").is_some_and(Value::is_array));
+        let mut data = read(&place.file, &place.root)?;
+        if let Some(old) = &place.linked {
+            merge(&mut data, read(old, &place.root)?);
+        }
         let result = work(&mut data);
-        write_json_atomic(&file, &data.encode())?;
+        write_json_atomic(&place.file, &data.encode())?;
+        // Its contents are in the one file now; left behind, it would bring removed rules back.
+        if let Some(old) = &place.linked {
+            let _ = std::fs::remove_file(old);
+        }
         Ok(result)
     })
 }

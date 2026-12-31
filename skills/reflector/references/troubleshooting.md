@@ -27,6 +27,7 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 |---|---|---|
 | "Rule not saved" | Failed a validation check | Read the reasons. See `rule-validation.md`. |
 | The agent finished without writing the rule | It ignored the request | The Stop hook continues the turn once. The request is repeated once more on the next prompt. |
+| A rule shows as proposed although mode is `auto` | It asks for something hard to undo, or seems to say the opposite of your words | `/reflector approve rN` if it is right, `/reflector reject rN` if not. `/reflector confirm-risky off` stops the check. |
 | Proposed rules or revisions pile up | Confirm mode | `/reflector approve all`, or `/reflector mode auto` |
 | "No Reflector session found for this directory" | The command changes a session and was run outside the project | Run it from the project directory, or pass `--session <id>`. |
 | A rule keeps being violated | The rule targets the symptom, not the cause | After 2 recurrences the agent is asked to revise it. You can also run `/reflector revise rN "..."`. |

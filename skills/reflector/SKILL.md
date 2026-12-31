@@ -121,6 +121,7 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 | `mode auto\|confirm\|off`, `enable`, `disable` | Rule generation for this session (`--global` changes the default) |
 | `threshold <N>` | Occurrences needed when the evidence is ordinary |
 | `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
+| `confirm-risky on\|off` | Whether a risky rule you write waits for the user |
 | `report` | Session report with each rule's verdict and the rules worth keeping |
 | `export [--proven]` | Active rules as Markdown, for the user to keep permanently if they want |
 | `clear` | Delete this session's mistakes and rules |
@@ -132,6 +133,8 @@ The `UserPromptSubmit` hook runs `/reflector <command>` (on Codex also `$reflect
 | `doctor` | Check the installation |
 
 ## Guardrails
+
+- A rule you write that deletes data, deploys, publishes, force pushes or runs as root waits for the user, and so does one that says the opposite of the words it quotes. When Reflector says a rule was proposed, tell the user how to approve it. Do not approve it for them.
 
 - Mistake logs stay with their session (`/clear` deletes them; files are pruned after 72 hours). By default the project keeps only rules from a confirmed fix, the user's standing instruction (noticed by the hooks, or quoted by you), or the user's own `add` and `remember`. `memory on` also keeps the model's rules that stopped a repeated mistake; `memory off` keeps none.
 - Additive: rules never replace your other instructions, and safety-weakening rules are rejected.

@@ -28,7 +28,7 @@ use crate::engine::{
     rules_for_tool_call, rules_relevant_to_prompt, Event, RuleSource,
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
-use crate::rules::{live, parse_rule, validate_rule};
+use crate::rules::{hard_to_undo, live, parse_rule, validate_rule};
 use crate::state::{
     Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, RuleStatus, State, Store,
 };
@@ -1069,7 +1069,12 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         match add_rule(state, text, pid.as_deref(), RuleSource::Auto, cfg) {
             Ok(res) => {
                 let how = if res.rule.status == RuleStatus::Proposed && !subagent {
-                    format!("proposed (approve with /reflector approve {})", res.rule.id)
+                    let why = if cfg.mode == Mode::Confirm {
+                        ""
+                    } else {
+                        ", as it asks for something hard to undo"
+                    };
+                    format!("proposed{why} (approve with /reflector approve {})", res.rule.id)
                 } else {
                     res.rule.status.to_string()
                 };
@@ -1099,7 +1104,8 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         if same {
             continue;
         }
-        let held = cfg.mode == Mode::Confirm
+        let risky = cfg.confirm_risky && parse_rule(text).is_some_and(|rule| hard_to_undo(&rule));
+        let held = (cfg.mode == Mode::Confirm || risky)
             && rule_index(state, id).is_some_and(|r| state.rules[r].status == RuleStatus::Active);
         let result = if held {
             propose_revision(state, id, text)

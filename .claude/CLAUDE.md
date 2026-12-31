@@ -17,7 +17,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | `engine/mod.rs` | `record_mistake()` groups mistakes into patterns and returns the event (`Threshold`, `Recurrence`, `Revise`) with `warn` and `identical` flags. `needed()` sets how much evidence a rule takes, and `learn_from_fixes()` saves the rule a proven fix speaks for. Rule storage, ranking and verdicts. |
 | `engine/guard.rs` | Preflight, stale-edit guard, thrash breaker, and the call log that learns what fixed a failure |
 | `engine/messages.rs` | Request, warning, revision and reminder text, draft rules, the note about corrections, and `parse_agent_reply()` for the Stop hook |
-| `engine/quoted.rs` | Rules the model wrote by quoting the user: `heard()` checks the words are in this turn's typed prompt, `save_quoted()` adds or replaces the rule. The check proves whose words they are, not what they mean. |
+| `engine/quoted.rs` | Rules the model wrote by quoting the user: `heard()` checks the words are in this turn's typed prompt, `save_quoted()` adds or replaces the rule. The check proves whose words they are, not what they mean: `says_opposite()` and `rules::hard_to_undo()` hold the plain risky cases for approval, and `unsaid()` names what the model added. |
 | `rules.rs` | `parse_rule()`, `validate_rule()`, `rule_triggers()` (commands, tools, file types, paths) |
 | `text.rs` | Regular expressions, redaction, tokenising with stemming and synonyms, fingerprints, argument splitting, timestamps, hashing |
 | `state.rs` | Typed records, `Store` (state directory and environment), locking, atomic writes, corrupt-file recovery, config, latest-session pointer, pruning |
@@ -57,6 +57,8 @@ Platform differences to keep in mind:
 - Claude Code auto-loads `hooks/hooks.json`. Do not also list it in `.claude-plugin/plugin.json`, or it loads twice.
 
 ## Tests
+
+`docs/capabilities.md` is generated: after a change to a harness, run `UPDATE_DOCS=1 cargo test --test capabilities`. `scripts/bench.py` times the hooks.
 
 ```bash
 cargo fmt --check
