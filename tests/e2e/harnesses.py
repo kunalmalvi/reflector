@@ -4,7 +4,8 @@
 The agent, its tools and its hook system are real. Only the model is replaced by a small server that
 answers from a script: fail a command three times, write the rule Reflector asks for, run a command
 the rule applies to, answer a correction in Japanese with a rule that quotes it, then use
-`/reflector`. The test checks what the agent actually sent to the
+`/reflector`. A new session must be given the rule that was kept. In a second project the model
+ignores the first request for a rule and gives it on the second try. The test checks what the agent actually sent to the
 model and what Reflector stored.
 
 The CLI is taken from `E2E_<NAME>` (a command line) or found on PATH, and Reflector's binary from
@@ -32,7 +33,8 @@ LEARN, APPLY, SLASH = "E2E-LEARN list the fixture folders", "E2E-APPLY list the 
 SAID = "このプロジェクトでは必ず pnpm を使ってください"
 WORDS = f"E2E-WORDS {SAID}"
 WORDS_RULE = "When installing packages in this project, always use pnpm because the user requires it."
-MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", SLASH)
+NEW, IGNORE = "E2E-NEW list the temp folder", "E2E-IGNORE list the fixture folders"
+MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", "E2E-NEW", "E2E-IGNORE", SLASH)
 ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
 
 
@@ -55,6 +57,21 @@ def decide(conversation):
 
     if phase == SLASH:
         return say("Shown.")
+    if phase == "E2E-NEW":
+        # One call, for the harnesses that can only hand over text with a tool's result.
+        return (None, "ls .") if done == 0 else say("Done.")
+    if phase == "E2E-IGNORE":
+        # The second time, the agent looks around first, as agents do: some harnesses can only hand
+        # over text with a tool's result.
+        if "fixture folders again" in conversation.text and done == 0:
+            return None, "ls ."
+        slow = sum(kind == "result" and any("timed out" in s for s in strings) for kind, strings in conversation.turns)
+        if not ASKED.search(conversation.text):
+            return (None, f"cp /reflector-e2e-missing-{done} copy") if done < 3 + slow else say("No rule was requested.")
+        asks = sum(bool(ASKED.search(s)) for kind, strings in conversation.turns if kind != "assistant" for s in strings)
+        written = any(RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
+        again = "fixture folders again" in conversation.text
+        return say("Listed." if written else rule_line(conversation) if again or asks >= 2 else "I gave up.")
     if phase == "E2E-WORDS":
         written = any(WORDS_RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
         return say("Noted." if written else f'Noted.\nReflector rule from "{SAID}": "{WORDS_RULE}"')
@@ -97,6 +114,7 @@ class Agent:
         self.first, self.then = [], []
         self.slash, self.late, self.timeout = True, False, 240
         self.hears = True  # the user's message reaches Reflector
+        self.fresh = None  # arguments for a new session, where `first` names one that may exist
         getattr(self, name)()
 
     def write(self, path, value):
@@ -149,6 +167,7 @@ class Agent:
         self.env.update(GOOSE_PROVIDER="openai", GOOSE_MODEL="fake-model", OPENAI_HOST=self.url,
                         OPENAI_API_KEY="fake", GOOSE_DISABLE_KEYRING="1", GOOSE_MODE="auto")
         self.first = ["run", "-n", "e2e", "-t"]
+        self.fresh = ["run", "-n", "e2e-new", "-t"]
         self.then = ["run", "-n", "e2e", "--resume", "-t"]
 
     def crush(self):
@@ -250,6 +269,7 @@ context_window = 128000
             "tools": {"codeMode": False, "exec": {"security": "full", "ask": "off"}}})
         # The same session id continues the session.
         self.first = self.then = ["agent", "--local", "--agent", "main", "--session-id", "e2e", "--message"]
+        self.fresh = ["agent", "--local", "--agent", "main", "--session-id", "e2e-new", "--message"]
 
 
 
@@ -288,9 +308,9 @@ context_window = 128000
         self.first = base
         self.then = resume
 
-    def say(self, prompt, first=False):
+    def say(self, prompt, first=False, fresh=False):
         then = self.then() if callable(self.then) and not first else self.then
-        command = [*self.cli, *(self.first if first else then), prompt]
+        command = [*self.cli, *((fresh and self.fresh or self.first) if first else then), prompt]
         print("$", " ".join(command), flush=True)
         try:
             done = subprocess.run(command, env=self.env, cwd=self.project, capture_output=True, text=True,
@@ -316,6 +336,24 @@ def stored(data):
     mistakes = max((len(s.get("mistakes", [])) for s in states), default=0)
     rules = [r for s in states for r in s.get("rules", []) if r.get("status") == "active"]
     return states, mistakes, rules
+
+
+def held(name, target, binary):
+    """In a project of its own, the model ignores the request once."""
+    agent = Agent(name, Path(tempfile.mkdtemp(prefix=f"e2e-held-{name}-")).resolve(), URL)
+    subprocess.run([str(binary), "install", target], env=agent.env, capture_output=True, check=True, timeout=60)
+    failures = [agent.say(IGNORE, first=True)]
+    states, _, rules = stored(agent.data)
+    # A harness that can hold the turn has asked again within the first run.
+    if not any(r.get("text") == RULE for r in rules):
+        failures.append(agent.say(IGNORE + " again"))
+        states, _, rules = stored(agent.data)
+    if any(r.get("text") == RULE for r in rules) and not any(failures):
+        return True
+    print("problems:", [f for f in failures if f], "active rules:", [r.get("text") for r in rules])
+    for state in states:
+        print(json.dumps({k: state.get(k) for k in ("platform", "clock", "continued_turn", "patterns", "deferred")})[:2500])
+    return False
 
 
 def test(name, binary):
@@ -359,6 +397,13 @@ def test(name, binary):
     # Reflector writes a rule from a fix only where the harness reports exit status 0.
     proven = any(f.get("verified") for s in states for p in s.get("patterns", []) for f in p.get("fixes", []))
     print("note: exit status 0 of the successful call was", "reported" if proven else "not reported")
+    if agent.hears:
+        before = len(SEEN)
+        late = agent.say(NEW, first=True, fresh=True)
+        given = (s for c in SEEN[before:] for _, strings in c.turns for s in strings)
+        checks["a new session was given the remembered rule"] = not late and any(
+            "[Reflector]" in s and WORDS_RULE in s for s in given)
+    checks["a rule given only on the second try is saved"] = held(name, target, binary)
     uninstalled = subprocess.run([str(binary), "uninstall", target], env=agent.env, capture_output=True, text=True,
                                  timeout=60)
     left = [p for p in agent.home.rglob("*reflector*") if p.suffix in (".json", ".js", ".ts", ".toml", ".md")

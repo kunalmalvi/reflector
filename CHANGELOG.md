@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1
+
+### Changed
+
+- Huge tool output and replies are cut to their two ends before they are searched for secrets, so megabytes cost no more than kilobytes. A failed command with 8 MB of output took up to 1 s and now takes about 0.1 to 0.2 s.
+- Each harness test now also checks that a new session is given the kept rule, and that a rule given only on the second request is saved.
+
 ## 1.5.0
 
 Corrections and failures that some harnesses lost are now caught. Every harness test sends a correction the phrase lists cannot read and checks that it becomes a rule.

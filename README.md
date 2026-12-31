@@ -174,7 +174,7 @@ There is **nothing to compile**: the repository ships ready-made programs.
 
 ### Tested with the real tool
 
-When the program changes, CI installs Reflector into the real tool, has it work through a failing task, and checks that a rule is requested, saved and applied. For the tools set up with `reflector install`, it then uninstalls and checks that nothing is left. A scripted stand-in plays the AI model. Checks run on Linux and, for most tools, Windows and macOS.
+When the program changes, CI installs Reflector into the real tool, has it work through a failing task, and checks that a rule is requested, saved, applied and given to the next session, also when the model answers only on the second request. Claude Code and Codex have their own test. For the tools set up with `reflector install`, it then uninstalls and checks that nothing is left. A scripted stand-in plays the AI model. Checks run on Linux and, for most tools, Windows and macOS.
 
 | Harness | Install name | Good to know |
 |---|---|---|
@@ -360,7 +360,7 @@ No. Rules learned from a confirmed fix cost nothing, because Reflector writes th
 <details>
 <summary><b>Does it slow my agent down?</b></summary>
 
-Each hook starts a small native program. On Linux it takes about 5 to 15 ms in a typical session, and about 50 ms in a very large one.
+Each hook starts a small native program. On Linux it takes about 1 to 10 ms in a typical session, and about 50 ms in a very large one. A tool that prints 8 MB costs under half a second.
 </details>
 
 <details>

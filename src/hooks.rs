@@ -389,7 +389,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
         ));
         mark_injected(state);
     } else {
-        let relevant = rules_relevant_to_prompt(state, prompt, 2);
+        let relevant = rules_relevant_to_prompt(state, take_chars(prompt, 20_000), 2);
         if !relevant.is_empty() {
             let listed: Vec<String> = relevant
                 .iter()
@@ -442,7 +442,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         let command = if targets.command.is_empty() {
             String::new()
         } else {
-            truncate(&one_line(&redact(&targets.command)), 200)
+            truncate(&one_line(&redact_start(&targets.command, 400)), 200)
         };
         let hash = hash_input(tool, tool_input);
         note_call(
@@ -1149,7 +1149,7 @@ fn on_stop(
         .collect::<Vec<_>>()
         .join(" ");
     state.last_reply.turn = turn;
-    state.last_reply.excerpt = truncate(&one_line(&redact(&plain)), 200);
+    state.last_reply.excerpt = truncate(&one_line(&redact_start(&plain, 400)), 200);
     let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
     // After the lines that answer a request, so that one correction is not saved twice.
     let mut from_words = Vec::new();

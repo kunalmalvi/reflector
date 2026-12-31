@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use crate::state::{MistakeType, Source};
 use crate::text::{
-    clip, fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_start,
-    take_chars, tokenize, truncate, unique, Re,
+    fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_clip,
+    redact_start, take_chars, tokenize, truncate, unique, Re,
 };
 
 /// One detected mistake, before it is grouped into a pattern.
@@ -723,7 +723,7 @@ fn classify(tool: &str, head: &str, text: &str) -> (MistakeType, &'static str) {
 /// mistakes.
 pub fn detect_tool_failure(input: &Value) -> Option<Detection> {
     // Redacted before clipping, which could cut a credential in two and hide its shape.
-    let text = clip(&redact(&extract_failure(input)?));
+    let text = redact_clip(&extract_failure(input)?);
     let denial = re!(
         r"(?i)user (doesn't|does not) want|was (rejected|denied) by the user|user (rejected|denied|declined)|permission to use .* (was )?denied|operation (was )?cancell?ed by (the )?user|interrupted by user"
     );
