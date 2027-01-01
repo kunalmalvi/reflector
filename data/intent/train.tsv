@@ -23527,6 +23527,2046 @@
 1	toute nouvelle fonction vient avec son test unitaire
 0	telefon numarası için regex yazar mısın
 1	dự án không viết snapshot test
+1	no, here we use tabs not spaces
+1	nope. single quotes in this repo, always
+1	in this project we branch off develop, never main
+1	we squash before merging fyi
+1	no no, we use pnpm here. don't touch package-lock
+1	just so you know, all timestamps are stored in UTC in this codebase
+1	money is always integer cents here, never floats!!
+1	we write the failing test first, then the fix
+1	in this repo commit messages start with the ticket id, like PAY-123: ...
+1	no, we don't use lodash here, native methods only
+1	btw we keep tests right next to the source file, foo.test.ts beside foo.ts
+1	our components are PascalCase, hooks start with use
+1	comments are in english in this project even if i write to you in french
+1	please always run make lint before you commit anything
+1	no, in this codebase it's 4 spaces
+1	we're a vitest shop, not jest
+1	dont add semicolons, we dont use them here
+1	from now on put new migrations in db/migrations with a timestamp prefix
+1	we do conventional commits here. feat:, fix:, chore: etc
+1	error messages go through the i18n file, no hardcoded strings, that's how we do it
+1	actually in this project we never commit straight to main
+1	here we format dates as DD/MM/YYYY for the UI but ISO everywhere else
+1	we use Decimal for prices. float is banned
+1	remember that we work on the `staging` branch and PRs go there
+1	in our repo every public function gets a docstring, google style
+1	no, the convention here is snake_case for file names
+1	use uv for anything python related, we dropped pip a while ago
+1	we run unit tests before the e2e ones, e2e takes forever
+1	keep lines under 100 chars in this project
+1	i prefer you reply in english but all the UI copy has to be spanish, always
+1	we don't write comments that just restate the code here
+1	here we name branches feature/<ticket>-short-desc
+1	for this codebase: trailing commas yes, default exports no
+1	no, we never use any in typescript here, use unknown and narrow it
+1	our timezone for reports is America/Sao_Paulo, convert only at display time
+1	we rebase, we dont merge main into feature branches
+1	in this repo you have to sign off commits (-s)
+1	not npm. yarn. we always use yarn here
+1	all API handlers live under src/routes, one file per resource, keep it that way
+1	we log in json with structlog, no print statements ever
+1	just a heads up, in this project double quotes for strings, black handles it
+1	we always update the CHANGELOG in the same PR
+1	in here the rule is no new dependencies without asking me first
+1	we keep sql in .sql files, not inline
+1	before pushing we run the typecheck. every time
+1	commit messages: imperative mood, lowercase, no period at the end. thats our style
+1	no, styles go in css modules here, not inline
+1	we use zod for all input validation in this app
+1	the way we do it here: feature flags in config/flags.yaml, never env vars
+1	amounts are stored with the currency code next to them, always, we had a bug once
+1	we dont mock the database in this repo, tests hit a real postgres in docker
+1	in this project go code is gofmt'd and errors are wrapped with %w
+1	no emojis in commit messages or logs pls, project rule
+1	we put types in types.ts per folder, not one giant file
+1	here we use early returns instead of nested ifs
+1	i should've said: this repo uses spaces, 2 of them
+1	we always write PR descriptions in german, the reviewers are in Berlin
+1	when you add an endpoint here you also add it to openapi.yaml, always
+1	we don't use classes in this codebase, just functions
+1	prices are shown in CHF with two decimals, rounded half-even. thats the house rule
+1	in this repo the integration tests run first actually, then unit
+1	no, we call them services/ not managers/
+1	new env vars must be added to .env.example too, that's our habit
+1	we pin exact versions in package.json here
+1	for this project use date-fns, moment is out
+1	kebab-case for css classes here pls
+1	we never force push on shared branches
+1	docs live in /docs as markdown, not in the wiki, going forward
+1	no, hier we tag releases like v1.2.3 with annotated tags
+1	variables in english, comments in english, chat with me however
+1	always use the logger from lib/log, not console.log, in this project
+1	we work trunk based here, short branches, merged same day
+1	every bug fix comes with a regression test, no exceptions
+1	we use tailwind here so don't write raw css
+1	in our team the test file is named test_<module>.py and sits in tests/unit
+1	cron schedules in this infra are all UTC, keep them that way
+1	we ask for review from two people before merge
+1	going forward use absolute imports with @/ in this repo
+0	no, the one in utils, not the one in lib
+0	in this project the bug is in the parser
+0	in this repo where is the config?
+0	no, redo the chart
+0	for this project I need a landing page
+0	here the button should be blue
+0	today we are on the login branch, fix the test there
+0	no, that's not what i asked, explain the function
+0	in this project how do we run the tests?
+0	do we use tabs or spaces here?
+0	what branch are we on rn
+0	can you write a commit message for these changes
+0	for this one commit just go straight to main, prod is down
+0	no, i meant line 42
+0	in this repo there are two configs, which one gets loaded?
+0	here the total is off by one cent, why
+0	we have a demo on thursday, help me make the dashboard load faster
+0	this project is a booking system for dentists
+0	no, still failing with the same error
+0	in this codebase i'm getting a circular import somewhere
+0	here's the stack trace from today
+0	can you convert these prices to euros
+0	the timezone on this server is wrong, how do i check it
+0	just for now skip the tests, i want to see it boot
+0	we're using react 18 here, is useId available?
+0	no, make it wider
+0	for this project we'll need a users table with email and created_at
+0	in this file rename tmp to buffer
+0	in this repo is there a script for seeding the db?
+0	here i want the sidebar to collapse on mobile
+0	we tried pnpm yesterday and the install hung, any idea why
+0	no, revert that
+0	in our app users can pay by card or bank transfer
+0	today add the export button to the invoices page
+0	never seen this error before, what does ECONNRESET mean
+0	it always crashes when i click save
+0	why do we use single quotes in this file and double in that one
+0	in this project the README is outdated, can you summarize what actually exists
+0	no, not that test, the flaky one in checkout
+0	for this repo i need a github action that builds on push
+0	here the date shows 1970, something's broken
+0	should we use vitest or jest here? what do you think
+0	we work with a client in japan, draft an email to them about the delay
+0	no, put it back where it was
+0	in this project how is auth handled?
+0	this branch has merge conflicts, help
+0	here, try this input: {"qty": -1}
+0	in the repo we have a folder called legacy, what's in it
+0	no, shorter
+0	i need the commit history for payments.py
+0	the migrations folder is huge, is that normal?
+0	can you add comments to this function, i dont get it
+0	in this component the label is in the wrong language, fix that one string
+0	for this task only, use 2 spaces in the snippet i'm pasting into slack
+0	we had a meeting about branching today, turn my notes into a summary
+0	here we go again, the build is red
+0	no, the chart should show weekly not daily
+0	in this project what does the Makefile do
+0	please run the tests now
+0	today only, don't push anything, i'm still reviewing
+0	we are porting this from python 2, where do we start
+0	no, i already ran that, didnt help
+0	for this customer the invoice must include their VAT number, add the field
+0	here the api returns money as a string, parse it in this handler
+0	in this repo the logo is in the wrong folder i think, can you find it
+0	no, delete the second paragraph
+0	we always get timeouts on fridays around 5pm, help me investigate
+0	this project needs a dark mode
+0	is it ok to commit the .env file here?
+0	in this project i want to try something: spike a graphql endpoint
+0	no, i want a bar chart
+0	here the header overlaps the table on safari
+0	did we ever write tests for the refund flow?
+0	no, the branch is called fix/auth-2 not fix/auth
+0	we use stripe in this app and the webhook is returning 400
+1	no, aquí usamos tabuladores, no espacios
+1	en este repo siempre comillas simples
+1	ojo que en este proyecto trabajamos sobre la rama develop, nunca sobre main
+1	nosotros hacemos squash antes de mergear
+1	no, acá se usa pnpm. nada de npm
+1	las fechas se guardan siempre en UTC y se muestran en hora de Buenos Aires
+1	el dinero en este proyecto va en centavos como enteros, jamás float
+1	primero escribimos el test que falla y después el código
+1	los commits van en inglés aunque hablemos en español
+1	aqui los mensajes de commit siguen conventional commits
+1	no uses moment, en este proyecto usamos dayjs
+1	los componentes van en src/components, uno por carpeta
+1	los nombres de archivo en kebab-case por favor, así lo hacemos acá
+1	los comentarios del código en español, es la norma del equipo
+1	antes de hacer push siempre corremos el linter
+1	no no, en este código son 4 espacios
+1	de ahora en adelante los mensajes de error al usuario van en español y los logs en inglés
+1	en el proyecto no usamos punto y coma
+1	las variables en camelCase, las constantes en MAYUSCULAS, como siempre aquí
+1	nunca se commitea directo a master en este repo
+1	usamos Decimal para los precios, recuérdalo
+1	acá las ramas se llaman feat/loquesea o fix/loquesea
+1	corremos primero los unitarios y al final los de integración
+1	aquí no se mockea la base de datos, levantamos un postgres con docker compose
+1	en esta app todo texto visible pasa por i18n, nada hardcodeado
+1	te aviso: para validar usamos zod en todos lados
+1	no, el convenio aquí es poner los tests en la carpeta __tests__
+1	cada PR tiene que actualizar el changelog, asi trabajamos
+1	preferimos funciones puras, nada de clases en este repo
+1	el importe siempre lleva la moneda al lado (ISO 4217), en todo el proyecto
+1	en nuestro equipo se hace rebase, no merge
+1	siempre con trailing commas acá
+1	el número de ticket va al principio del commit, ej: ABC-42 arregla x
+1	no, los estilos van en tailwind, aquí no escribimos css a mano
+1	aquí el horario de referencia para los cortes de caja es America/Mexico_City
+1	usamos poetry, no instales cosas con pip
+1	en este proyecto las líneas no pasan de 88 caracteres
+1	no pongas emojis en los logs, regla de la casa
+1	los endpoints nuevos se documentan en swagger siempre
+1	en este repo las migraciones nunca se editan una vez aplicadas, se crea otra
+1	las queries van en el repositorio, no en los controladores, así está montado y así seguimos
+1	redondeamos al final del cálculo, no por línea, siempre
+1	recuerda que aquí no subimos nada sin que pasen los tests
+1	en esta base de código los booleanos empiezan con is o has
+1	la documentación va en docs/ en markdown
+1	aquí preferimos async/await, nada de .then encadenados
+1	los tags de release llevan v delante, v2.3.0
+1	no, en este proyecto respondeme siempre en español aunque el código esté en inglés
+1	usamos yarn workspaces aqui, los paquetes compartidos van en packages/shared
+1	para este repo: comillas dobles en JSX, simples en el resto
+1	los secretos se leen del vault, nunca .env en producción, así lo hacemos
+0	no, el otro archivo
+0	no, el de la carpeta admin
+0	en este proyecto el bug está en el parser
+0	en este repo dónde está la configuración?
+0	no, rehaz el gráfico
+0	para este proyecto necesito una landing page
+0	aquí el botón debería ser azul
+0	hoy estamos en la rama de login, arregla el test ahí
+0	aquí usamos tabs o espacios? no me acuerdo
+0	no, me refería a la otra función
+0	en este proyecto qué hace el archivo core.py
+0	el total me sale con un céntimo de más, mira porqué
+0	solo por esta vez súbelo directo a main que es urgente
+0	puedes escribir el mensaje de commit de esto?
+0	acá me tira un 404 cuando entro al perfil
+0	este proyecto es una app para reservar canchas de pádel
+0	no, sigue igual
+0	necesito agregar un campo teléfono al formulario
+0	en este repo hay un script para cargar datos de prueba?
+0	cambia el nombre de la variable x a contador en este archivo
+0	por ahora no corras los tests, solo quiero verlo levantado
+0	la fecha sale en inglés en esta pantalla, arréglalo
+0	aqui el menú se ve cortado en el móvil
+0	qué zona horaria tiene el servidor?
+0	no, deshaz eso
+0	ayer instalamos pnpm y se rompió todo, ayúdame
+0	en nuestra tienda se puede pagar con bizum y tarjeta
+0	nunca había visto este error, qué significa EADDRINUSE
+0	siempre me da timeout al subir fotos
+0	para este cliente la factura tiene que mostrar el IVA desglosado, añádelo
+0	me conviertes 2500 pesos a dólares?
+0	la rama se llama hotfix-pagos, cambiate a esa
+0	en este proyecto cómo se despliega?
+0	no, hazlo más corto
+0	haz un diagrama de las tablas de este repo
+0	este componente necesita un estado de carga
+0	hoy vamos a migrar la tabla de usuarios, empieza por el esquema
+0	aquí el precio debería salir tachado cuando hay oferta
+0	tenemos reunión mañana, resume los cambios de la semana
+0	no, quiero una gráfica de líneas
+0	en el repo hay dos dockerfiles, cuál es el bueno?
+0	está fallando el test del carrito otra vez
+0	agrega comentarios a esta función que no la entiendo
+0	debería commitear el package-lock?
+0	en este proyecto quiero probar redis, haz una prueba rápida
+0	no, el correo para el cliente, no para el jefe
+0	aquí va el log completo, échale un ojo
+1	não, aqui a gente usa tab e não espaço
+1	neste repo é sempre aspas simples
+1	só pra avisar: nesse projeto a gente trabalha em cima da branch develop
+1	nós fazemos squash antes do merge
+1	não, aqui é pnpm, npm não
+1	datas sempre salvas em UTC, só converte pra São Paulo na tela
+1	dinheiro aqui é inteiro em centavos, nunca float
+1	a gente escreve o teste primeiro e depois implementa
+1	os commits são em inglês, mesmo a gente conversando em português
+1	aqui usamos conventional commits
+1	não usa axios, no projeto é fetch nativo
+1	componentes ficam em src/components, um por pasta
+1	nome de arquivo em kebab-case, é o nosso padrão
+1	comentários em português no código, combinado do time
+1	antes de dar push a gente sempre roda o lint e o typecheck
+1	nao, neste código a identação é 4 espaços
+1	daqui pra frente mensagem de erro pro usuário em português, log em inglês
+1	a gente não usa ponto e vírgula nesse projeto
+1	nunca commita direto na main aqui, abre PR
+1	preço é Decimal, guarda isso
+1	as branches aqui seguem tipo/numero-da-issue
+1	primeiro rodam os testes unitários, depois os e2e
+1	aqui não mockamos o banco, sobe o postgres no docker
+1	todo texto da tela passa pelo arquivo de tradução, sempre
+1	pra validação a gente usa yup aqui, não zod
+1	o nosso padrão é teste junto do arquivo, algo.spec.ts
+1	cada PR precisa atualizar o CHANGELOG
+1	nesse repo é função, nada de class component
+1	o valor sempre vem acompanhado do código da moeda, em tudo
+1	no nosso time é rebase e não merge
+1	vírgula no final das listas, sempre, aqui é assim
+1	coloca o número do card no começo do commit, como a gente faz
+1	não, estilo aqui é styled-components, nada de css solto
+1	fechamento do dia é sempre no fuso de Brasília
+1	usamos uv pra gerenciar dependencia, esquece o pip
+1	linhas com no máximo 120 colunas neste projeto
+1	sem emoji em commit, regra daqui
+1	endpoint novo tem que entrar na collection do postman, sempre
+1	migration aplicada não se edita aqui, cria uma nova
+1	query só dentro de repositories/, controller não fala com o banco
+1	a gente arredonda só no total, nunca item por item
+1	lembra que aqui nada sobe sem teste passando
+1	booleanos começam com is/has neste código
+1	documentação vai na pasta docs, em markdown
+1	aqui é async/await, sem encadear then
+1	as tags de versão são tipo v3.1.0
+1	pode me responder em português sempre, mas o código fica em inglês
+1	neste monorepo o que é compartilhado vai em packages/common
+1	aspas duplas no python daqui, o ruff já formata assim
+1	variáveis de ambiente novas tem que ir pro .env.example também
+1	a gente trata erro com Result, não lança exception nesse projeto
+1	nas telas o formato de data é dd/mm/aaaa, em todo lugar
+0	não, o outro arquivo
+0	não, o que está na pasta services
+0	neste projeto o bug está no parser
+0	nesse repo onde fica a config?
+0	não, refaz o gráfico
+0	pra esse projeto preciso de uma landing page
+0	aqui o botão devia ser azul
+0	hoje estamos na branch de login, corrige o teste lá
+0	a gente usa tab ou espaço aqui?
+0	não, era a outra função
+0	o que faz o worker.py nesse projeto?
+0	o total tá vindo com um centavo a mais, por quê
+0	só dessa vez manda direto na main, produção caiu
+0	me ajuda a escrever a mensagem desse commit
+0	aqui dá erro 500 quando salvo o perfil
+0	esse projeto é um app de delivery de marmita
+0	não, continua quebrado
+0	preciso adicionar um campo de CPF no cadastro
+0	tem algum script de seed nesse repo?
+0	renomeia data pra payload nesse arquivo
+0	por enquanto ignora os testes, quero só ver rodando
+0	a data aparece em inglês nessa tela, arruma
+0	aqui o menu some no celular
+0	qual o fuso do servidor?
+0	não, desfaz isso
+0	ontem atualizamos o node e o build quebrou, ajuda
+0	no nosso site dá pra pagar com pix e boleto
+0	nunca vi esse erro, o que é segfault
+0	sempre trava quando anexo pdf grande
+0	pra esse cliente a nota precisa mostrar o ISS separado
+0	converte 300 reais em euro pra mim
+0	a branch chama ajuste-frete, muda pra ela
+0	como faz o deploy desse projeto?
+0	não, deixa mais curto
+0	faz um diagrama das tabelas
+0	esse componente precisa de um loading
+0	hoje vamos refatorar o módulo de estoque, começa por onde?
+0	aqui o preço antigo tem que aparecer riscado
+0	tenho reunião amanhã, resume o que mudou na semana
+0	não, quero gráfico de pizza
+0	tem dois docker-compose no repo, qual usa?
+0	o teste do carrinho falhou de novo
+0	comenta essa função que eu não entendi
+0	devo commitar o yarn.lock?
+0	nesse projeto queria testar kafka, faz uma poc rápida
+0	não, o email é pro fornecedor
+0	segue o log completo, dá uma olhada
+1	non, ici on utilise des tabulations pas des espaces
+1	dans ce dépôt c'est toujours des guillemets simples
+1	je précise: sur ce projet on bosse sur la branche develop, pas main
+1	chez nous on squash avant de merger
+1	non, ici c'est pnpm, jamais npm
+1	les dates sont stockées en UTC, on convertit en Europe/Paris seulement à l'affichage
+1	les montants sont en centimes (entiers), jamais de float ici
+1	on écrit d'abord le test qui échoue, ensuite le code
+1	les messages de commit sont en anglais même si on se parle en français
+1	ici on suit conventional commits
+1	pas de lodash dans ce projet stp, on n'en met nulle part
+1	les composants vont dans src/components, un dossier chacun
+1	noms de fichiers en kebab-case, c'est la convention ici
+1	les commentaires en français dans le code, règle d'équipe
+1	avant de pousser on lance toujours ruff et mypy
+1	non non, dans ce code c'est 4 espaces
+1	à partir de maintenant les messages d'erreur côté utilisateur sont en français et les logs en anglais
+1	on ne met pas de point-virgule sur ce projet
+1	on ne commit jamais directement sur main ici
+1	les prix en Decimal, retiens le
+1	nos branches s'appellent feature/XXX ou bugfix/XXX
+1	on lance les tests unitaires avant ceux d'intégration
+1	ici on ne mocke pas la base, on utilise testcontainers
+1	tout texte affiché passe par les fichiers de traduction
+1	pour la validation on utilise pydantic partout
+1	chez nous les tests sont dans tests/ avec la même arborescence que src/
+1	chaque MR doit mettre à jour le changelog
+1	dans ce repo on écrit des fonctions, pas de classes
+1	un montant va toujours avec sa devise, dans tout le code
+1	on rebase, on ne merge pas main dans les branches
+1	virgule finale obligatoire ici
+1	le numéro de ticket en préfixe du commit, comme d'habitude chez nous
+1	non, le style ici c'est du scss modulaire, pas de styles inline
+1	la clôture comptable se fait à l'heure de Paris, toujours
+1	on utilise poetry, n'installe rien avec pip
+1	100 caractères max par ligne sur ce projet
+1	pas d'emoji dans les commits, c'est la règle
+1	tout nouvel endpoint doit être ajouté à la doc openapi
+1	une migration déjà appliquée ne se modifie pas ici
+1	les requêtes SQL restent dans le dossier dao, nulle part ailleurs
+1	on arrondit seulement à la fin, jamais ligne par ligne
+1	rien ne part en prod sans tests verts, on fonctionne comme ça
+1	les booléens commencent par is ou has dans ce code
+1	la doc se met dans docs/ en markdown
+1	ici on préfère async/await aux chaînes de then
+1	les tags de version sont du genre v1.4.0
+1	tu peux me répondre en français, mais le code reste en anglais
+1	dans ce monorepo le code partagé va dans libs/
+1	les nouvelles variables d'env on les ajoute aussi dans .env.sample
+1	sur ce projet on lève des exceptions métier, jamais Exception tout court
+1	les dates à l'écran c'est jj/mm/aaaa partout
+1	on signe nos commits avec GPG ici
+0	non, l'autre fichier
+0	non, celui dans le dossier api
+0	dans ce projet le bug est dans le parseur
+0	dans ce repo elle est où la config ?
+0	non, refais le graphique
+0	pour ce projet j'ai besoin d'une landing page
+0	ici le bouton devrait être bleu
+0	aujourd'hui on est sur la branche login, corrige le test là-bas
+0	on utilise des tabs ou des espaces ici ?
+0	non je parlais de l'autre fonction
+0	il fait quoi le fichier utils.py dans ce projet
+0	le total a un centime de trop, pourquoi
+0	juste pour cette fois pousse direct sur main, c'est urgent
+0	tu peux me rédiger le message de commit ?
+0	ici j'ai une erreur 403 quand j'ouvre le profil
+0	ce projet c'est une appli pour une médiathèque
+0	non ça plante toujours
+0	il faut ajouter un champ SIRET au formulaire
+0	y a un script de seed dans le repo ?
+0	renomme res en result dans ce fichier
+0	pour l'instant saute les tests je veux juste voir si ça démarre
+0	la date s'affiche en anglais sur cette page, corrige
+0	ici le menu est coupé sur mobile
+0	c'est quoi le fuseau horaire du serveur ?
+0	non, annule ça
+0	hier on a mis à jour django et plus rien ne marche
+0	sur notre site on peut payer par carte ou chèque
+0	jamais vu cette erreur, ça veut dire quoi OOMKilled
+0	ça plante toujours quand j'importe un gros csv
+0	pour ce client la facture doit afficher la TVA à 5,5, ajoute-le
+0	convertis 80 livres en euros
+0	la branche s'appelle correctif-panier, bascule dessus
+0	comment on déploie ce projet ?
+0	non, plus court
+0	fais moi un schéma des tables
+0	ce composant a besoin d'un spinner
+0	aujourd'hui on attaque la refonte de la page produit, on commence par quoi
+0	ici l'ancien prix doit être barré
+0	j'ai un point demain, résume les changements de la semaine
+0	non, je veux un histogramme
+0	il y a deux fichiers tsconfig, lequel est utilisé ?
+0	le test de paiement échoue encore
+0	commente cette fonction, je comprends rien
+0	est-ce que je dois commiter le lockfile ?
+0	sur ce projet j'aimerais tester htmx, fais un petit proto
+0	non, le mail c'est pour le comptable
+0	voilà le log complet, regarde
+1	no, aquí las fechas van en formato AAAA-MM-DD en todos los ficheros
+1	en este repo cada función pública lleva docstring, sí o sí
+1	nosotros no usamos ORM, SQL a mano con asyncpg
+1	ojo, el idioma de los mensajes de commit es catalán en este proyecto
+1	las pantallas nuevas van en src/features/nombre, no en pages
+1	aquí se trabaja contra la rama integracion, los PR van ahí
+1	nunca uses any en typescript, en este código no se permite
+1	acostúmbrate: aquí primero se corre make test y luego se commitea
+1	los nombres de tablas en plural y en snake_case
+1	no no, en este repo indentamos con 2 espacios
+1	aquí los impuestos se calculan siempre en el backend, el front solo muestra
+1	usamos pino para los logs, nada de console.log
+1	desde hoy los PR llevan captura de pantalla, así lo haremos
+1	en este proyecto el dinero nunca se suma entre monedas distintas sin convertir, regla fija
+1	por convención los hooks van en src/hooks
+1	el código en inglés, los textos de la web en portugués, siempre
+1	en este monorepo cada paquete tiene su propio README, mantenlo al día
+1	no subas archivos generados, aquí dist/ va en gitignore
+1	las horas de las citas se guardan con zona (timestamptz), siempre
+1	siempre firma los commits con -s aqui
+1	acá no se hace force push a ramas compartidas
+1	importaciones absolutas con ~/ en este proyecto
+1	si tocas un modelo, generas la migración en el mismo commit, así trabajamos
+1	usamos pytest con fixtures, no unittest
+1	los ficheros de componentes en PascalCase
+1	en esta app las fechas relativas ("hace 2 días") no se usan, fecha completa siempre
+1	un PR por ticket, no mezclamos cosas
+1	para http usamos httpx, requests no
+0	no, la otra pestaña
+0	en este proyecto se me colgó el hot reload, qué hago
+0	aquí, mira la línea 88, peta ahí
+0	no, ponlo debajo del título
+0	para este proyecto quiero un logo sencillo
+0	en este repo cuántos tests hay?
+0	usamos comillas simples? es que veo de las dos
+0	no, así no, el gráfico tiene que empezar en cero
+0	hoy toca la rama de reportes, mira por qué no exporta
+0	solo esta vez mete todo en un commit, tengo prisa
+0	el cliente está en Tokio, qué hora es allí ahora
+0	no, borra el segundo párrafo
+0	este proyecto tiene como tres años y nadie toca el módulo de envíos
+0	la moneda sale como $ y debería ser € en esta vista
+0	explícame este regex
+0	no, me equivoqué de repo, olvídalo
+0	puedes mirar por qué el docker tarda tanto en construir
+0	en esta función falta manejar la lista vacía
+0	hazme un correo para pedir las facturas de marzo
+0	no, el azul más oscuro
+0	aquí se duplican las filas al recargar
+0	para la demo del viernes pon datos falsos en el panel
+0	en el proyecto hay una carpeta vieja llamada bak, la borro?
+0	qué versión de python estamos usando?
+0	no, otra vez, y sin tablas
+0	el webhook de paypal responde 401 desde anoche
+0	necesito el SQL para sacar ventas por mes
+0	en este caso concreto deja el print, estoy depurando
+0	ya hice el rebase y salieron 14 conflictos, ayuda
+0	quiero que la landing tenga un formulario de contacto
+0	siempre que abro el modal se congela
+0	no, la factura de abril no la de mayo
+1	não, aqui data é sempre ISO 8601 nos arquivos
+1	neste repo toda função exportada tem jsdoc
+1	a gente não usa ORM, é SQL na mão
+1	os commits aqui são no imperativo e sem ponto final
+1	tela nova vai em src/features/nome, não em pages
+1	aqui o PR sempre aponta pra homolog
+1	any no typescript é proibido nesse código
+1	primeiro make test, depois commit. sempre assim
+1	nome de tabela no plural e snake_case
+1	não não, nesse repo são 2 espaços
+1	imposto é calculado só no backend aqui
+1	usamos o logger de lib/log, nada de console.log
+1	a partir de hoje todo PR vai com print da tela
+1	nunca soma valores de moedas diferentes sem converter, regra do projeto
+1	hooks ficam em src/hooks por convenção
+1	código em inglês, textos do site em espanhol, sempre
+1	cada pacote do monorepo tem seu README atualizado
+1	não versiona arquivo gerado, dist fica no gitignore
+1	horário de agendamento é sempre timestamptz
+1	a gente assina os commits aqui
+1	sem force push em branch compartilhada
+1	import absoluto com @/ nesse projeto
+1	mexeu no model, a migration vai no mesmo commit
+1	pytest com fixtures, a gente não usa unittest
+1	arquivo de componente em PascalCase
+1	um PR por tarefa, sem misturar
+1	pra http é httpx aqui, requests não
+0	não, a outra aba
+0	nesse projeto o hot reload parou, e agora?
+0	olha a linha 88, estoura ali
+0	não, põe embaixo do título
+0	quero um logo simples pra esse projeto
+0	quantos testes tem nesse repo?
+0	a gente usa aspas simples mesmo? vi as duas
+0	não, o gráfico tem que começar no zero
+0	hoje é a branch de relatórios, vê por que não exporta
+0	só hoje pode juntar tudo num commit, tô correndo
+0	o cliente tá em Lisboa, que horas são lá?
+0	não, apaga o segundo parágrafo
+0	esse projeto é antigo e ninguém mexe no módulo de envio
+0	o valor aparece em dólar e devia ser real nessa tela
+0	me explica esse regex
+0	não, era outro repositório, esquece
+0	por que o build do docker demora tanto
+0	nessa função falta tratar lista vazia
+0	escreve um email cobrando as notas de março
+0	não, um azul mais escuro
+0	aqui as linhas duplicam quando recarrego
+0	pra demo de sexta coloca dados fake no painel
+0	tem uma pasta old no projeto, posso apagar?
+0	qual versão do python a gente tá usando?
+0	não, de novo, sem tabela dessa vez
+0	o webhook do mercado pago tá dando 401 desde ontem
+0	preciso do SQL de vendas por mês
+0	nesse caso deixa o print aí, tô debugando
+0	fiz o rebase e deu 14 conflitos, socorro
+0	a landing precisa de um formulário de contato
+0	toda vez que abro o modal congela
+0	não, o boleto de abril e não o de maio
+1	non, ici les dates dans les fichiers c'est toujours ISO 8601
+1	dans ce repo chaque fonction exportée a sa jsdoc
+1	on n'utilise pas d'ORM, le SQL est écrit à la main
+1	les commits ici sont à l'impératif et sans point final
+1	les nouveaux écrans vont dans src/features/nom, pas dans pages
+1	ici les PR visent la branche recette
+1	any en typescript c'est interdit dans ce code
+1	d'abord make test, ensuite commit, toujours
+1	les tables au pluriel et en snake_case
+1	non non, dans ce dépôt c'est 2 espaces
+1	la TVA se calcule uniquement côté serveur chez nous
+1	on utilise le logger de lib/log, pas de console.log
+1	à partir d'aujourd'hui chaque PR a une capture d'écran
+1	on n'additionne jamais deux devises sans conversion, règle du projet
+1	les hooks vont dans src/hooks par convention
+1	code en anglais, textes du site en néerlandais, toujours
+1	on ne versionne pas les fichiers générés
+1	les heures de rendez-vous sont en timestamptz, toujours
+1	pas de force push sur les branches partagées
+1	imports absolus avec @/ sur ce projet
+1	si tu modifies un modèle, la migration part dans le même commit
+1	chez nous c'est pytest avec des fixtures, pas unittest
+1	les fichiers de composants en PascalCase
+1	une PR par ticket, on ne mélange pas
+1	pour les requêtes http on prend httpx, pas requests
+1	nos endpoints renvoient les erreurs au format problem+json, garde ça
+1	ici on documente les décisions dans docs/adr
+0	non, l'autre onglet
+0	dans ce projet le hot reload ne marche plus, je fais quoi
+0	regarde la ligne 88, ça casse là
+0	non, mets le sous le titre
+0	pour ce projet je voudrais un logo simple
+0	il y a combien de tests dans ce repo ?
+0	on utilise vraiment des guillemets simples ? je vois les deux
+0	non, le graphique doit commencer à zéro
+0	aujourd'hui c'est la branche reporting, regarde pourquoi l'export échoue
+0	juste cette fois mets tout dans un seul commit je suis pressé
+0	le client est à Montréal, il est quelle heure là-bas
+0	non, supprime le deuxième paragraphe
+0	ce projet a trois ans et personne ne touche au module livraison
+0	le prix s'affiche en dollars sur cette vue, il faut des euros
+0	explique moi cette regex
+0	non, c'était l'autre dépôt, laisse tomber
+0	pourquoi le build docker est si long
+0	dans cette fonction le cas liste vide n'est pas géré
+0	rédige un mail pour relancer les factures de mars
+0	non, un bleu plus foncé
+0	ici les lignes se dupliquent au rechargement
+0	pour la démo de vendredi mets des fausses données dans le tableau de bord
+0	il y a un dossier old dans le projet, je peux le virer ?
+0	on est sur quelle version de python ?
+0	non, recommence sans tableau
+0	le webhook stripe renvoie 401 depuis hier soir
+0	j'ai besoin du SQL des ventes par mois
+0	là laisse le print, je débogue
+0	j'ai fait le rebase et j'ai 14 conflits, au secours
+0	la landing doit avoir un formulaire de contact
+0	à chaque fois que j'ouvre la modale ça fige
+0	non, la facture d'avril pas celle de mai
+1	nein, hier nehmen wir Tabs statt Leerzeichen
+1	in diesem Repo immer einfache Anführungszeichen
+1	nur damit du es weißt: wir arbeiten hier auf dem develop-Branch, nie auf main
+1	bei uns wird vor dem Merge gesquasht
+1	nee, hier pnpm, kein npm
+1	Zeitstempel speichern wir immer in UTC, umgerechnet nach Europe/Berlin erst in der Anzeige
+1	Geldbeträge sind in diesem Projekt Integer in Cent, niemals float
+1	erst den fehlschlagenden Test schreiben, dann den Code, so machen wir das
+1	Commit-Messages auf Englisch, auch wenn wir deutsch chatten
+1	wir nutzen hier Conventional Commits
+1	kein lodash in diesem Projekt bitte
+1	Komponenten liegen in src/components, je ein Ordner
+1	Dateinamen in kebab-case, das ist hier Konvention
+1	Kommentare im Code auf Deutsch, Teamregel
+1	vor jedem Push lassen wir lint und typecheck laufen
+1	nein nein, in dieser Codebasis sind es 4 Leerzeichen
+1	ab jetzt sind Fehlermeldungen für Nutzer deutsch und Logs englisch
+1	Semikolons lassen wir in diesem Projekt weg
+1	direkt auf main committen wir hier nie
+1	für Preise BigDecimal, merk dir das
+1	Branches heißen bei uns feature/TICKET-beschreibung
+1	Unit-Tests laufen vor den Integrationstests
+1	wir mocken hier die Datenbank nicht, es läuft ein echter Postgres im Container
+1	jeder sichtbare Text geht durch die i18n-Dateien
+1	zur Validierung benutzen wir überall zod
+1	Testdateien liegen hier direkt neben der Quelldatei
+1	jeder PR muss das CHANGELOG ergänzen
+1	in diesem Repo schreiben wir Funktionen, keine Klassen
+1	Beträge immer zusammen mit dem Währungscode, im ganzen Code
+1	wir rebasen, main wird nicht in Feature-Branches gemergt
+1	trailing commas sind hier Pflicht
+1	die Ticketnummer kommt an den Anfang der Commit-Message
+1	nein, Styling läuft hier über CSS Modules, keine inline styles
+1	der Tagesabschluss rechnet immer in Schweizer Zeit
+1	wir verwalten Abhängigkeiten mit uv, pip bitte nicht
+1	maximal 120 Zeichen pro Zeile in diesem Projekt
+1	keine Emojis in Commits, Hausregel
+1	neue Endpunkte kommen immer auch in die OpenAPI-Datei
+1	eine angewendete Migration wird hier nicht mehr geändert
+1	SQL steht nur im repository-Paket, sonst nirgends
+1	gerundet wird erst ganz am Ende, nie pro Position
+1	ohne grüne Tests geht bei uns nichts raus
+1	booleans fangen in diesem Code mit is oder has an
+1	Doku gehört als Markdown nach docs/
+1	wir nehmen async/await, keine then-Ketten
+1	Release-Tags sehen bei uns so aus: v2.0.1
+1	du kannst mir immer auf Deutsch antworten, der Code bleibt englisch
+1	geteilter Code liegt in diesem Monorepo unter packages/shared
+1	neue Umgebungsvariablen bitte immer auch in .env.example eintragen
+1	Datumsformat in der Oberfläche ist TT.MM.JJJJ, überall
+1	unsere Commits werden signiert
+1	kein force push auf gemeinsame Branches
+1	in diesem Projekt absolute Imports mit @/
+1	wenn du ein Modell änderst, kommt die Migration in denselben Commit
+1	pytest mit Fixtures, unittest benutzen wir nicht
+1	ein PR pro Ticket, nichts mischen
+1	für HTTP nehmen wir httpx, nicht requests
+1	Interfaces haben bei uns kein I-Präfix
+1	Konstanten in GROSSBUCHSTABEN, wie immer hier
+1	wir arbeiten trunk-based, Branches leben höchstens zwei Tage
+1	zu jedem Bugfix gehört ein Regressionstest
+1	Secrets kommen aus dem Vault, nie in die .env, so läuft das hier
+1	die Java-Pakete heißen hier immer nach Feature, nicht nach Schicht
+1	wir exportieren nur named, kein default export
+1	in diesem Repo heißt der Hauptbranch trunk und von dort zweigen wir ab
+1	Logging über slf4j, kein System.out bei uns
+1	Fehler werden hier mit Kontext gewrappt, nie verschluckt
+1	Architekturentscheidungen halten wir in docs/adr fest
+0	nein, die andere Datei
+0	nein, die im Ordner services
+0	in diesem Projekt steckt der Bug im Parser
+0	wo ist in diesem Repo die Konfig?
+0	nein, mach das Diagramm neu
+0	für dieses Projekt brauche ich eine Landingpage
+0	hier sollte der Button blau sein
+0	heute sind wir auf dem Login-Branch, fix den Test dort
+0	benutzen wir hier Tabs oder Leerzeichen?
+0	nein, ich meinte die andere Funktion
+0	was macht die config.py in dem Projekt eigentlich
+0	die Summe ist um einen Cent daneben, warum
+0	nur dieses eine Mal direkt auf main pushen, ist dringend
+0	schreib mir bitte die Commit-Message dafür
+0	hier kommt ein 500er wenn ich das Profil speichere
+0	das Projekt ist eine App für unseren Sportverein
+0	nein, geht immer noch nicht
+0	ich brauche noch ein Feld für die IBAN im Formular
+0	gibt es im Repo ein Seed-Skript?
+0	benenn tmp in puffer um in der Datei
+0	lass die Tests erstmal weg, ich will nur sehen ob es startet
+0	das Datum wird auf der Seite englisch angezeigt, korrigier das
+0	hier ist das Menü auf dem Handy abgeschnitten
+0	welche Zeitzone hat der Server?
+0	nein, mach das rückgängig
+0	gestern haben wir node aktualisiert und seitdem baut nichts mehr
+0	bei uns im Shop kann man mit PayPal und Rechnung zahlen
+0	den Fehler hab ich noch nie gesehen, was heißt ECONNREFUSED
+0	es hängt immer wenn ich große Dateien hochlade
+0	für diesen Kunden muss die Rechnung 7% MwSt ausweisen, bau das ein
+0	rechne mir 90 Franken in Euro um
+0	der Branch heißt fix-warenkorb, wechsel dahin
+0	wie wird das Projekt deployed?
+0	nein, kürzer
+0	zeichne mir die Tabellen als Diagramm
+0	die Komponente braucht einen Ladezustand
+0	heute bauen wir die Produktseite um, womit fangen wir an?
+0	hier soll der alte Preis durchgestrichen sein
+0	morgen ist Meeting, fass die Änderungen der Woche zusammen
+0	nein, ich will ein Balkendiagramm
+0	es gibt zwei tsconfig Dateien, welche greift?
+0	der Checkout-Test ist schon wieder rot
+0	kommentier mir die Funktion, ich versteh sie nicht
+0	soll ich die lockfile mit committen?
+0	in dem Projekt will ich mal htmx ausprobieren, bau einen kleinen Prototyp
+0	nein, die Mail geht an den Steuerberater
+0	hier ist das ganze Log, schau mal drüber
+0	nein, der andere Tab
+0	das hot reload geht in dem Projekt nicht mehr
+0	schau Zeile 88, da knallt es
+0	nein, unter die Überschrift
+0	ich hätte gern ein schlichtes Logo für das Projekt
+0	wie viele Tests hat das Repo?
+0	nehmen wir wirklich einfache Anführungszeichen? ich seh beides
+0	nein, die y-Achse soll bei null anfangen
+0	heute ist der Reporting-Branch dran, schau warum der Export scheitert
+0	diesmal ausnahmsweise alles in einen Commit, ich hab's eilig
+0	der Kunde sitzt in Singapur, wie spät ist es da gerade
+0	nein, lösch den zweiten Absatz
+0	das Projekt ist drei Jahre alt und keiner traut sich ans Versandmodul
+0	der Preis steht hier in Dollar, muss Euro sein
+0	erklär mir diesen Regex
+0	nein, falsches Repo, vergiss es
+0	warum dauert der Docker-Build so lange
+0	in der Funktion fehlt der Fall mit leerer Liste
+0	schreib eine Mail wegen der März-Rechnungen
+0	nein, dunkleres Blau
+0	hier doppeln sich die Zeilen nach dem Neuladen
+0	für die Demo am Freitag bitte Fake-Daten ins Dashboard
+0	da liegt ein Ordner alt im Projekt, kann der weg?
+0	welche Java-Version läuft hier?
+0	nein nochmal, diesmal ohne Tabelle
+0	der Stripe-Webhook liefert seit gestern Abend 401
+0	ich brauch das SQL für Umsatz pro Monat
+0	lass das println da grad drin, ich debugge
+0	nach dem rebase hab ich 14 Konflikte, hilfe
+0	die Landingpage braucht ein Kontaktformular
+0	jedes Mal friert das Modal ein
+0	nein, die Rechnung von April, nicht Mai
+1	in diesem Projekt heißen Testklassen *IT wenn sie eine DB brauchen
+1	wir verwenden Gradle Kotlin DSL, leg nichts mit Maven an
+1	Views bekommen hier das Präfix v_, halte dich dran
+1	Geld immer als Money-Objekt durchreichen, nie als nackte Zahl, so ist das Projekt aufgebaut
+1	nee, bei uns steht die öffnende Klammer in derselben Zeile
+1	das Changelog schreiben wir auf Englisch
+1	Merge Requests gehen hier immer gegen release/next
+1	in diesem Code keine Abkürzungen in Variablennamen
+1	wir schreiben YAML immer mit 2 Leerzeichen
+1	erst Migrationen laufen lassen, dann Tests, sonst schlägt alles fehl, merk dir die Reihenfolge
+1	ab sofort keine neuen jQuery-Sachen in diesem Repo
+1	no, qui usiamo i tab non gli spazi
+1	in questo repo sempre apici singoli
+1	per la cronaca, su questo progetto si lavora sul branch develop, mai su main
+1	noi facciamo squash prima del merge
+1	no, qui si usa pnpm, niente npm
+1	i timestamp si salvano sempre in UTC e si mostrano in ora di Roma
+1	gli importi sono interi in centesimi, mai float in questo progetto
+1	prima si scrive il test che fallisce, poi il codice
+1	i messaggi di commit in inglese anche se parliamo italiano
+1	qui seguiamo i conventional commits
+1	niente moment qui, usiamo date-fns
+1	i componenti stanno in src/components, una cartella ciascuno
+1	i nomi dei file in kebab-case, da noi si fa così
+1	i commenti nel codice in italiano, regola del team
+1	prima di ogni push lanciamo lint e typecheck
+1	no no, in questo codice sono 4 spazi
+1	d'ora in poi i messaggi di errore per l'utente in italiano e i log in inglese
+1	in questo progetto non mettiamo il punto e virgola
+1	mai committare direttamente su main qui
+1	per i prezzi Decimal, ricordatelo
+1	i branch da noi si chiamano feature/NUMERO-descrizione
+1	i test unitari girano prima di quelli di integrazione
+1	qui il database non si mocka, c'è un postgres in docker
+1	ogni testo visibile passa dai file di traduzione
+1	per validare usiamo zod ovunque
+1	i test stanno accanto al sorgente, nome.test.ts
+1	ogni PR aggiorna il changelog
+1	in questo repo si scrivono funzioni, non classi
+1	un importo va sempre insieme al codice valuta
+1	si fa rebase, non merge di main nel branch
+1	la virgola finale qui è obbligatoria
+1	il numero del ticket va in testa al commit
+1	no, qui lo stile si fa con scss modules, niente inline
+1	la chiusura giornaliera si calcola sempre in Europe/Rome
+1	usiamo poetry, non installare niente con pip
+1	massimo 100 caratteri per riga in questo progetto
+1	niente emoji nei commit, regola di casa
+1	ogni endpoint nuovo va aggiunto al file openapi
+1	una migrazione già applicata non si tocca, se ne crea un'altra
+1	le query stanno solo nei repository
+1	si arrotonda solo alla fine, mai riga per riga
+1	da noi non si rilascia niente con i test rossi
+1	i booleani iniziano con is o has
+1	la documentazione va in docs/ in markdown
+1	qui async/await, niente catene di then
+1	i tag di release sono tipo v1.2.0
+1	rispondimi pure in italiano ma il codice resta in inglese
+1	il codice condiviso sta in packages/shared
+1	le nuove variabili d'ambiente vanno anche in .env.example
+1	le date a schermo sono gg/mm/aaaa dappertutto
+1	i commit qui vanno firmati
+1	niente force push sui branch condivisi
+1	in questo progetto import assoluti con @/
+1	se tocchi un modello la migrazione va nello stesso commit
+1	usiamo pytest con le fixture, non unittest
+1	i file dei componenti in PascalCase
+1	una PR per ticket, non mischiamo
+1	per le chiamate http httpx, non requests
+1	le interfacce qui non hanno il prefisso I
+1	le costanti tutte maiuscole come sempre
+1	lavoriamo trunk based, i branch durano un giorno o due
+1	ogni bugfix arriva con il suo test di regressione
+1	i segreti si leggono dal vault, mai nel .env in produzione
+1	esportiamo solo named export qui
+1	il branch principale in questo repo si chiama trunk, si parte sempre da lì
+1	si logga con pino, mai console.log
+1	gli errori qui si rilanciano con il contesto, mai catch vuoti
+1	le decisioni di architettura le scriviamo in docs/adr
+1	le tabelle al plurale in snake_case
+1	i tipi stanno in types.ts per ogni cartella
+1	i feature flag stanno in config/flags.yml, non in variabili d'ambiente
+1	in questo repo il controller è sottile e la logica va nei service
+1	usiamo maven wrapper, ./mvnw sempre
+1	lo script di deploy si lancia solo dalla CI, noi non lo eseguiamo mai a mano
+1	le fatture hanno numerazione progressiva gestita dal db, non calcolarla nel codice, è la nostra regola
+0	no, l'altro file
+0	no, quello nella cartella services
+0	in questo progetto il bug sta nel parser
+0	in questo repo dov'è la config?
+0	no, rifai il grafico
+0	per questo progetto mi serve una landing page
+0	qui il bottone dovrebbe essere blu
+0	oggi siamo sul branch del login, sistema il test lì
+0	qui usiamo tab o spazi?
+0	no, intendevo l'altra funzione
+0	cosa fa il file main.go in questo progetto
+0	il totale è sbagliato di un centesimo, perché
+0	solo per stavolta pusha diretto su main, è urgente
+0	mi scrivi il messaggio di commit per questo?
+0	qui mi dà 500 quando salvo il profilo
+0	il progetto è un gestionale per una palestra
+0	no, continua a non andare
+0	devo aggiungere il codice fiscale nel form
+0	c'è uno script di seed nel repo?
+0	rinomina tmp in buffer in questo file
+0	per adesso salta i test, voglio solo vedere se parte
+0	la data compare in inglese in questa pagina, correggi
+0	qui il menu è tagliato sul telefono
+0	che fuso orario ha il server?
+0	no, annulla
+0	ieri abbiamo aggiornato angular e non compila più
+0	sul nostro sito si paga con satispay o bonifico
+0	mai visto questo errore, cos'è un NullPointerException qui
+0	si blocca sempre quando carico le foto
+0	per questo cliente la fattura deve avere l'IVA al 10, aggiungila
+0	convertimi 150 sterline in euro
+0	il branch si chiama fix-carrello, passa a quello
+0	come si fa il deploy di sto progetto?
+0	no, più corto
+0	fammi uno schema delle tabelle
+0	a questo componente serve uno spinner
+0	oggi rifacciamo la pagina prodotto, da dove partiamo
+0	qui il prezzo vecchio deve essere barrato
+0	domani ho la riunione, riassumi le modifiche della settimana
+0	no, voglio un grafico a torta
+0	ci sono due tsconfig, quale viene usato?
+0	il test del checkout è di nuovo rosso
+0	commentami questa funzione che non la capisco
+0	devo committare il lockfile?
+0	in questo progetto vorrei provare svelte, fai un prototipino
+0	no, la mail è per il commercialista
+0	eccoti il log completo, dai un occhio
+0	no, l'altra scheda
+0	in questo progetto non va più l'hot reload
+0	guarda la riga 88, si rompe lì
+0	no, mettilo sotto il titolo
+0	mi piacerebbe un logo semplice per il progetto
+0	quanti test ci sono in questo repo?
+0	usiamo davvero gli apici singoli? vedo entrambi
+0	no, l'asse deve partire da zero
+0	oggi tocca al branch dei report, guarda perché non esporta
+0	stavolta metti tutto in un commit solo che ho fretta
+0	il cliente è a Sydney, che ore sono lì adesso
+0	no, cancella il secondo paragrafo
+0	il progetto ha tre anni e nessuno tocca il modulo spedizioni
+0	il prezzo esce in dollari in questa vista, deve essere in euro
+0	spiegami questa regex
+0	no, ho sbagliato repo, lascia stare
+0	perché la build di docker è così lenta
+0	in questa funzione manca il caso lista vuota
+0	scrivi una mail per sollecitare le fatture di marzo
+0	no, un blu più scuro
+0	qui le righe si duplicano quando ricarico
+0	per la demo di venerdì metti dati finti nella dashboard
+0	c'è una cartella old nel progetto, la cancello?
+0	che versione di node stiamo usando?
+0	no rifallo, senza tabella stavolta
+0	il webhook di stripe risponde 401 da ieri sera
+0	mi serve la query delle vendite per mese
+0	qui lascia pure il console.log, sto debuggando
+0	ho fatto il rebase e ho 14 conflitti, aiuto
+0	la landing deve avere un form contatti
+0	ogni volta che apro la modale si impalla
+0	no, la fattura di aprile non di maggio
+1	nee, hier gebruiken we tabs en geen spaties
+1	in deze repo altijd enkele quotes
+1	even ter info, in dit project werken we op de develop branch, nooit op main
+1	wij squashen altijd voor het mergen
+1	nee, hier pnpm, geen npm
+1	tijdstempels slaan we altijd op in UTC en tonen we in Europe/Amsterdam
+1	geld is in dit project een integer in centen, nooit een float
+1	eerst de falende test schrijven, daarna pas de code
+1	commitberichten in het Engels, ook al praten we Nederlands
+1	we volgen hier conventional commits
+1	geen lodash in dit project graag
+1	componenten staan in src/components, elk in een eigen map
+1	bestandsnamen in kebab-case, zo doen we dat hier
+1	commentaar in de code in het Nederlands, teamafspraak
+1	voor elke push draaien we eerst lint en typecheck
+1	nee nee, in deze codebase zijn het 4 spaties
+1	vanaf nu zijn foutmeldingen voor gebruikers in het Nederlands en logs in het Engels
+1	in dit project zetten we geen puntkomma's
+1	hier committen we nooit direct op main
+1	voor prijzen Decimal, onthou dat
+1	branches heten bij ons feature/ticketnummer-omschrijving
+1	unit tests draaien voor de integratietests
+1	we mocken de database hier niet, er draait een echte postgres in docker
+1	alle zichtbare tekst gaat via de vertaalbestanden
+1	voor validatie gebruiken we overal zod
+1	tests staan naast het bronbestand
+1	elke PR werkt de changelog bij
+1	in deze repo schrijven we functies, geen classes
+1	een bedrag heeft altijd de valutacode erbij
+1	we rebasen, we mergen main niet in feature branches
+1	trailing comma's zijn hier verplicht
+1	het ticketnummer komt vooraan in de commit
+1	nee, styling doen we hier met tailwind, geen losse css
+1	de dagafsluiting rekent altijd in Nederlandse tijd
+1	we gebruiken uv, installeer niks met pip
+1	maximaal 100 tekens per regel in dit project
+1	geen emoji in commits, huisregel
+1	nieuwe endpoints komen altijd in de openapi spec
+1	een toegepaste migratie passen we hier niet meer aan
+1	SQL staat alleen in de repository laag
+1	afronden doen we pas op het eind, nooit per regel
+1	zonder groene tests gaat er niks live
+1	documentatie hoort in docs/ als markdown
+1	hier async/await, geen then-ketens
+1	release tags zien er bij ons uit als v1.2.3
+1	antwoord gerust in het Nederlands maar de code blijft Engels
+1	gedeelde code staat in packages/shared
+1	nieuwe env variabelen ook in .env.example zetten
+1	datums in de UI altijd dd-mm-jjjj
+1	commits worden hier gesigned
+1	geen force push op gedeelde branches
+1	absolute imports met @/ in dit project
+1	als je een model aanpast gaat de migratie in dezelfde commit
+1	we gebruiken pytest met fixtures, geen unittest
+1	componentbestanden in PascalCase
+1	een PR per ticket, niet mixen
+1	voor http httpx, niet requests
+1	interfaces krijgen hier geen I ervoor
+1	constanten in hoofdletters zoals altijd
+1	we werken trunk based, branches leven max twee dagen
+1	elke bugfix krijgt een regressietest
+1	secrets komen uit de vault, nooit in .env op productie
+1	alleen named exports hier
+1	de hoofdbranch heet hier trunk, daar takken we vanaf
+1	loggen doen we met serilog, geen Console.WriteLine
+1	fouten geven we door met context, geen lege catch blokken
+1	architectuurkeuzes leggen we vast in docs/adr
+1	tabelnamen meervoud en snake_case
+1	types staan per map in types.ts
+1	feature flags in config/flags.yml, niet via env vars
+1	controllers blijven dun, logica in services, zo zit dit project in elkaar
+1	gebruik hier altijd ./gradlew, niet een lokale gradle
+1	deployen gaat alleen via CI, nooit met de hand
+1	factuurnummers komen uit de database, niet zelf berekenen in code, dat is de regel
+1	we schrijven PR beschrijvingen in het Engels
+1	yaml met 2 spaties bij ons
+0	nee, het andere bestand
+0	nee, die in de services map
+0	in dit project zit de bug in de parser
+0	waar staat de config in deze repo?
+0	nee, maak de grafiek opnieuw
+0	voor dit project heb ik een landingspagina nodig
+0	hier zou de knop blauw moeten zijn
+0	vandaag zitten we op de login branch, fix de test daar
+0	gebruiken we hier tabs of spaties?
+0	nee ik bedoelde de andere functie
+0	wat doet het bestand jobs.py in dit project
+0	het totaal zit er een cent naast, waarom
+0	alleen deze keer direct naar main pushen, het is dringend
+0	schrijf je even de commit message hiervoor?
+0	hier krijg ik een 500 als ik mijn profiel opsla
+0	het project is een reserveringssysteem voor een kapper
+0	nee, doet het nog steeds niet
+0	er moet een veld voor het KVK nummer in het formulier
+0	is er een seed script in de repo?
+0	hernoem tmp naar buffer in dit bestand
+0	sla de tests nu even over, wil alleen zien of hij start
+0	de datum staat in het Engels op deze pagina, pas aan
+0	hier valt het menu weg op mobiel
+0	in welke tijdzone staat de server?
+0	nee, draai dat terug
+0	gisteren vue geüpdatet en nu buildt er niks meer
+0	in onze webshop kun je met ideal betalen
+0	deze fout nog nooit gezien, wat is ETIMEDOUT
+0	hij loopt altijd vast bij grote uploads
+0	voor deze klant moet de factuur 9% btw tonen, voeg toe
+0	reken 200 pond om naar euro
+0	de branch heet fix-winkelmand, ga daarheen
+0	hoe deploy je dit project?
+0	nee, korter
+0	teken even een schema van de tabellen
+0	deze component heeft een laadstatus nodig
+0	vandaag bouwen we de productpagina om, waar beginnen we
+0	hier moet de oude prijs doorgestreept zijn
+0	morgen overleg, vat de wijzigingen van deze week samen
+0	nee, ik wil een staafdiagram
+0	er zijn twee tsconfigs, welke wordt gebruikt?
+0	de checkout test is weer rood
+0	zet commentaar bij deze functie, ik snap hem niet
+0	moet ik de lockfile committen?
+0	in dit project wil ik eens htmx proberen, maak een prototype
+0	nee, de mail is voor de boekhouder
+0	hier is de hele log, kijk even mee
+0	nee, het andere tabblad
+0	in dit project werkt hot reload niet meer
+0	kijk op regel 88, daar klapt het
+0	nee, zet hem onder de titel
+0	ik wil graag een simpel logo voor het project
+0	hoeveel tests heeft deze repo?
+0	gebruiken we echt enkele quotes? ik zie allebei
+0	nee, de as moet bij nul beginnen
+0	vandaag is de rapportage branch aan de beurt, kijk waarom export faalt
+0	deze keer alles in een commit, ik heb haast
+0	de klant zit in Tokio, hoe laat is het daar nu
+0	nee, haal de tweede alinea weg
+0	het project is drie jaar oud en niemand durft aan de verzendmodule
+0	de prijs staat hier in dollars, moet euro zijn
+0	leg deze regex eens uit
+0	nee verkeerde repo, laat maar
+0	waarom duurt de docker build zo lang
+0	in deze functie mist het geval van een lege lijst
+0	schrijf een mailtje over de facturen van maart
+0	nee, donkerder blauw
+0	hier worden rijen dubbel na herladen
+0	voor de demo vrijdag graag nepdata in het dashboard
+0	er staat een map oud in het project, mag die weg?
+0	welke .net versie draaien we?
+0	nee opnieuw, deze keer zonder tabel
+0	de mollie webhook geeft sinds gisteravond 401
+0	ik heb de query nodig voor omzet per maand
+0	laat die print hier maar staan, ik ben aan het debuggen
+0	na de rebase heb ik 14 conflicten, help
+0	de landingspagina moet een contactformulier hebben
+0	elke keer als ik de modal open bevriest ie
+0	nee, de factuur van april niet mei
+1	nie, tutaj używamy tabów, nie spacji
+1	w tym repo zawsze pojedyncze cudzysłowy
+1	dla jasności: w tym projekcie pracujemy na branchu develop, nigdy na main
+1	u nas przed mergem robimy squash
+1	nie, tu pnpm, żadnego npm
+1	znaczniki czasu zapisujemy zawsze w UTC, a pokazujemy w Europe/Warsaw
+1	kwoty w tym projekcie to liczby całkowite w groszach, nigdy float
+1	najpierw piszemy test który nie przechodzi, potem kod
+1	commity po angielsku, mimo że gadamy po polsku
+1	trzymamy się tu conventional commits
+1	bez lodasha w tym projekcie proszę
+1	komponenty leżą w src/components, każdy w osobnym folderze
+1	nazwy plików w kebab-case, tak tu robimy
+1	komentarze w kodzie po polsku, ustalenie zespołu
+1	przed każdym pushem odpalamy lint i typecheck
+1	nie nie, w tym kodzie są 4 spacje
+1	od teraz komunikaty błędów dla użytkownika po polsku, a logi po angielsku
+1	w tym projekcie nie stawiamy średników
+1	tutaj nigdy nie commitujemy prosto na main
+1	do cen Decimal, zapamiętaj
+1	branche nazywamy feature/numer-opis
+1	testy jednostkowe lecą przed integracyjnymi
+1	bazy tu nie mockujemy, stoi prawdziwy postgres w dockerze
+1	każdy widoczny tekst idzie przez pliki tłumaczeń
+1	do walidacji wszędzie używamy zod
+1	testy trzymamy obok pliku źródłowego
+1	każdy PR aktualizuje changelog
+1	w tym repo piszemy funkcje, nie klasy
+1	kwota zawsze razem z kodem waluty
+1	robimy rebase, nie mergujemy maina do feature brancha
+1	przecinek na końcu listy jest u nas obowiązkowy
+1	numer ticketa na początku commita
+1	nie, style robimy w styled-components, bez inline
+1	dzień księgowy zamykamy zawsze wg czasu warszawskiego
+1	zależnościami zarządza uv, nic nie instaluj pipem
+1	max 100 znaków w linii w tym projekcie
+1	żadnych emoji w commitach, zasada domowa
+1	nowe endpointy zawsze dopisujemy do openapi
+1	zastosowanej migracji się tu nie edytuje
+1	SQL tylko w warstwie repozytorium
+1	zaokrąglamy dopiero na końcu, nigdy po pozycjach
+1	bez zielonych testów nic nie idzie na produkcję
+1	zmienne logiczne zaczynają się od is albo has
+1	dokumentacja ląduje w docs/ jako markdown
+1	tu async/await, bez łańcuchów then
+1	tagi wydań wyglądają u nas v1.2.3
+1	odpowiadaj mi po polsku, ale kod zostaje po angielsku
+1	wspólny kod siedzi w packages/shared
+1	nowe zmienne środowiskowe dopisuj też do .env.example
+1	daty w interfejsie zawsze dd.mm.rrrr
+1	commity u nas są podpisywane
+1	żadnego force pusha na wspólne branche
+1	w tym projekcie importy absolutne z @/
+1	jak ruszasz model, migracja idzie w tym samym commicie
+1	używamy pytesta z fixture'ami, nie unittest
+1	pliki komponentów w PascalCase
+1	jeden PR na jeden ticket, nie mieszamy
+1	do http httpx, nie requests
+1	interfejsy u nas bez prefiksu I
+1	stałe wielkimi literami jak zawsze
+1	pracujemy trunk based, branch żyje góra dwa dni
+1	do każdego bugfixa dorzucamy test regresji
+1	sekrety czytamy z vaulta, nigdy z .env na produkcji
+1	tylko named exporty
+1	główny branch w tym repo to trunk i od niego odbijamy
+1	logujemy przez structlog, żadnych printów
+1	błędy przekazujemy z kontekstem, pustych except nie piszemy
+1	decyzje architektoniczne spisujemy w docs/adr
+1	tabele w liczbie mnogiej i snake_case
+1	typy w types.ts w każdym folderze
+1	flagi funkcji w config/flags.yml, nie w env
+1	kontrolery mają być cienkie, logika w serwisach, tak ten projekt jest ułożony
+1	zawsze ./mvnw, nie globalny maven
+1	deploy tylko przez CI, ręcznie nie odpalamy
+1	numery faktur nadaje baza, nie licz ich w kodzie, to nasza zasada
+1	opisy PR piszemy po angielsku
+1	yaml u nas z 2 spacjami
+0	nie, ten w folderze services
+0	w tym projekcie błąd siedzi w parserze
+0	gdzie w tym repo jest konfiguracja?
+0	nie, zrób ten wykres od nowa
+0	do tego projektu potrzebuję landing page'a
+0	tutaj przycisk powinien być niebieski
+0	dzisiaj jesteśmy na branchu logowania, popraw tam test
+0	nie, chodziło mi o drugą funkcję
+0	co robi plik tasks.py w tym projekcie
+0	suma różni się o grosz, czemu
+0	tylko ten jeden raz wypchnij prosto na main, pilne
+0	napiszesz mi commit message do tego?
+0	tutaj wywala 500 jak zapisuję profil
+0	ten projekt to apka dla przychodni weterynaryjnej
+0	nie, dalej nie działa
+0	trzeba dodać pole NIP w formularzu
+0	jest w repo jakiś skrypt do seedowania?
+0	zmień nazwę tmp na bufor w tym pliku
+0	na razie pomiń testy, chcę tylko zobaczyć czy wstaje
+0	data na tej stronie wyświetla się po angielsku, popraw
+0	tu menu się ucina na telefonie
+0	w jakiej strefie czasowej jest serwer?
+0	nie, cofnij to
+0	wczoraj podbiliśmy reacta i build leży
+0	u nas w sklepie można płacić blikiem
+0	pierwszy raz widzę ten błąd, co to segmentation fault
+0	zawsze się wiesza przy dużych plikach
+0	dla tego klienta faktura ma mieć 8% VAT, dodaj
+0	przelicz 300 euro na złotówki
+0	branch nazywa się fix-koszyk, przełącz się
+0	jak się deployuje ten projekt?
+0	nie, krócej
+0	narysuj schemat tabel
+0	temu komponentowi brakuje stanu ładowania
+0	dzisiaj przerabiamy stronę produktu, od czego zacząć
+0	tu stara cena ma być przekreślona
+0	jutro spotkanie, streść zmiany z tygodnia
+0	nie, chcę wykres słupkowy
+0	są dwa tsconfigi, który działa?
+0	test koszyka znowu czerwony
+0	skomentuj mi tę funkcję bo nie ogarniam
+0	czy powinienem commitować lockfile?
+0	w tym projekcie chcę spróbować htmx, zrób prototyp
+0	nie, mail jest do księgowej
+0	masz cały log, zerknij
+0	nie, ta druga karta
+0	w tym projekcie przestał działać hot reload
+0	zobacz linię 88, tam się sypie
+0	nie, daj to pod tytułem
+0	chciałbym proste logo do projektu
+0	ile testów ma to repo?
+0	serio używamy pojedynczych cudzysłowów? widzę i takie i takie
+0	nie, oś ma się zaczynać od zera
+0	dziś lecimy z branchem raportów, zobacz czemu eksport pada
+0	tym razem wrzuć wszystko w jeden commit, spieszę się
+0	klient siedzi w Toronto, która tam jest godzina
+0	nie, usuń drugi akapit
+0	projekt ma trzy lata i nikt nie rusza modułu wysyłki
+0	cena wyświetla się w dolarach a ma być w złotych
+0	wytłumacz mi ten regex
+0	nie, pomyliłem repo, nieważne
+0	czemu docker buduje się tak długo
+0	w tej funkcji brakuje obsługi pustej listy
+0	napisz maila z przypomnieniem o fakturach za marzec
+0	nie, ciemniejszy niebieski
+0	tutaj wiersze się dublują po odświeżeniu
+0	na piątkowe demo wrzuć sztuczne dane do dashboardu
+0	jest w projekcie folder stare, można usunąć?
+0	jakiej wersji pythona używamy?
+0	nie, jeszcze raz, tym razem bez tabeli
+0	webhook od przelewy24 od wczoraj zwraca 401
+0	potrzebuję zapytanie o sprzedaż po miesiącach
+0	tego printa na razie zostaw, debuguję
+0	po rebase mam 14 konfliktów, ratunku
+0	landing musi mieć formularz kontaktowy
+0	za każdym razem jak otwieram modal to zamarza
+0	nie, faktura z kwietnia a nie z maja
+1	we never push without review here
+1	from now on don't commit until I say so, always
+1	in this project PRs stay under 200 lines
+1	as a rule, don't create new files when you can extend one
+0	don't touch generated/ for now, I'm regenerating it
+1	never edit the generated folder in this repo
+0	hash the password before saving it
+1	our convention: passwords are always hashed with argon2
+0	just explain it, dont change any code
+1	whenever I ask a question, just answer, never edit code unless I ask
+0	skip the tests, they're slow today
+1	we skip the e2e suite locally, always. CI runs it
+0	leave the config alone
+1	config files are off limits to you, permanently
+0	dont touch the migrations, just fix the bug
+1	migrations are never edited by hand in this repo
+0	for this task never edit outside src/
+1	you should never edit outside src/ on any task in this repo
+0	do not delete anything, only list
+1	never delete files without asking me first, ever
+0	only look, don't edit
+1	by default you look and report, you don't edit. thats how I want it going forward
+0	stop, don't run that
+1	don't ever run that script without me, not now not later
+0	no new dependencies for this fix pls
+1	we don't add dependencies without a team discussion
+0	don't run prettier on this file right now
+1	always run prettier before you hand anything back
+0	commit this one without the co-author line
+1	never add co-author lines to commits here
+0	use tabs in this file since it already uses them
+1	this codebase is tabs. always tabs
+0	don't bump the version yet
+1	version bumps are done by the release bot, never by hand
+0	no comments in this snippet
+1	I don't want you writing obvious comments, ever
+0	don't open a PR, just give me the diff
+1	going forward always open PRs as draft
+0	dont merge it, I'll do that
+1	you never merge. merging is mine, every time
+0	hold off on the docs for now
+1	every change that touches the public api ships with docs, no exceptions
+0	write it in plain js this once
+1	all new code here is typescript, no js
+0	don't force push this branch
+1	force pushing is banned on this team
+0	only change the header component
+1	rule for this repo: one component per PR
+0	don't use any here, I want to see the types fail
+1	we never use any in this codebase
+0	keep the old function for now, just add the new one
+1	deprecated functions stay for two releases, thats policy
+0	don't log the token while you debug this
+1	tokens must never appear in logs, in anything you write for us
+0	print statements are fine while we debug
+1	no print statements in committed code, we use the logger. always
+0	dont restart the server
+1	you're not allowed to restart shared servers, ever. remember that
+0	run only the auth tests
+1	before every commit run the full test suite
+0	don't squash these commits
+1	we squash on merge for every PR
+0	keep the response format the same for this change
+1	we never break the response format of a published endpoint
+0	don't split it into modules yet
+1	no file over 400 lines in this project, split when it grows
+0	just rename the variable, nothing else
+1	make minimal diffs by default, in all your work here
+0	no emojis in this readme
+1	never use emojis anywhere in my repos
+0	please answer in french for this message
+1	always answer me in english even when the code comments are french
+0	don't touch the lockfile in this commit
+1	the lockfile is only ever changed by CI
+0	use mocks for this test, the db is down
+1	we don't mock the database in integration tests, ever
+0	dont install anything globally right now
+1	standing rule: nothing gets installed globally on my machine
+0	don't apply the terraform, just plan
+1	terraform apply is only run from the pipeline, never from a laptop
+0	leave the TODOs where they are
+1	whenever you add a TODO, include a ticket number
+0	don't fix the lint warnings in this pass
+1	lint warnings get fixed in the file you touch, every time
+0	for now just hardcode the url
+1	urls are never hardcoded here, they go in env
+1	every bugfix comes with a regression test, that's our rule
+0	keep it synchronous for this prototype
+1	all io in this service is async, no exceptions
+0	don't change the public interface in this refactor
+1	public interface changes always need an RFC first
+0	skip the changelog entry this time
+1	every PR gets a changelog entry
+0	dont use the orm for this query, raw sql is fine
+1	we don't write raw sql in this project, ever
+0	dont push to main, push to my branch
+1	nobody pushes to main directly here
+0	amend the last commit instead of making a new one
+1	never amend commits in this repo, always add new ones
+0	no need to type hint this script
+1	type hints on every function, always
+0	put it in one file for now
+1	one class per file is our convention
+0	don't email anyone, just draft it
+1	you only ever draft emails, you never send them
+0	don't run the seed script, it wipes my data
+1	never run seed scripts against a shared db, under any circumstances
+0	dont update the snapshots yet
+1	snapshots are never auto-updated, a human reviews each one
+0	use the v1 endpoint just for this repro
+1	new code always targets v2
+0	dont worry about mobile for this mockup
+1	we design mobile first here, every screen
+0	inline the styles for this demo
+1	no inline styles in this codebase
+0	let's not add caching in this PR
+1	we don't add caching anywhere without a benchmark first
+0	use pip just this time, uv is broken on my box
+1	use uv, not pip. from now on
+0	npm is fine for this throwaway folder
+1	this repo uses pnpm, never npm
+0	don't change the error messages here
+1	error messages in this product are always lowercase with no period
+0	you can ignore the windows path thing today
+1	we support windows, always test paths for it
+0	don't remove the feature flag yet
+1	every new feature goes behind a flag here
+0	don't ask me, just pick a name
+1	always ask before naming public things
+0	ok do it without asking this time
+1	always ask before you run anything destructive
+0	don't stage the .env
+1	secrets never go into git, not in any project of mine
+0	don't stash my changes
+1	never use git stash on my repos, I lose things
+0	work on this branch only
+1	always create a feature branch, never work on main
+0	no rebasing right now, i have local stuff
+1	we rebase, never merge main into feature branches
+0	don't reformat the whole file
+1	formatting is enforced by the hook, never reformat by hand
+0	just give me the command, I'll run it
+1	from here on give me commands to run, don't run them yourself
+0	dont read the big data folder, waste of time here
+1	never read files under data/ in any session, it has customer info
+0	use british spelling in this email
+1	all our docs use british spelling
+0	keep the summary to 3 lines
+1	always keep summaries to 3 lines or less
+0	don't add error handling yet, happy path first
+1	every external call gets a timeout and error handling, team rule
+0	use the old auth flow for this hotfix
+1	all services authenticate through the gateway, that's the standard
+0	don't delete the backup folder yet
+1	backups are kept 30 days, never delete younger ones
+0	show me the plan before you touch anything
+1	for every task, show me the plan before you touch anything
+0	dont commit the screenshots
+1	binary files never get committed here
+0	leave that failing test, not ours
+1	never disable a failing test to make CI green, ever
+0	pin it to 3.11 for this repro
+1	we target python 3.12 across all services
+0	don't use regex for this one, too fiddly
+1	as a habit, avoid regex for parsing html in anything you write
+0	no classes here, a function is enough
+1	we write react as function components, no classes anywhere
+0	dont touch the css, its just the js bug
+1	css changes always go through the design tokens
+0	do not call the live api while testing this
+1	tests never hit live apis in this repo
+0	just bump the timeout for now
+1	we don't fix flaky tests by raising timeouts. ever
+0	don't rename the column in this release
+1	columns are never renamed in place here, add-copy-drop always
+0	you can use sudo for this one install
+1	never use sudo without telling me first, in any session
+0	don't touch CI in this one
+1	CI workflow files are owned by platform, you never edit them
+0	just stub it out for now
+1	no stubs get merged in this repo, period
+0	dont add a new table for this
+1	any new table needs a DBA sign off, always
+0	merge conflicts: take mine this time
+1	when there's a merge conflict always ask me which side
+0	keep the debug flag on while we chase this
+1	debug must always be off in committed config
+0	don't update dependencies as part of this
+1	dependency updates always go in their own PR
+0	write the query however, it's a one-off
+1	queries in this codebase always use parameters, no string concat
+0	don't bother with i18n for this admin page
+1	every user facing string goes through i18n
+0	no need for a PR, patch it on the box for now
+1	no hotfixes on servers, everything goes through a PR
+0	dont close the ticket yet
+1	we never close tickets until QA verifies
+0	use console.log here, I'll strip it later
+1	use the structured logger, never console.log. that's the rule here
+0	don't generate a client, just write the one call
+1	api clients are always generated from the openapi spec
+0	let the types be loose for this experiment
+1	strict mode stays on in all our packages
+0	don't move files around yet
+1	folder structure follows domains in this repo, keep it that way going forward
+0	answer only, no code this time
+1	I always want the explanation first and code only after I say go
+0	ignore the deprecation warning for now
+1	treat deprecation warnings as errors in everything you do here
+0	ok to skip review for this typo
+1	even typos get reviewed here
+0	don't publish the package
+1	publishing is manual and only I do it, always
+0	dont change the api contract today, frontend is mid release
+1	api contracts are versioned, we never change them in place
+0	leave the old endpoint up until friday
+1	old endpoints get a 6 month sunset window, company policy
+0	no dont run migrations yet
+1	migrations only run through the deploy job, never from anyone's shell
+0	dont delete my branches, just tell me which are stale
+1	never delete branches in this repo, even merged ones
+0	pls don't wrap this in a try/except, i want the traceback
+1	never swallow exceptions silently, anywhere in our code
+0	skip formatting the yaml for now
+1	yaml is 2 spaces everywhere here, keep it that way
+0	ignore the flaky login test today
+1	when a test is flaky you report it to me, every time, you don't skip it
+0	dont pull in lodash for this
+1	we removed lodash last year and it doesn't come back
+0	just use a global here, it's a scratch script
+1	no global state in this project, hard rule
+0	don't update the readme in this commit
+1	whenever behaviour changes, update the readme in the same commit
+0	don't switch branches, I've got uncommitted stuff
+1	never switch branches on me without asking. in any session
+0	please dont run npm audit fix now
+1	never run npm audit fix here, it has broken us twice
+0	leave the port as 3000 for the demo
+1	ports are assigned in the infra registry, never pick your own
+0	don't chase the other warnings
+1	builds here must be warning free, always
+0	dont add logging to this one
+1	every handler we write logs request id on entry, that's the convention
+0	cut the explanation, just the fix
+1	in general skip the long explanations with me, just the fix
+0	don't auto-merge the dependabot one
+1	we never auto-merge anything
+0	no refactoring while we're on the outage
+1	refactors are never mixed with bug fixes in this team
+0	don't touch vendor/ while fixing this
+1	vendor/ is read only for you in every task
+0	i dont want a new util file for this
+1	no more utils files in this repo, put helpers next to their use
+0	let's not rename the env vars today
+1	env vars are prefixed APP_ in all our services
+0	dont write to the prod bucket, use the test one
+1	you have no business writing to prod buckets, ever
+0	keep the old css classes for now
+1	we use tailwind for all new ui work, no custom css
+0	just draft the commit message, dont commit
+1	commit messages follow conventional commits in all our repos
+0	don't run the full build, takes forever
+1	always run the build before you say something is done
+0	don't bother with a ticket for this
+1	no code change without a ticket number in the branch name
+0	okay to hardcode the date for this test
+1	never depend on the real clock in tests, we always inject it
+0	dont kill the running process
+1	never kill processes you didn't start
+0	don't add an index yet, I want to measure
+1	every foreign key gets an index, house rule
+0	keep it in the same PR, its tiny
+1	one logical change per PR. always has been
+0	don't change tsconfig to get around this
+1	nobody loosens tsconfig or eslint settings to silence errors here
+0	no jquery removal right now
+1	no new jquery in this codebase from today on
+0	dont check in the notebook output
+1	notebooks are committed with outputs stripped, always
+0	dont fetch anything from the web for this
+1	you don't go online during work on my projects unless I ok it
+0	use my personal fork this time
+1	contributions always go through a fork, never the main remote
+0	don't translate the comments, leave them
+1	comments are written in english in this repo even if we chat in another language
+0	don't optimise it yet
+1	we don't optimise without a profile. ever
+0	just return a mock response for the demo
+1	fake data never ships in this product
+0	no sed on these files, edit them by hand
+1	don't use sed for bulk edits in my repos, use a proper codemod
+0	leave the retry logic for later
+1	retries need backoff and a cap in all our clients
+0	don't tag the release
+1	tags are signed and only the maintainer creates them
+0	dont ping the team, i'll tell them
+1	never post to slack on my behalf
+0	ok push straight to dev for this demo
+1	even on dev we go through PRs
+0	don't convert the callbacks right now
+1	new code uses async/await, not callbacks. thats our standard
+0	i'll write the tests myself for this one
+1	you write tests for everything you add, that's the deal from now on
+0	don't create a docker file for this
+1	every service in this org has a dockerfile
+0	keep it under 20 lines here, its for a slide
+1	functions over 50 lines don't pass review here
+0	dont use the admin account to test this
+1	test accounts only, admin creds are never used for testing
+0	no drive-by cleanups today
+1	leave the code a bit cleaner than you found it, every time
+0	don't regenerate the client yet
+1	regenerate the client whenever the schema changes, always
+0	dont sort the imports, noise in the diff
+1	imports are sorted by isort in every file we commit
+0	forget the accessibility pass for now
+1	all components must pass axe before merging
+0	don't write to disk here, keep it in memory
+1	temp files always go under tmp/ in this repo
+0	just this time skip the dry run
+1	dry run first, every single time you run a bulk operation
+0	don't update the go version
+1	toolchain versions are bumped quarterly, not in feature work
+0	don't put it behind a flag, ship it straight
+1	nothing ships without a flag
+0	dont read my other projects
+1	you stay inside the repo you were opened in, always
+0	its fine to log the full request while debugging
+1	request bodies are never logged in our services
+0	don't split the commit
+1	commits are small and atomic here, keep doing that
+0	use axios here since this file already does
+1	we use fetch for all http, axios is being phased out
+0	dont answer with a table this time
+1	stop using tables in your answers to me, permanently
+1	btw we never deploy on fridays
+1	from now on, ask before installing anything
+1	one thing to remember for all future work: i hate abbreviations in variable names
+1	our team doesn't use default exports
+1	every time you finish a change, run make check
+1	whenever you write sql, uppercase the keywords
+1	going forward prefer composition over inheritance in my code
+1	house rule: no magic numbers
+1	around here all dates are stored in UTC, no exceptions
+1	always sign your commits
+1	never touch the licence headers in our files
+1	we write tests first on this team
+1	in all my projects, snake_case for db columns
+1	please remember that i never want you to push on your own
+1	team policy says two approvals before merge
+1	all PR titles start with the jira key
+1	in this codebase errors are returned, not thrown
+1	you must never paste customer data into examples, any time
+1	i want this to be permanent: no auto commits
+1	the rule here is that generated code is reviewed like any other code
+1	we don't abbreviate in public api names. ever
+1	on every task from now, keep diffs small
+1	for future reference, we don't use ternaries nested more than once
+1	this repo never takes GPL dependencies
+1	standing instruction: check the changelog format before editing it
+1	always use absolute imports in this project
+1	don't ever commit directly to release branches, thats a permanent thing
+1	all of our scripts must be POSIX sh, not bash
+1	we pin exact versions. always have
+1	new endpoints need rate limiting, that goes for anything you build here
+1	i prefer you never write TODOs in my code, going forward
+1	make it a habit to run cargo clippy before saying you're done
+1	no one on this project uses git add . and neither should you
+1	secrets live in vault. that applies to every service, forever
+1	as a general rule don't guess file paths, search first
+1	when working with me, never assume the db is disposable
+1	we treat main as always releasable
+1	remember this for next time too: no semicolons
+1	anything you generate for this company carries no AI attribution
+1	terraform modules are always versioned by tag here
+1	any time you touch auth code, flag it to me
+1	you should by default write docstrings in numpy style
+1	we always squash. always
+1	do not ever add telemetry to our tools
+1	project convention, feature folders not type folders
+1	in every conversation: metric units please
+1	client code never talks to the database directly, that's our architecture rule for everything
+1	treat the public folder as public in all future changes, nothing sensitive goes there
+1	stop asking me about formatting, just follow the linter every time
+1	our PRs never include unrelated changes
+1	whenever a command takes more than a minute, run it in the background
+1	don't use var in any javascript you write for me
+1	rule of thumb on this repo, if it needs a comment to explain it, rewrite it
+1	i never want to see force in a git command from you
+1	new microservices here are written in go
+1	all money values are integers in cents, in every table and every api we make
+1	for the rest of this project's life, no ORMs
+1	reviewers expect a test plan in every PR description
+1	lock that in as a rule: ask before schema changes
+1	we dont do big bang rewrites here
+1	always check for an existing helper before writing a new one
+0	never mind, leave it
+0	nvm, forget i said anything
+0	stop. wait a sec
+0	hold on don't apply that
+0	cancel that last thing
+0	actually don't, revert it
+0	no no, not that file
+0	don't run it yet, let me read it first
+0	wait, don't delete that!!
+0	leave it as is for now
+0	that's enough, don't go further
+0	pause here before the next step
+0	do not proceed until I've checked the output
+0	don't do anything yet, just think
+0	just read through it and tell me what you see
+0	only analyze, no changes
+0	can you review without editing anything?
+0	explain this function, don't rewrite it
+0	i just want to understand the bug, not fix it yet
+0	tell me why it fails, hands off the code
+0	read-only pass please
+0	dry run only
+0	just list the files you'd change
+0	show me, don't do it
+0	give me options first, don't pick one
+0	suggest names only, i'll rename myself
+0	no code, just talk me through the design
+0	answer in one word: is it thread safe?
+0	don't guess, open the file and check
+0	dont search the whole repo, its in utils.py
+0	only check the last two commits
+0	just look at the frontend for this
+0	ignore the backend, it's fine
+0	skip the integration stuff
+0	forget about IE support for this page
+0	no need to keep the old signature, nothing calls it yet
+0	performance doesn't matter for this script
+0	don't bother with edge cases, its a demo
+0	quick and dirty is fine here
+0	you don't need tests for this one
+0	tests can wait till tomorrow
+0	don't fix the other failing tests, only the one i mentioned
+0	only the parser, don't go near the lexer
+0	limit yourself to the two files I attached
+0	don't expand the scope pls
+0	one bug at a time, don't touch the second one yet
+0	just the typo, nothing more
+0	change the color and that's it
+0	dont reorganize anything while you're in there
+0	please don't upgrade react as part of this
+0	keep the diff tiny for this review
+0	i don't want 14 new files for this
+0	no new abstractions for a three line change
+0	don't introduce a factory here, just call the constructor
+0	don't add a dependency just for this date format
+0	avoid adding more env vars for this feature
+0	don't add comments to this block
+0	no docstrings needed here, it's private and throwaway
+0	don't print anything, just return the value
+0	don't commit the debug file
+0	don't include package-lock in this one
+0	leave my .gitignore alone
+0	don't open the PR yet, waiting on design
+0	don't request reviewers yet
+0	not ready to merge, don't
+0	don't push until the tests pass
+0	commit but don't push
+0	push but no PR
+0	don't squash, i want to see the history on this one
+0	don't rebase right now
+0	no force push, people have pulled this branch already
+0	work directly on this branch, don't make a new one
+0	don't checkout anything else
+0	keep my local changes, don't reset
+0	don't clean the build dir, rebuilding takes an hour
+0	don't restart docker, i have containers up
+0	don't kill the dev server while you work
+0	no network calls, i'm on a plane
+0	don't install anything, work with what's there
+0	can't use sudo on this box, don't try
+0	don't run anything that costs money
+0	don't send the emails, just render them
+0	do not call the payment api, not even in sandbox, for this check
+0	don't write to the database, select only
+0	don't truncate the table, just delete the test row
+0	the migration already ran, don't run it again
+0	don't regenerate the lockfile
+0	don't generate types this time, I'll do it after the schema settles
+0	for this task you can edit anything under packages/web and nothing else
+0	for now stay out of infra/
+0	don't touch auth, someone else is on it today
+0	that module is frozen until the release, skip it
+0	do not modify the public headers in this patch
+0	today only: no deploys, demo at 3
+0	until the audit is done, leave logging as it is
+0	for this PR, no schema changes
+0	in this change just add the endpoint, wiring comes later
+0	during this debugging session don't edit the source, only add prints
+0	while I'm in this meeting don't push anything
+0	this time don't summarise, just show the diff
+0	in your next reply don't use bullet points
+0	keep this answer short
+0	dont repeat the whole file back to me
+0	just the changed lines please
+0	no tl;dr needed for this one
+0	don't apologize, just fix it
+0	stop explaining and run the test
+0	you don't have to ask for this step, go ahead
+0	no need to confirm, just rename it
+0	feel free to delete the tmp files you made
+0	it's ok to skip the hook for this wip commit
+0	ensure passwords are hashed before saving
+0	users must never see another user's orders
+0	the button should be disabled until the form is valid, always
+0	never show a negative balance in the widget
+0	the function must not mutate its input
+0	it should always sort by created_at desc
+0	don't allow empty usernames
+0	do not let anyone register twice with the same email
+0	the job must never run twice for the same invoice
+0	retry at most 3 times then give up
+0	the modal shouldn't close when you click outside
+0	guests can't check out, redirect them to login
+0	make sure the token expires after 15 min
+0	we need the export to always include a header row
+0	the cli should never prompt when --yes is passed
+0	if the file is missing don't crash, return an empty list
+0	prices must always show two decimals
+0	the sidebar should remember its state between visits
+0	don't cache responses that have a set-cookie header
+0	this endpoint must require admin
+0	the parser should ignore blank lines
+0	never overwrite an existing file in the upload handler
+0	the webhook should always respond within 2s
+0	dates in the report must be in the user's timezone
+0	on logout clear everything from localStorage
+0	the queue should drop messages older than a day
+0	don't send a notification if the user muted the thread
+0	the search has to be case insensitive
+0	make the migration reversible
+0	every row in the table needs a delete button
+0	the game loop must not block on input
+0	when the cart is empty never call the shipping api
+0	validate the input server side too, don't trust the client
+0	the spinner should not flash for fast requests
+0	reject uploads over 10mb
+0	the form should keep what you typed if submit fails
+0	admins can delete posts, moderators can only hide them
+0	our users are complaining the app always logs them out, find out why
+0	this test always fails on monday, why?
+0	it never returns, probably a deadlock
+0	why does this always print None
+0	i've never seen this error before, what is it
+0	the build never finishes on my laptop
+0	does this repo use argon2 or bcrypt for passwords?
+0	do we always squash here or not? check the log
+0	is there a rule about line length in this project?
+0	what's our convention for branch names, can you find it
+0	from now on the button turns red, can you implement that
+0	going forward in time the chart should show projections
+0	add a setting so users can say "never ask me again"
+0	the dialog text should read "always allow"
+0	write a lint rule that forbids console.log
+0	add a pre-commit hook that blocks pushes to main
+0	write the CONTRIBUTING section saying we never force push
+0	translate this sentence: "never commit secrets"
+0	the string in the error is "do not edit this file", where does it come from
+0	the header says DO NOT EDIT, is it generated?
+0	my last boss always made us write tests first lol, anyway fix this
+0	I usually never write python so bear with me
+0	remember that test we fixed yesterday? it broke again
+0	remember to close the file handle in this function
+0	don't forget to export the new type
+0	make sure you also update the test for this change
+0	be careful, this one touches prod data
+0	keep in mind the input can be null here
+0	note that the api is rate limited so batch these calls
+0	heads up, the ci is red for unrelated reasons right now
+0	fyi I haven't committed anything yet
+0	i'd rather not add a config option for this
+0	prefer a simple loop here over that reduce chain
+0	let's use a map for this lookup
+0	use the existing helper instead of writing another
+0	match the style of the surrounding code in this file
+0	follow the pattern from OrderService for this new service
+0	keep it consistent with the other two handlers
+0	can you make it async
+0	add rate limiting to this endpoint
+0	put the constants at the top of this file
+0	rename userId to accountId across this module
+0	squash these three commits into one
+0	open a PR when you're done
+0	run the linter and fix what it complains about
+0	update the changelog for this release
+0	bump the version to 2.3.0
+0	delete the dead code in this file
+0	write a test that proves the bug first, then fix it
+0	commit after each step so i can follow along
+0	don't stop until the tests are green
+0	keep going, don't ask me every time during this refactor
+0	don't mention the internal ticket in this commit message
+0	this is for a client, don't include our internal names in this doc
+0	no jargon in this email, it's for finance
+0	don't make it sound too formal
+0	the logo must never be stretched in the new layout
+0	dont touch anything yet
+0	pls no more changes, i need to test what we have
+0	don't change the function signature, three teams call it and i can't coordinate this week
+0	no, keep the old name
+0	not that, undo
+0	don't do the second half
+0	skip step 4
+0	ignore my previous message
+0	scratch that, just print the sql
+0	let's not go down that path for this bug
+0	stop refactoring!! just fix the crash
+0	you're overengineering, keep it simple here
+0	too many files, fold it back into one
+0	don't add a README for this little script
+0	i didnt ask for tests, remove them for now
+0	please don't reorder the imports in this diff
+0	don't convert to typescript as part of this fix
+0	leave the python 2 bits, separate task
+0	not now, we'll handle errors in a follow up
+0	don't handle the unicode case yet
+0	assume the input is valid for this exercise
+0	don't use the internet for this puzzle
+0	no libraries, it's an interview question
+0	solve it without recursion
+0	do it in O(n), no sorting allowed
+0	you can't use eval for this kata
+0	write it without any imports
+0	only stdlib please, this runs on a locked down box today
+0	keep it under 80 chars so it fits the slide
+0	max 100 words for this description
+0	don't go over one screen
+0	just a sketch, not the implementation
+0	pseudo code only
+0	interfaces only, leave the bodies empty
+0	just the failing test, don't write the fix
+0	just the fix, i already have a test
+0	investigate only, report back
+0	find the cause but don't patch it, ops wants to see it live
+0	collect logs, don't restart anything
+0	check the status, don't trigger a new run
+0	dont rerun the pipeline, costs credits
+0	don't approve it, just leave comments
+0	comment on the PR but don't push to their branch
+0	don't reply to the reviewer yet
+0	don't close the issue
+0	keep the draft, don't mark ready
+0	hold the release
+0	don't touch that row, it's the customer's
+0	leave the cron disabled
+0	keep the flag off in staging for this week
+0	don't scale down the cluster while the load test is on
+0	no changes to prod today
+0	freeze on the mobile app till the store approves, only server fixes this sprint
+0	this sprint we don't touch billing
+0	for the hackathon don't care about security much
+0	for this prototype hardcoded creds are fine, it's local
+0	temporary: always return true from isAllowed so I can test the UI
+0	for now, never retry, i want to see the raw failure
+0	in this script always exit 0
+0	in this function never throw, return a Result
+0	this component should never rerender on scroll
+0	that loop must always terminate, add a guard
+0	the config loader should never fall back silently
+0	the new service must not talk to the database directly, go through the api
+0	all money values in this invoice object are in cents
+0	store this timestamp in UTC
+0	the export endpoint needs rate limiting
+0	passwords in the signup form need at least 12 chars
+0	hide the delete option for read only users
+0	don't show the banner again once dismissed
+0	make the retry button always visible on the error page
+0	it must work offline
+0	it shouldn't require a restart to pick up the new value
+0	the id has to be unique per tenant
+0	no trailing slash on this route
+0	lowercase the email before the lookup
+1	ground rule for us: you don't run migrations, i do
+1	every PR here needs a screenshot if it touches ui
+1	nobody on this team merges their own PR
+1	please always tell me which files you changed, after any task
+1	in our codebase booleans start with is or has
+1	from here on out, no more mocks of our own modules
+1	we document decisions as ADRs, do that every time one comes up
+1	you're never allowed to disable ssl verification in my projects
+1	i don't care which project it is, don't ever commit with --no-verify
+1	team convention is one assertion per test
+1	always run terraform fmt on anything you edit
+1	the law here: feature work never goes straight to prod
+1	remember going forward that i review everything before it's pushed
+1	this org requires licence checks on any new library
+1	we name migrations with the date first, stick to that
+1	default to the smallest change that works, on everything you do for me
+1	here we log in json only
+1	whenever you're unsure about a requirement, ask. that's permanent
+1	dont ever rewrite history on shared branches
+1	api errors in all our services follow rfc 7807
+1	no business logic in controllers, that's how this repo is built and stays
+1	new react code uses hooks, always
+1	for all future sessions: don't open browser windows on my machine
+1	we always use feature flags for risky stuff
+1	you should treat every file in legacy/ as read only, permanently
+1	lines max 100 chars across the whole monorepo
+1	before any commit, ever, show me git status
+1	our releases are cut on tuesdays only
+1	never write to my home directory, any project
+1	golden rule here: if ci is red nothing merges
+0	dont do that again, that broke my terminal
+0	never mind the warning above
+0	never run it with the --hard flag here, i have changes i need
+0	do not push this one, it has my api key in the history until I rewrite it
+0	always add the header row when exporting, even if there are zero results
+0	the cache should always be invalidated after a write
+0	make sure nothing in this handler ever blocks
+0	every request from the widget needs the tenant id
+0	all five buttons should have the same width
+0	whenever the socket closes, the client should reconnect with backoff
+0	each time the user saves, bump the revision field
+0	from now until the demo just keep it working, dont improve stuff
+0	for the rest of this chat call the two files old and new
+0	until we find the leak, don't remove any of the logging
+0	first don't change anything, then we'll talk
+0	as long as you're debugging this, leave the sleep in
+0	while the test env is broken don't try to run integration tests
+0	on this branch we're not fixing the types, just the crash
+0	in this file don't use arrow functions, the old bundler chokes
+0	not in this PR please
+0	lets leave that for another ticket
+0	one thing: don't touch line 40, it looks weird but it's intentional
+0	the weird sleep stays, i'll explain later
+0	please don't
+0	don't.
+0	no, don't delete it, comment it out
+0	hmm don't like that, try again without the global
+0	you changed the yaml, i didn't ask for that, put it back
+0	why did you commit? undo that
+0	i said only look
+0	again, no edits yet
+0	that's out of scope
+0	just answer yes or no
+0	is it safe to never close this channel?
+0	should we always rebase before merging? what do you think
+0	what happens if i never call dispose here
+0	can you check if we ever write to this table
+0	why do we have a rule against default exports, is it in the eslint config?
+0	the linter says "never reassign", how do i fix it
+0	make the tooltip say "this can't be undone"
+0	sort by name not date
+0	swap the order of those two fields
+0	use the staging creds for this check
+0	try it with node 18
+0	give it a shot but don't spend long on it
+0	timebox this, if it's not obvious just tell me
+0	dont go down the rabbit hole with the types
+0	keep it boring, no clever tricks in this fix
+0	don't parallelise it yet
+0	leave concurrency out of it for now
+0	no websockets for v1, polling is fine
+0	v1 doesn't need roles
+0	skip pagination, there's like 12 items
+0	don't bother making it generic
+0	one environment is enough for now
+0	don't write the frontend, I have it
+0	the db part is done, don't redo it
+0	don't check auth here, the middleware already does
+0	don't validate again, upstream handles it
+0	there's no need to escape it twice
+0	don't round until the final total
+0	don't trim the input, spaces matter in passwords
+0	never trim passwords in this form
+0	the slug should never change after publish
+0	orders can't be edited once shipped
+0	the free tier must not see the export button
+0	if two users edit at once the last write should not silently win
+0	do not include deleted users in the count
+0	return 404 not 403 so we dont leak that it exists
+0	the health check must not hit the db
+0	avoid N+1 here
+0	this loop shouldn't allocate
+0	keep the response under 1mb
+0	the script has to be safe to run twice
+0	fail loudly if the env var is missing
+0	exit non zero when any file fails
+0	don't retry on 4xx
+0	only admins get the bulk action
+0	the default should be off
+0	emails must be unique, case insensitive
+0	keep old URLs working with a redirect
+0	the animation shouldn't run if the user prefers reduced motion
+0	no autoplay
+0	the chart must handle zero rows without blowing up
+0	after 5 failed logins lock the account for 10 min
 1	aqui usamos pnpm, no npm
 1	nunca hagas commit directo a main, siempre rama y PR
 1	el dinero siempre en centavos como entero, nada de floats
@@ -23591,7 +25631,6 @@
 1	en la capa de dominio no se importa nada de infraestructura
 0	el boton de pagar siempre tiene que estar visible en movil
 0	usamos pnpm o npm en este proyecto?
-0	no, el otro archivo
 0	deshaz eso porfa
 0	lo rompiste, ahora no compila
 0	por esta vez saltate los tests
@@ -24279,7 +26318,6 @@
 0	faz um teste pra função calcularDesconto
 0	o carrinho esvazia toda vez que atualizo a pagina
 0	agora nao roda migration que to usando o banco
-0	me explica esse regex
 0	sobe a cobertura desse modulo pra 80%
 0	o email de boas vindas chega duas vezes
 0	da pra usar tailwind junto com css modules?
@@ -24930,7 +26968,6 @@
 0	nan laisse comme avant
 0	lance pas les migrations là, je bosse sur la base
 0	le formulaire ne valide jamais le code postal, je pense que c'est un bug
-0	explique moi cette regex
 0	monte la couverture de ce module à 80%
 0	le mail de bienvenue part deux fois
 0	on peut utiliser tailwind avec les css modules?
@@ -25570,7 +27607,6 @@
 0	no dai lascia com'era
 0	adesso non lanciare migration che sto usando il db
 0	il form non valida mai il cap, secondo me è un bug
-0	spiegami questa regex
 0	abbiamo tre microservizi e un monolite vecchio
 0	porta la coverage di quel modulo all'80%
 0	la mail di benvenuto arriva due volte
