@@ -278,8 +278,8 @@ Agent: git push origin main
 | "use vitest, not jest" | `npx jest` | `npx vitest run` |
 
 - **Once only.** The same call made again goes through with a warning, so a wrong stop costs one step.
-- **What can be checked:** the programs a command runs, git pushes, commits and branch deletions, files changed, code added, packages installed. "Keep functions small" stays a reminder, and so does a rule with a condition ("never push unless the tests pass").
-- **How often it is right:** on 160 pairs of a rule and a call that it had not seen, it stopped 81% of the calls that broke the rule and none of the 80 that did not. Its wording is read best in English.
+- **Only what it fully understands.** A call is stopped when the rule is plainly worded, such as those above: programs and tools, git pushes, commits and history, files and folders, code added, packages installed. A rule with a scope, an exception or a condition ("never push unless the tests pass", "use npm in the docs folder") and one like "keep functions small" stay reminders. Stops read English.
+- **How often it is right:** on 200 pairs of a rule and a call that it had not seen, it stopped none of the 100 calls that kept the rule, and 51 of the 100 that broke it. It is built to miss before it gets in your way.
 - `/reflector enforce warn` only warns; `off` turns it off.
 
 ### 🧠 Teach one agent, and the others know it
@@ -345,7 +345,7 @@ Different kinds of test show different things:
 |---|---|---|---|
 | End to end in CI, whenever the program changes | 19 tools | No. A script plays the model | Reflector is wired into each tool, and saves an instruction though the model writes nothing |
 | The detector on messages it was not trained on | No | None needed | About 90% of standing instructions saved, about 1% of other messages |
-| The guard on rule and call pairs it had not seen | No | None needed | 81% of rule-breaking calls stopped, 0 of 80 others |
+| The guard on rule and call pairs it had not seen | No | None needed | 51 of 100 rule-breaking calls stopped, 0 of 100 others |
 | Small local models in CI | Hooks driven directly | Yes, Qwen 2.5 7B and Llama 3.1 8B | With each: 19 of 20 corrections became rules, 0 of 20 ordinary requests did, and all 6 corrections in a 20-message conversation were saved |
 | Live run, once, on version 1.5.0 | Kiro CLI only | Yes, its default model | 8 of 8 corrections in 7 languages became rules, 0 of 6 ordinary messages did |
 | A strong model given Reflector's text directly | No | Yes | 96 to 99 of 105 corrections became rules, 0 of 177 ordinary messages |
@@ -503,7 +503,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## 📏 Know the limits
 
-- **Only some rules can be enforced.** Reflector stops what it can read from a call. Other rules are reminders, which the agent can still ignore. A script the agent writes and then runs is not looked into.
+- **Only plainly worded rules are enforced.** Reflector stops a call when it understands the whole rule and can read the breach from the call. Other rules are reminders, which the agent can still ignore. A script the agent writes and then runs is not looked into.
 - **Your words are judged by a small detector, and it can be wrong.** In our tests it saved about 9 of 10 standing instructions and about 1 in 100 other messages. Where your tool shows notices you are told of each save, and `/reflector list` and `/reflector remove` are always there.
 - **A long message saves nothing by itself.** Over 300 characters or 3 lines, you get the command to save the rule.
 - **A short paste without quotation marks looks like your own typing.**

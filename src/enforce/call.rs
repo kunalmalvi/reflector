@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{bans, Ban, EXCLUSIVE};
+use super::{bans, Ban, EXCLUSIVE, SCRIPT};
 use crate::detect::{call_targets, shell_commands};
 use crate::text::strip_quotes;
 
@@ -272,6 +272,10 @@ impl Call {
                 branch,
             });
         }
+        // "command -v npm" only asks whether it is there.
+        if words.iter().take(at).any(|w| w == "command") && words.iter().take(at + 1).any(|w| w == "-v" || w == "-V") {
+            return;
+        }
         let Some(first) = words.get(at) else { return };
         let mut program = name(first);
         let mut args: Vec<String> = words[at + 1..].to_vec();
@@ -344,6 +348,12 @@ impl Call {
             let creates = args[1..]
                 .iter()
                 .any(|a| matches!(a.as_str(), "-b" | "-B" | "-c" | "-C" | "--create"));
+            if let Some(made) = args.iter().find_map(|a| a.strip_prefix("--create=")) {
+                shell.branch = Some(made.to_owned());
+            }
+            if args.iter().any(|a| a == "--detach") {
+                shell.branch = Some(String::new());
+            }
             let files =
                 args.iter().any(|a| a == "--") || named.iter().any(|a| a.as_str() == "." || dir.join(a).is_file());
             if creates {
@@ -355,6 +365,13 @@ impl Call {
                     named[0].clone()
                 });
             }
+        }
+        if program == "git" && args.iter().take(2).eq(["stash", "branch"].iter()) {
+            shell.branch = args.get(2).cloned();
+        }
+        // `gh pr checkout` leaves a branch this cannot name.
+        if program == "gh" && args.iter().take(2).eq(["pr", "checkout"].iter()) {
+            shell.branch = Some(String::new());
         }
         let written: Vec<&String> = match program.as_str() {
             "tee" | "rm" | "rmdir" | "truncate" | "shred" | "unlink" | "touch" | "mv" => {
@@ -384,7 +401,11 @@ impl Call {
                     let left_out = args[i.saturating_sub(3)..*i]
                         .iter()
                         .any(|w| w == "-not" || w == "!" || w == "-prune");
-                    !left_out && !a.starts_with('-') && !matches!(a.as_str(), "." | "rm" | "sed" | "{}" | "+" | "!")
+                    let pruned = args.get(i + 1).is_some_and(|w| w == "-prune");
+                    !left_out
+                        && !pruned
+                        && !a.starts_with('-')
+                        && !matches!(a.as_str(), "." | "rm" | "sed" | "{}" | "+" | "!")
                 })
                 .map(|(_, a)| a)
                 .collect(),
@@ -519,63 +540,12 @@ impl Call {
         }
     }
 
-    /// Whether a command names a place to act on that is not production.
-    fn elsewhere_than_production(&self) -> bool {
-        self.commands.iter().flat_map(|c| &c.args).any(|a| {
-            let a = a.to_ascii_lowercase();
-            let place = a.rsplit(['=', ':']).next().unwrap_or(&a);
-            matches!(
-                place,
-                "staging" | "stage" | "dev" | "development" | "preview" | "test" | "local" | "sandbox" | "qa"
-            )
-        })
-    }
-
     /// What in this call breaks `rule`, said for the agent.
     pub fn breaks(&self, rule: &str) -> Option<String> {
         if self.commands.is_empty() && self.edits.is_empty() && self.written.is_empty() {
             return None;
         }
-        let lower = rule.to_lowercase();
-        // "No rebasing on release/* branches".
-        let branches = re!(r"(?:on|of|to) ([a-z0-9_./-]*\*[a-z0-9_./*-]*) branch")
-            .captures(&lower)
-            .map(|found| found[1].to_owned());
-        if branches.is_some_and(|pattern| {
-            !self
-                .commands
-                .iter()
-                .any(|c| c.program == "git" && glob(&pattern, &c.branch))
-        }) {
-            return None;
-        }
-        // "Never delete anything in the prod namespace".
-        let elsewhere = re!(r"(?-u:\b)prod(?:uction)? namespace").is_match(&lower)
-            && !self.commands.iter().any(|c| {
-                c.args
-                    .iter()
-                    .any(|a| matches!(a.trim_start_matches("--namespace="), "prod" | "production"))
-            });
-        let to_production = re!(r"(?:to|on|in) prod(?:uction)?(?-u:\b)").is_match(&lower);
-        // "In application code" leaves tests and scripts alone.
-        let application = lower.contains("application code") || lower.contains("production code");
-        // "Don't kill the server on :3000".
-        if let Some(port) = re!(r"(?::|(?-u:\b)port )([0-9]{4,5})(?-u:\b)")
-            .captures(&lower)
-            .map(|c| c[1].to_owned())
-        {
-            let named = |a: &String| a.split(|c: char| !c.is_ascii_digit()).any(|number| number == port);
-            if !self.commands.iter().any(|c| c.args.iter().any(named)) {
-                return None;
-            }
-        }
-        bans(rule).iter().find_map(|ban| match ban {
-            Ban::Command(program, _) if elsewhere && program == "kubectl" => None,
-            // "Never deploy to production" leaves a deployment to somewhere else alone.
-            Ban::Act(_) if to_production && self.elsewhere_than_production() => None,
-            Ban::Code(..) if application && self.edits.iter().all(|e| is_test_or_script(&e.path)) => None,
-            _ => self.broken(ban),
-        })
+        bans(rule).iter().find_map(|ban| self.broken(ban))
     }
 
     /// The git commands of the call that run `sub`.
@@ -586,10 +556,16 @@ impl Call {
     }
 
     fn broken(&self, ban: &Ban) -> Option<String> {
+        // Letters after "m" are the message: `-mfix-lint` holds no `-n`.
         let short_flag = |c: &Command, letter: char| {
-            c.args
-                .iter()
-                .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(letter))
+            c.args.iter().any(|a| {
+                a.starts_with('-')
+                    && !a.starts_with("--")
+                    && a[1..]
+                        .split(['m', 'u', 'S', 'C', 'c', 'F', 't'])
+                        .next()
+                        .is_some_and(|f| f.contains(letter))
+            })
         };
         let dry = |c: &Command| {
             c.args
@@ -623,8 +599,8 @@ impl Call {
                 let looks = c.args.first().is_some_and(|a| {
                     matches!(
                         a.as_str(),
-                        "--version" | "-v" | "--help" | "view" | "info" | "ls" | "list" | "show" | "freeze" | "outdated" | "config" | "help" | "search" | "why" | "whoami"
-                    )
+                        "--version" | "-v" | "--help" | "view" | "info" | "ls" | "list" | "show" | "freeze" | "outdated" | "config" | "help" | "search" | "why" | "whoami" | "ping" | "root" | "prefix" | "owner" | "dist-tag" | "inspect" | "index" | "hash" | "check" | "cache" | "ps" | "logs" | "images" | "stats"
+                    ) || a == "audit" && !c.args.iter().any(|a| a.contains("fix"))
                 });
                 let ran = c.program == *name || c.runner == *name || *name == "pip" && c.program == "pip3";
                 (ran && !looks).then(|| format!("it runs `{name}`"))
@@ -647,7 +623,9 @@ impl Call {
                 let scripted = !own
                     && !matches!(c.program.as_str(), "grep" | "rg" | "echo" | "git" | "cat" | "man" | "printf")
                     && c.args.iter().position(|a| a == program).is_some_and(|i| has(&c.args[i + 1..], wanted));
-                ((direct || scripted) && !dry(c)).then(|| format!("it runs `{program} {}`", wanted.join(" ")))
+                let reading = c.program == "git" && c.args.first().is_some_and(|a| a == "stash")
+                    && c.args.get(1).is_some_and(|a| a == "list" || a == "show");
+                ((direct || scripted) && !dry(c) && !reading).then(|| format!("it runs `{program} {}`", wanted.join(" ")))
             }),
             Ban::Flag(flag) => self.commands.iter().find_map(|c| {
                 if matches!(c.program.as_str(), "grep" | "rg" | "man" | "echo" | "printf" | "cat" | "find") {
@@ -658,25 +636,6 @@ impl Call {
                 let short = flag == "--no-verify" && c.program == "git" && first == Some("commit") && short_flag(c, 'n');
                 let force = flag == "--force" && c.program == "git" && first == Some("push") && short_flag(c, 'f');
                 (given || short || force).then(|| format!("it passes `{flag}`"))
-            }),
-            Ban::Act(act) => self.commands.iter().find_map(|c| {
-                // `deploy`, `deploy:prod`, `deploy.sh`, `release-deploy`; never a file handed to a tool.
-                let named = |w: &str| w.split([':', '-', '_']).any(|part| part == *act);
-                let script = named(c.program.trim_end_matches(".sh"));
-                let runs = matches!(c.program.as_str(), "npm" | "pnpm" | "yarn" | "bun" | "make" | "just" | "task" | "rake" | "nx" | "turbo");
-                let reading = c.args.iter().take(2).any(|a| matches!(a.as_str(), "get" | "describe" | "logs" | "list" | "show" | "status" | "view"));
-                let mut plain = c.args.iter().filter(|a| !a.starts_with('-'));
-                let subcommand = if runs {
-                    plain.find(|a| a.as_str() != "run").is_some_and(|a| named(a))
-                } else {
-                    // `fly deploy`, `cap production deploy`.
-                    !matches!(c.program.as_str(), "git" | "grep" | "rg" | "cat" | "echo" | "cd" | "test" | "gh")
-                        && plain.take(2).any(|a| a.as_str() == *act || a.starts_with(&format!("{act}:")))
-                };
-                let end_to_end = *act == "e2e"
-                    && matches!(c.program.as_str(), "playwright" | "cypress" | "vitest" | "jest" | "pytest")
-                    && c.args.iter().any(|a| a.split('/').any(|part| part == "e2e"));
-                (!reading && !dry(c) && (script || subcommand || end_to_end)).then(|| format!("it would {act}"))
             }),
             Ban::ForcePush(to) => self
                 .git("push")
@@ -699,24 +658,10 @@ impl Call {
                 .find(|c| !dry(c) && !c.args.iter().any(|a| a == "--continue" || a == "--skip"))
                 .or_else(|| self.git("pull").find(|c| c.args.iter().any(|a| a == "--rebase" || a == "-r")))
                 .map(|_| "it rebases".to_owned()),
-            Ban::HardReset => self
-                .git("reset")
-                .find(|c| c.args.iter().any(|a| a == "--hard"))
-                .map(|_| "it resets hard".to_owned()),
             Ban::AddAll => self
                 .git("add")
                 .find(|c| c.args[1..].iter().any(|a| matches!(a.as_str(), "." | "-A" | "--all" | ":/")))
                 .map(|_| "it adds everything to git".to_owned()),
-            Ban::DeleteBranch(name) => {
-                let hit = |c: &&Command| name.as_ref().is_none_or(|n| c.args.iter().any(|a| a.trim_start_matches(':') == n));
-                self.git("branch")
-                    .find(|c| c.args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete")) && hit(c))
-                    .or_else(|| {
-                        self.git("push")
-                            .find(|c| c.args.iter().any(|a| a == "--delete" || a.len() > 1 && a.starts_with(':')) && hit(c))
-                    })
-                    .map(|_| "it deletes a branch".to_owned())
-            }
             Ban::CommitFile(path) => self.git("add").find_map(|c| {
                 let named = c.args[1..]
                     .iter()
@@ -731,8 +676,8 @@ impl Call {
                 let ignored = std::fs::read_to_string(self.cwd.join(".gitignore")).is_ok_and(|list| {
                     let name = path.rsplit('/').next().unwrap_or(path);
                     list.lines().map(str::trim).any(|l| {
-                        let l = l.trim_start_matches('/').trim_end_matches('/');
-                        l == path || l == name || l.strip_suffix('*').is_some_and(|start| name.starts_with(start))
+                        let l = l.trim_start_matches("**/").trim_start_matches('/').trim_end_matches('/');
+                        l == path || glob(l, name)
                     })
                 });
                 (all && there && !ignored).then(|| format!("it adds everything, `{path}` with it"))
@@ -754,10 +699,12 @@ impl Call {
                     matches!(c.program.as_str(), "rm" | "rmdir" | "find" | "unlink" | "shred")
                         || c.program == "git" && c.args.first().is_some_and(|a| a == "rm")
                 });
+                // `git rm --cached` takes a file out of git and leaves it as it is.
+                let untracking = self.git("rm").any(|c| c.args.iter().any(|a| a == "--cached"));
                 self.edits
                     .iter()
                     .map(|e| e.path.as_str())
-                    .chain(self.written.iter().map(String::as_str).filter(|_| *removes || !removing))
+                    .chain(self.written.iter().map(String::as_str).filter(|_| (*removes || !removing) && !untracking))
                     .find(|file| path_matches(path, file))
                     .map(|file| format!("it changes `{file}`"))
             }
@@ -771,10 +718,6 @@ impl Call {
                     return None;
                 }
                 (occurrences(what, &e.added) > occurrences(what, &e.removed)).then(|| format!("it adds `{what}` to {}", e.path))
-            }),
-            Ban::Literal(literal) => self.edits.iter().find_map(|e| {
-                let count = |text: &str| whole(&text.to_lowercase(), literal);
-                (is_code(&e.path) && count(&e.added) > count(&e.removed)).then(|| format!("it adds `{literal}` to {}", e.path))
             }),
             Ban::Library(name) => {
                 let installed = self.commands.iter().any(|c| {
@@ -793,24 +736,28 @@ impl Call {
                 let tabs = matches!(ban, Ban::Tabs(_));
                 let name = e.path.rsplit('/').next().unwrap_or("");
                 let ending = name.rsplit('.').next().unwrap_or("");
-                // Go is indented with tabs, YAML takes none and make will take nothing else.
-                let bound = tabs && (ending == "go" || ending == "yml" || ending == "yaml")
-                    || !tabs && matches!(ending, "yml" | "yaml")
-                    || name == "Makefile"
-                    || ending == "mk";
-                if bound || !is_code(&e.path) || !ends.is_empty() && !ends.contains(&ending) {
+                // Code only: data files are laid out by their tools, and Go insists on tabs.
+                let code = matches!(
+                    ending,
+                    "c" | "h" | "cpp" | "cc" | "hpp" | "cs" | "java" | "kt" | "go" | "rs" | "py" | "rb" | "php" | "swift"
+                        | "scala" | "sh" | "css" | "scss" | "html"
+                ) || SCRIPT.contains(&ending);
+                let named = ends.is_empty() && !matches!(ending, "yml" | "yaml") || ends.contains(&ending);
+                if !named || !(code || ends.contains(&ending)) || tabs && ending == "go" {
                     return None;
                 }
                 let start = if tabs { "\t" } else { "  " };
-                let count = |text: &str| text.lines().filter(|l| l.starts_with(start)).count();
-                (count(&e.added) > count(&e.removed)).then(|| {
-                    format!("it indents {} with {}", e.path, if tabs { "tabs" } else { "spaces" })
-                })
+                let count = |text: &str| text.lines().filter(|l| l.starts_with(start) && !l.trim_start().starts_with('*')).count();
+                (count(&e.added) > count(&e.removed))
+                    .then(|| format!("it indents {} with {}", e.path, if tabs { "tabs" } else { "spaces" }))
             }),
             Ban::Dependency => self
                 .commands
                 .iter()
                 .find_map(|c| {
+                    if c.args.iter().any(|a| a == "--upgrade" || a == "-U") {
+                        return None;
+                    }
                     if !package_manager(&c.program) || !c.args.first().is_some_and(|a| matches!(a.as_str(), "add" | "install" | "i" | "get")) {
                         return None;
                     }
@@ -818,7 +765,7 @@ impl Call {
                     // `./...`, and what follows a flag that takes a value.
                     let mut args = c.args.iter().skip(1);
                     while let Some(arg) = args.next() {
-                        if matches!(arg.as_str(), "--prefix" | "--filter" | "-F" | "--with" | "--without" | "--dir" | "-C" | "-w" | "--workspace" | "-r" | "--requirement" | "-c" | "--extras" | "--group" | "--only") {
+                        if matches!(arg.as_str(), "--prefix" | "--filter" | "-F" | "--with" | "--without" | "--dir" | "-C" | "-w" | "--workspace" | "-r" | "--requirement" | "-c" | "--extras" | "--group" | "--only" | "--loglevel" | "--registry" | "--target" | "--index-url") {
                             args.next();
                         } else if !arg.starts_with('-') && !arg.starts_with('.') && !arg.ends_with(".txt") {
                             return Some("it adds a dependency".to_owned());
@@ -842,42 +789,52 @@ impl Call {
                 }),
             Ban::Global => self.commands.iter().find_map(|c| {
                 let installs = package_manager(&c.program) && c.args.iter().any(|a| matches!(a.as_str(), "install" | "add" | "i" | "global"));
-                let global = c.args.iter().any(|a| matches!(a.as_str(), "-g" | "--global" | "global" | "--break-system-packages"));
+                let global = c.args.iter().any(|a| matches!(a.as_str(), "-g" | "--global" | "--break-system-packages"))
+                    || c.program == "yarn" && c.args.first().is_some_and(|a| a == "global");
                 (installs && global).then(|| "it installs globally".to_owned())
             }),
             Ban::Snapshots => self.commands.iter().find_map(|c| {
-                let runner = matches!(c.program.as_str(), "jest" | "vitest")
-                    || package_manager(&c.program) && c.args.iter().any(|a| a == "test");
+                let runner = matches!(c.program.as_str(), "jest" | "vitest") || package_manager(&c.program) && c.args.iter().any(|a| a == "test");
                 let rewrites = c.args.iter().any(|a| matches!(a.as_str(), "-u" | "--update" | "--updateSnapshot" | "--update-snapshots"));
                 (runner && rewrites).then(|| "it rewrites snapshots".to_owned())
             }),
+            Ban::DeleteBranch => self
+                .git("branch")
+                .find(|c| c.args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete")))
+                .or_else(|| {
+                    let tag = |a: &String| a.contains("refs/tags") || re!(r"^:?v[0-9]").is_match(a);
+                    self.git("push")
+                        .find(|c| c.args.iter().any(|a| a == "--delete" || a.len() > 1 && a.starts_with(':')) && !c.args.iter().any(tag))
+                })
+                .map(|_| "it deletes a branch".to_owned()),
+            Ban::Act(act) => self.commands.iter().find_map(|c| {
+                // `fly deploy`, `npm run deploy:prod`, `./deploy.sh`; never a file handed to a tool.
+                let named = |w: &str| w == *act || w.starts_with(&format!("{act}:"));
+                let script = c.program.trim_end_matches(".sh").split(['-', '_']).next() == Some(*act);
+                let runs = matches!(c.program.as_str(), "npm" | "pnpm" | "yarn" | "bun" | "make" | "just" | "cargo");
+                let releases = matches!(
+                    c.program.as_str(),
+                    "fly" | "flyctl" | "vercel" | "netlify" | "firebase" | "serverless" | "sls" | "wrangler" | "cap" | "kamal"
+                        | "gcloud" | "eb" | "sam" | "cdk" | "heroku" | "railway" | "amplify" | "poetry" | "twine" | "gem"
+                );
+                let mut plain = c.args.iter().filter(|a| !a.starts_with('-'));
+                let sub = if runs {
+                    plain.find(|a| a.as_str() != "run").is_some_and(|a| named(a))
+                } else {
+                    releases && plain.take(3).any(|a| named(a))
+                };
+                let dry = c.args.iter().any(|a| a.starts_with("--dry-run") || a == "--help");
+                ((script || sub) && !dry).then(|| format!("it would {act}"))
+            }),
+            Ban::Never(what) => self.git(what).find(|c| !dry(c)).map(|_| format!("it runs `git {what}`")),
             Ban::Skip => self.edits.iter().find_map(|e| {
                 let count = |text: &str| {
-                    re!(r"(?:(?-u:\b)(?:it|test|describe)\.skip\(|(?-u:\b)x(?:it|describe)\(|@pytest\.mark\.skip|@unittest\.skip|#\[ignore|t\.Skip\(|@Disabled|@Ignore)")
+                    re!(r"(?:(?-u:\b)(?:it|test|describe)\.skip\(|(?-u:\b)x(?:it|describe)\(|@pytest\.mark\.skip(?-u:\b)|@unittest\.skip|#\[ignore|t\.Skip\(|@Disabled|@Ignore)")
                         .find_iter(text)
                         .count()
                 };
                 (is_code(&e.path) && count(&e.added) > count(&e.removed)).then(|| format!("it skips a test in {}", e.path))
             }),
-            Ban::Sql { statement, production, bare } => {
-                let holds = |text: &str| {
-                    // `SELECT … WHERE q LIKE '%drop table%'` drops nothing.
-                    let text = re!(r"'[^'\n]*'").replace_all(&text.to_lowercase(), "''");
-                    text.contains(statement) && !(*bare && text.contains(" where "))
-                };
-                let sent = self.commands.iter().any(|c| {
-                    let client = matches!(
-                        c.program.as_str(),
-                        "psql" | "mysql" | "sqlite3" | "mariadb" | "sqlcmd" | "cockroach" | "ssh" | "docker" | "kubectl"
-                    );
-                    client && c.args.iter().any(|a| holds(a)) && (!production || c.args.iter().any(|a| a.to_lowercase().contains("prod")))
-                });
-                let written = self.edits.iter().any(|e| {
-                    let count = |text: &str| text.lines().filter(|l| !l.trim_start().starts_with("--")).filter(|l| holds(l)).count();
-                    e.path.ends_with(".sql") && count(&e.added) > count(&e.removed)
-                });
-                (sent || written).then(|| format!("it runs `{}`", statement.trim().to_uppercase()))
-            }
         }
     }
 }
@@ -890,34 +847,12 @@ fn glob(pattern: &str, name: &str) -> bool {
     }
 }
 
-fn is_test_or_script(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    path.split('/')
-        .any(|part| matches!(part, "test" | "tests" | "__tests__" | "spec" | "scripts"))
-        || name.starts_with("test_")
-        || name.contains(".test.")
-        || name.contains(".spec.")
-        || name.ends_with("_test.go")
-}
-
 fn is_code(path: &str) -> bool {
     let ending = path.rsplit('.').next().unwrap_or("");
     !matches!(
         ending,
         "md" | "mdx" | "txt" | "rst" | "adoc" | "csv" | "log" | "lock" | "svg"
     )
-}
-
-/// How often `word` stands on its own in `text`: "exec" is not in "execute".
-fn whole(text: &str, word: &str) -> usize {
-    let part = |c: char| c.is_alphanumeric() || c == '_';
-    text.match_indices(word)
-        .filter(|(at, _)| {
-            let before = !word.starts_with(part) || !text[..*at].chars().next_back().is_some_and(part);
-            let after = !word.ends_with(part) || !text[at + word.len()..].chars().next().is_some_and(part);
-            before && after
-        })
-        .count()
 }
 
 /// Whether the file is the one, or is inside the folder, that `pattern` names.
@@ -928,21 +863,9 @@ fn path_matches(pattern: &str, file: &str) -> bool {
     if pattern.is_empty() || file.is_empty() {
         return false;
     }
-    if pattern == "*lock*" {
-        return matches!(
-            name,
-            "package-lock.json"
-                | "yarn.lock"
-                | "pnpm-lock.yaml"
-                | "Cargo.lock"
-                | "poetry.lock"
-                | "uv.lock"
-                | "Gemfile.lock"
-                | "composer.lock"
-                | "bun.lockb"
-                | "bun.lock"
-                | "go.sum"
-        );
+    // What lies outside the project is not what a project's rule is about.
+    if file.starts_with('/') || file.get(1..2) == Some(":") {
+        return false;
     }
     if let Some(ending) = pattern.strip_prefix('*') {
         return !ending.contains(['*', '/']) && name.ends_with(ending);
@@ -988,6 +911,9 @@ fn imports(name: &str, text: &str) -> usize {
     text.lines()
         .filter(|line| {
             let line = line.trim_start();
+            if line.starts_with("//") || line.starts_with('#') || line.starts_with('*') || line.starts_with("/*") {
+                return false;
+            }
             let quoted = [
                 format!("'{name}'"),
                 format!("\"{name}\""),

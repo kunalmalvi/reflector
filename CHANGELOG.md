@@ -6,7 +6,7 @@ Your rules are now enforced, not only recalled.
 
 ### Added
 
-- A tool call that breaks a rule is stopped once, with the reason: a banned program, a push or commit to a protected branch, a change to a protected file, banned code, a new dependency, and more. The same call made again goes through. `/reflector enforce warn|off` turns this down. On 160 pairs of a rule and a call it had not seen, it stopped 81% of the calls that broke a rule and none of the 80 that did not.
+- A tool call that breaks a rule is stopped once, with the reason: a banned program, a push or commit to a protected branch, a change to a protected file, banned code, a new dependency, and more. The same call made again goes through. `/reflector enforce warn|off` turns this down. It acts only on a rule it fully understands, such as "never push to main" or "use pnpm, not npm"; others stay reminders. On 200 pairs of a rule and a call it had not seen, it stopped 51 of 100 rule-breaking calls and none of 100 others.
 
 ### Changed
 

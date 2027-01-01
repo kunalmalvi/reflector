@@ -14,7 +14,7 @@ Codex and the slash command run `dist/reflector`, a small shell script that pick
 | Module | Responsibility |
 |---|---|
 | `detect.rs` | `detect_tool_failure()` (payload to a typed failure with an error fingerprint) and `detect_correction()` (prompt to a scored correction, and whether it is a standing instruction: phrases, reports, tasks and sentences around the model in `intent.rs`) |
-| `enforce.rs`, `enforce/call.rs` | The guard: `bans()` reads what a rule forbids, clause by clause; `Call` reads what a tool call does (shell lines through `cd`, `git checkout`, subshells and here-documents; file edits); `Call::breaks()` matches them. A wrong stop is worse than a missed one: add the case to `enforce/tests.rs` |
+| `enforce.rs`, `enforce/call.rs` | The guard: `bans()` reads what a rule forbids, and only when each sentence is one of the plain forms in `FORMS` (a rule half understood blocks wrong calls); `Call` reads what a tool call does (shell lines through `cd`, `git checkout`, subshells and here-documents; file edits); `Call::breaks()` matches them. A wrong stop is worse than a missed one: add the case to `enforce/tests.rs` |
 | `intent.rs` | A linear model over hashed character and word pieces that tells standing instructions from other messages. Weights in `intent.bin`, trained by `examples/train_intent.rs` |
 | `engine/mod.rs` | `record_mistake()` groups mistakes into patterns and returns the event (`Threshold`, `Recurrence`, `Revise`) with `warn` and `identical` flags. `needed()` sets how much evidence a rule takes, and `learn_from_fixes()` saves the rule a proven fix speaks for. Rule storage, ranking and verdicts. |
 | `engine/guard.rs` | Preflight, stale-edit guard, thrash breaker, and the call log that learns what fixed a failure |
