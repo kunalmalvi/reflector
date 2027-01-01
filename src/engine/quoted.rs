@@ -332,6 +332,7 @@ pub fn save_quoted(
     // A question stays in the session anyway.
     let doubtful = !state.last_prompt.text.trim_end().ends_with(['?', '？', '؟'])
         && !crate::detect::lasting(&state.last_prompt.text)
+        && !crate::detect::ordered(&state.last_prompt.text)
         && crate::intent::best_score(&state.last_prompt.text) < crate::intent::DOUBT;
     let Some(parsed) = parse_rule(&quoted.text) else {
         let errors = validate_rule(&quoted.text, &[], None).errors;

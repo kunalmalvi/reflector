@@ -570,6 +570,9 @@ fn redact_program_passwords(input: &str) -> String {
     // "the password is X", typed by a person.
     s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
         .replace_all(&s, "${1}[redacted]");
+    // A password set down at the end of a clause, as in "the password is hunter2, use it".
+    s = re!(r"(?i)(?-u:\b)((?:password|passwd|pwd) is:? +[\x22']?)[a-z]{2,}[0-9!@#$%^&*][^\s,;\x22'\[<$]*([\x22']?(?:[.,;!?)](?:\s|$)|$))")
+        .replace_all(&s, "${1}[redacted]${2}");
     // Resend and Facebook keys begin like ordinary names, so the rest has to look generated.
     let mixed = |v: &str| v.chars().any(|c| c.is_ascii_digit()) && v.chars().any(|c| c.is_ascii_lowercase());
     if s.contains("re_") {

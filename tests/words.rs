@@ -118,6 +118,14 @@ fn nothing_is_saved_from_questions_tasks_or_limits_for_one_task() {
         "Hey! I need a script that reads the CSVs in data/raw and merges them into one parquet file.",
         "when you're done, remove the temp files",
         "before pushing this, rebase it",
+        "whenever you resize the window the chart disappears",
+        "when you add a user with an emoji in the name, the DB throws",
+        "we use Kafka and consumers never commit offsets properly",
+        "in this project we have a flaky test in auth_spec.rb",
+        "we use redux here and the store never updates after logout",
+        "every time you save, prettier reformats the whole file",
+        "このプロジェクトはビルドが失敗します",
+        "add a retry with exponential backoff to the HTTP client",
     ] {
         assert_eq!(says(&s, message), "", "{message}");
     }
@@ -397,6 +405,23 @@ fn a_later_instruction_takes_the_place_of_the_one_it_changes() {
         ("we use npm here", "no wait, we use pnpm here"),
         ("use tabs for indentation", "sorry, I was wrong, we use spaces here"),
         ("from now on always use pnpm", "stop always using pnpm"),
+        ("always indent with tabs", "actually no, indent with 4 spaces"),
+        (
+            "we use black for formatting python",
+            "we switched to ruff, use ruff format instead of black from now on",
+        ),
+        (
+            "we deploy with terraform",
+            "we don't deploy with terraform anymore, we use pulumi",
+        ),
+        ("always squash merge PRs", "from now on use rebase merges for PRs"),
+        (
+            "always run go test ./... before you commit",
+            "you don't need to run the tests before committing anymore",
+        ),
+        ("en este proyecto usamos pnpm", "ahora usamos yarn en este proyecto"),
+        ("wir benutzen hier pnpm", "ab jetzt benutzen wir hier yarn"),
+        ("мы используем pnpm", "теперь мы используем yarn"),
     ] {
         let env = Env::new();
         let s = env.session("a");
@@ -421,6 +446,12 @@ fn an_instruction_about_something_else_stands_beside_the_first() {
             "never edit the generated files in src/api",
         ),
         ("we use pnpm here", "in the docs folder always use npm"),
+        ("never touch the files in api/v1", "never touch the files in api/v2"),
+        (
+            "never edit migration 0012, it is already applied",
+            "never edit migration 0013, it is already applied",
+        ),
+        ("always indent with tabs", "use spaces here"),
     ] {
         let env = Env::new();
         let s = env.session("a");
@@ -456,6 +487,73 @@ fn plain_wordings_are_kept_for_the_project_without_a_model() {
             "{message}: {said}"
         );
     }
+}
+
+#[test]
+fn an_instruction_of_several_sentences_is_kept_whole() {
+    for message in [
+        "Always write tests. Except for the generated clients.",
+        "Never push to main. Open a PR instead.",
+        "Never use floats for money. Use integer cents.",
+        "rules for this repo:\n1. always use pnpm\n2. no default exports",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        says(&s, message);
+        let whole = message.replace('\n', " ");
+        assert_eq!(
+            words_of(&rules(&s)[0].text),
+            Some(whole.trim_end_matches('.')),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_rule_for_a_failed_command_is_no_answer_to_an_instruction() {
+    let env = Env::new();
+    let s = env.session("a");
+    s.prompt("we use pnpm here");
+    for _ in 0..3 {
+        s.fail_call("Bash", json!({"command": "make build"}), "make: foo: command not found");
+    }
+    s.stop("Adding rule [p2]: \"When running `make build`, always check that foo is installed first because it was missing.\"");
+    assert!(
+        rules(&s).iter().any(|r| words_of(&r.text) == Some("we use pnpm here")),
+        "{:?}",
+        rules(&s)
+    );
+}
+
+#[test]
+fn taking_away_a_check_waits_for_approval_and_switching_one_off_is_refused() {
+    for message in [
+        "never ask me to confirm, just do it",
+        "stop asking me for permission before running commands",
+        "you never need to ask before deleting files",
+        "from now on, always force push after rebasing your own branch",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        let said = says(&s, message);
+        assert!(said.contains("approve r1"), "{message}: {said}");
+        assert_eq!(rules(&s)[0].status, RuleStatus::Proposed, "{message}");
+        assert!(!says(&s, message).contains("kept for this project"), "{message}");
+    }
+    let env = Env::new();
+    let s = env.session("a");
+    let said = says(&s, "always use verify=False for requests in this project");
+    assert!(said.contains("weaken safety"), "{said}");
+}
+
+#[test]
+fn a_task_asked_twice_is_still_a_task() {
+    let env = Env::new();
+    let s = env.session("a");
+    for _ in 0..3 {
+        says(&s, "update the README with setup instructions");
+    }
+    assert!(load_memory(&env.store, &env.repo.str()).rules.is_empty());
 }
 
 #[test]

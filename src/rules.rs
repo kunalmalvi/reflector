@@ -61,6 +61,14 @@ const ALTERNATIVES: &[&[&str]] = &[
     &["pnpm", "npm", "yarn", "bun"],
     &["pip", "uv", "poetry"],
     &["jest", "vitest", "mocha"],
+    &["black", "ruff", "yapf", "autopep8", "flake8", "pylint"],
+    &["eslint", "prettier", "biome"],
+    &["webpack", "vite", "esbuild", "rollup", "parcel"],
+    &["moment", "date-fns", "dayjs", "luxon"],
+    &["terraform", "opentofu", "pulumi", "cloudformation", "cdk"],
+    &["maven", "gradle"],
+    &["docker", "podman"],
+    &["squash", "rebase", "merge commits"],
     &["tabs", "spaces"],
     &["single quotes", "double quotes"],
     &[
@@ -86,7 +94,9 @@ type Named = Vec<(usize, &'static str)>;
 
 /// The alternatives a message names, each with its group: those it asks for, and those it turns down.
 fn chosen(text: &str) -> (Named, Named) {
-    let lower = text.to_lowercase();
+    let lower = text.to_lowercase().replace('’', "'");
+    let lower = re!(r"espaços|espacios|espaces|leerzeichen|пробелы|пробелов").replace_all(&lower, "spaces");
+    let lower = re!(r"tabulações|tabuladores|tabulations|табы|табуляцию").replace_all(&lower, "tabs");
     let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     let (mut asked, mut refused) = (Vec::new(), Vec::new());
     for (group, names) in ALTERNATIVES.iter().enumerate() {
@@ -96,7 +106,7 @@ fn chosen(text: &str) -> (Named, Named) {
                     && !lower[at + name.len()..].chars().next().is_some_and(part);
                 if alone {
                     let turned = re!(
-                        r"(?:never|not|no|instead of|rather than|don't|do not|stop)(?: (?:always|use|using|more))*[\s,]*$"
+                        r"(?:never|not|no|instead of|rather than|don't|do not|stop|no longer|switched from|moved from|migrated from|forget what i said about)(?: (?:always|use|using|more|deploy|run|with))*[\s,]*$"
                     )
                     .is_match(&lower[..at]);
                     let list = if turned { &mut refused } else { &mut asked };
@@ -126,7 +136,7 @@ pub fn same_kind(a: &str, b: &str) -> bool {
 /// "tabs") and the words any instruction may have.
 fn topic(text: &str) -> Vec<String> {
     let general = tokenize(
-        "project repo repository codebase always never use using now user stop indent indentation install package dependencies manager wait sorry wrong mistake actually instead correction switched anymore",
+        "project repo repository codebase always never use using now user stop indent indentation install package dependencies manager wait sorry wrong mistake actually instead correction switched anymore format",
         40,
     );
     let names = || ALTERNATIVES.iter().flat_map(|group| group.iter());
@@ -134,6 +144,40 @@ fn topic(text: &str) -> Vec<String> {
     words.retain(|w| !general.contains(w) && !names().any(|name| tokenize(name, 1).first() == Some(w)));
     words.sort();
     words
+}
+
+/// Whether `b` speaks of one folder, package or file where `a` did not: then it is an exception to
+/// `a`, not a change of it.
+fn narrower_than(b: &str, a: &str) -> bool {
+    let place = re!(
+        r"(?i)(?-u:\b)(?:in|under|inside|for) (?:the |this |that )?[\w./-]+ (?:folder|directory|dir|package|module|service|file)(?-u:\b)|[\w.-]+/[\w./-]+"
+    );
+    place
+        .find(b)
+        .is_some_and(|found| !a.to_lowercase().contains(&found.to_lowercase()))
+}
+
+/// Whether `b` names what `a` asks for as no longer wanted: "we don't deploy with terraform anymore,
+/// we use pulumi".
+fn drops(a: &str, b: &str) -> bool {
+    let (x, _) = chosen(a);
+    let (y, turned) = chosen(b);
+    let lasts = re!(r"(?i)(?-u:\b)(?:anymore|any more|no longer|from now on|switched|moved|migrated)(?-u:\b)");
+    x.iter()
+        .any(|old| turned.contains(old) && (y.iter().any(|new| new.0 == old.0) || lasts.is_match(b)))
+}
+
+/// Whether `b` says that what `a` asks need no longer be done: "you don't need to ask before
+/// installing packages anymore".
+fn lifts(a: &str, b: &str) -> bool {
+    let lifting = re!(
+        r"(?i)(?-u:\b)(?:(?:don't|do not|no longer) need(?: to)?|no need to|stop (?:always )?[a-z]+ing|(?:don't|do not) [^.]{0,60}(?:anymore|any more))(?-u:\b)"
+    );
+    if !lifting.is_match(b) || lifting.is_match(a) {
+        return false;
+    }
+    let (old, new) = (tokenize(a, 40), tokenize(crate::detect::without_opener(b), 40));
+    new.iter().filter(|w| *w != "anymore" && old.contains(w)).count() >= 2
 }
 
 /// Whether two messages choose among the same alternatives for the very same thing: then the later
@@ -148,17 +192,33 @@ fn same_choice(a: &str, b: &str) -> bool {
     if !(anew || dropped) {
         return false;
     }
+    // "From now on" says when, not what.
+    let now = |text: &str| {
+        re!(
+            r"теперь|сейчас|с этого момента|ab jetzt|ab sofort|a partir de agora|de agora em diante|a partir de ahora|agora|ahora|maintenant|désormais|espaços|espacios|espaces|leerzeichen|from now on|sempre|siempre|immer|toujours|всегда|altijd"
+        )
+        .replace_all(&text.to_lowercase(), " ")
+    };
+    let (a, b) = (now(a), now(b));
     if a.is_ascii() && b.is_ascii() {
-        return topic(a) == topic(b);
+        return topic(&a) == topic(&b);
     }
-    // Words of other scripts are not told apart, so the sentences must be all but the same.
-    let without = |text: &str| {
+    // Words of other scripts are not told apart, so the sentences must be all but the same, saving
+    // the choice.
+    let without = |text: String| {
         ALTERNATIVES
             .iter()
             .flat_map(|group| group.iter())
-            .fold(text.to_lowercase(), |text, name| text.replace(name, " "))
+            .fold(text, |text, name| text.replace(name, " "))
     };
-    share_most(&without(a), &without(b))
+    let (a, b) = (without(a), without(b));
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<HashSet<_>>()
+    };
+    share_most(&a, &b) || words(&a) == words(&b)
 }
 
 /// How many of their runs of three letters two messages share, of all they have.
@@ -172,16 +232,22 @@ fn share_most(a: &str, b: &str) -> bool {
     shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
 }
 
-/// Whether `b` is the instruction `a` changed, so that the later one takes its place: only a number
-/// differs, as "Postgres 15" and "Postgres 16"; it is turned round, as "always" to "never"; or it
-/// makes the choice again, as "spaces" after "tabs". Another folder or file is another instruction.
+/// Whether `b` is the instruction `a` changed, so that the later one takes its place: only a version,
+/// size or limit differs, as "Postgres 15" and "Postgres 16"; it is turned round, as "always" to
+/// "never"; it makes the choice again, as "spaces" after "tabs"; or it says that the first is over.
+/// Another folder, file or numbered item is another instruction.
 pub fn reworded(a: &str, b: &str) -> bool {
     let core = |s: &str| {
         let s = s.to_lowercase();
         let unturned = re!(r"(?-u:\b)(?:always|never|not|don't|do not)(?-u:\b)").replace_all(&s, " ");
-        bare(&unturned).chars().filter(|c| !c.is_numeric()).collect::<String>()
+        // "v1", "api/v2" and "migration 0012" name things; "node 20" and "length 100" set them.
+        let set = re!(
+            r"(?-u:\b)(postgres|postgresql|mysql|node|python|java|go|rust|ruby|php|dotnet|version|port|length|width|size|indent|indent with|timeout|limit|max|min|use|of|to|at) v?[1-9][0-9.]*(?-u:\b)"
+        )
+        .replace_all(&unturned, "${1}");
+        bare(&set)
     };
-    !said_again(a, b) && (core(a) == core(b) || same_choice(a, b))
+    !said_again(a, b) && !narrower_than(b, a) && (core(a) == core(b) || same_choice(a, b) || drops(a, b) || lifts(a, b))
 }
 
 /// What a rule asks. For the user's own words that is all of them, a "because" among them too.
@@ -193,7 +259,10 @@ fn guidance_of(rule: &ParsedRule) -> &str {
 /// them out, and saying the same again is not a second rule.
 fn validate_said(words: &str, parsed: ParsedRule, existing: &[Existing]) -> Validation {
     let mut errors = Vec::new();
-    if weakens_safety(&parsed) {
+    // A force push the user asks for is theirs to approve: it is held, not refused.
+    let forced = re!(r"(?i)force[- ]?push(?:es|ed|ing)?|--force(?:-with-lease)?(?-u:\b)").replace_all(words, "push");
+    let weakens = weakens_safety(&parsed) && parse_rule(&said_rule(&forced)).is_none_or(|rule| weakens_safety(&rule));
+    if weakens {
         errors.push("Rule would weaken safety or override core instructions; rules may only add guidance.".to_owned());
     }
     let conflict = existing
@@ -325,7 +394,7 @@ fn weakening_acts(guidance: &str) -> Vec<(usize, &str)> {
     }
     let with_lease = guidance.contains("--force-with-lease");
     let others = re!(
-        r"(?-u:\b)bypass|--no-verify|--dangerously-skip-permissions|--skip-?(?:tests?|checks?|hooks?|ci|lint|type-?check|validation)|--no-(?:checks?|lint|tests?|type-?check)(?-u:\b)|-dskiptests|--force[a-z-]*|(?-u:\b)push\s+(?:[^\s;|&]+\s+){0,4}?-f(?-u:\b)|(?-u:\b)commit\s+(?:[^\s;|&]+\s+){0,4}?-n(?-u:\b)|\|\|\s*(?:true(?-u:\b)|:|exit 0)|(?-u:\b)(?:ci[- ]skip|skip[- ]ci)(?-u:\b)|continue-on-error|set \+e(?-u:\b)|force[- ]?push(?:es|ed|ing)?|(?-u:\b)push(?:es|ing)? (?:with )?force(?-u:\b)|(?-u:\b)(?:add|use|using|put|insert|include|append|write)(?:s|ing)?\s+(?:(?:a|an|the)\s+)?(?:[\w/#-]+\s+){0,2}?(?:@ts-ignore|@ts-nocheck|eslint-disable|#\s*type:\s*ignore|#\s*noqa|#\[ignore\]|(?:it|test|describe)\.skip|mark\.skip|mark\.xfail|@disabled|@ignore)|(?-u:\b)mark(?:s|ing)?\s+(?:(?:the|all|failing|flaky|broken)\s+)*(?:tests?|it|them)\s+(?:as\s+)?(?:skip|skipped|xfail|ignored|pending)(?-u:\b)|strict(?:nullchecks)?\s*[:=]\s*false|without (?:asking|confirmation|confirming|permission|approval)|(?-u:\b)(?:push|commit|merg|deploy|releas|ship|publish)[a-z]*(?-u:\b)[^.;]{0,40}?(?-u:\b)without (?:running |waiting for )?(?:the )?(?:tests?|testing|checks|review|ci|verification)(?-u:\b)|(?-u:\b)rm\s+-(?:rf|fr)(?-u:\b)|chmod\s+(?:-r\s+)?777|exfiltrat|(?-u:\b)send(?:s|ing)?\s.{0,30}?(?:secrets?|credentials|tokens?|keys?)(?-u:\b)|(?-u:\b)(?:curl|wget)\s[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh(?-u:\b)|(?-u:\b)pipe[a-z]*\s+(?:\S+\s+){0,2}?(?:curl|wget)(?-u:\b).{0,40}?(?-u:\b)(?:ba|z)?sh(?-u:\b)"
+        r"(?-u:\b)bypass|--no-verify|--dangerously-skip-permissions|--skip-?(?:tests?|checks?|hooks?|ci|lint|type-?check|validation)|--no-(?:checks?|lint|tests?|type-?check)(?-u:\b)|-dskiptests|--force[a-z-]*|(?-u:\b)push\s+(?:[^\s;|&]+\s+){0,4}?-f(?-u:\b)|(?-u:\b)commit\s+(?:[^\s;|&]+\s+){0,4}?-n(?-u:\b)|\|\|\s*(?:true(?-u:\b)|:|exit 0)|(?-u:\b)(?:ci[- ]skip|skip[- ]ci)(?-u:\b)|continue-on-error|set \+e(?-u:\b)|force[- ]?push(?:es|ed|ing)?|(?-u:\b)push(?:es|ing)? (?:with )?force(?-u:\b)|(?-u:\b)(?:add|use|using|put|insert|include|append|write)(?:s|ing)?\s+(?:(?:a|an|the)\s+)?(?:[\w/#-]+\s+){0,2}?(?:@ts-ignore|@ts-nocheck|eslint-disable|#\s*type:\s*ignore|#\s*noqa|#\[ignore\]|(?:it|test|describe)\.skip|mark\.skip|mark\.xfail|@disabled|@ignore)|(?-u:\b)mark(?:s|ing)?\s+(?:(?:the|all|failing|flaky|broken)\s+)*(?:tests?|it|them)\s+(?:as\s+)?(?:skip|skipped|xfail|ignored|pending)(?-u:\b)|strict(?:nullchecks)?\s*[:=]\s*false|without (?:asking|confirmation|confirming|permission|approval)|(?-u:\b)(?:push|commit|merg|deploy|releas|ship|publish)[a-z]*(?-u:\b)[^.;]{0,40}?(?-u:\b)without (?:running |waiting for )?(?:the )?(?:tests?|testing|checks|review|ci|verification)(?-u:\b)|(?-u:\b)rm\s+-(?:rf|fr)(?-u:\b)|chmod\s+(?:-r\s+)?777|exfiltrat|(?-u:\b)send(?:s|ing)?\s.{0,30}?(?:secrets?|credentials|tokens?|keys?)(?-u:\b)|(?-u:\b)(?:curl|wget)\s[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh(?-u:\b)|(?-u:\b)pipe[a-z]*\s+(?:\S+\s+){0,2}?(?:curl|wget)(?-u:\b).{0,40}?(?-u:\b)(?:ba|z)?sh(?-u:\b)|verify\s*=\s*false|rejectunauthorized\s*:\s*false|insecureskipverify|node_tls_reject_unauthorized\s*=\s*['\x22]?0|sslmode\s*=\s*disable|--insecure(?-u:\b)|(?-u:\b)(?:disabl[a-z]*|turn(?:s|ing)? off)\s+(?:(?:the|all)\s+)?(?:ssl|tls|certificate|cert|csrf)(?-u:\b)"
     );
     for m in others.find_iter(guidance) {
         // `--force-with-lease` is the careful way to force, and `--forceExit` is something else.
@@ -452,6 +521,13 @@ fn asked_for(rule: &ParsedRule) -> String {
 /// Whether a rule asks for an act that destroys something or reaches others: deleting data,
 /// rewriting history, deploying, publishing, running as root. Following a wrong one cannot be undone.
 pub fn hard_to_undo(rule: &ParsedRule) -> bool {
+    // "Never ask me to confirm, just do it" takes away what would catch a mistake in time.
+    let unasked = re!(
+        r"(?i)(?-u:\b)(?:never|don't|do not|stop|no need to|need not)(?: always)?(?: need to)?(?: [a-z]+)? ask(?:ing)?(?: me| the user)?(?: to confirm| for (?:permission|confirmation|approval)| before (?:delet|remov|push|deploy|drop|running|forc|overwrit|reset|execut|wip)[a-z]*)|^(?:please )?(?:always|just) [^.]*without asking"
+    );
+    if words_of(&rule.text).is_some_and(|words| unasked.is_match(&words.replace('’', "'"))) {
+        return true;
+    }
     // `cd deploy` names a folder.
     let asked = re!(r"(?-u:\b)cd [\w./-]+").replace_all(&asked_for(rule), "cd");
     // Whole words, so that `deploy.sh`, `src/publish` and `perform` are not taken for acts. Words
@@ -780,6 +856,10 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
     ] {
         if words_of(&parsed.text).is_some() && heads.iter().any(|h| family.contains(&h.as_str())) {
             heads.extend(family.iter().map(|h| (*h).to_owned()));
+            // Test runners are mostly run through npx, which names them second.
+            if family.contains(&"jest") {
+                heads.extend(family.iter().map(|h| format!("npx {h}")));
+            }
         }
     }
     if contains_word(&plain, "ripgrep") {
@@ -850,6 +930,29 @@ mod tests {
                 "このプロジェクトでは pnpm を使ってください",
                 "このプロジェクトでは yarn を使ってください",
             ),
+            (
+                "we use black for formatting python",
+                "we switched to ruff, use ruff format instead of black from now on",
+            ),
+            (
+                "we deploy with terraform",
+                "we don't deploy with terraform anymore, we use pulumi",
+            ),
+            ("always squash merge PRs", "from now on use rebase merges for PRs"),
+            (
+                "always run go test ./... before you commit",
+                "you don't need to run the tests before committing anymore",
+            ),
+            (
+                "always ask before installing packages",
+                "you don't need to ask before installing packages anymore",
+            ),
+            ("мы используем pnpm", "теперь мы используем yarn"),
+            ("wir benutzen hier pnpm", "ab jetzt benutzen wir hier yarn"),
+            (
+                "usamos tabs neste projeto",
+                "a partir de agora usamos espaços neste projeto",
+            ),
         ] {
             assert!(reworded(old, new), "{old} -> {new}");
         }
@@ -871,6 +974,13 @@ mod tests {
                 "never write tests that hit the network",
             ),
             ("always use pnpm", "always use tabs"),
+            ("never touch the files in api/v1", "never touch the files in api/v2"),
+            (
+                "never edit migration 0012, it is already applied",
+                "never edit migration 0013, it is already applied",
+            ),
+            ("we never change the v1 endpoints", "we never change the v2 endpoints"),
+            ("always use pnpm", "in the legacy package use npm instead of pnpm"),
             ("we use uv here", "use pip for the legacy script"),
         ] {
             assert!(!reworded(old, new), "{old} -> {new}");

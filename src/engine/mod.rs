@@ -973,11 +973,16 @@ pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option
     if state.patterns[pattern].status == PatternStatus::Dismissed {
         return None;
     }
-    // A model that wrote or revised a rule in this turn has answered the message.
+    // A model that wrote or revised a rule for this message has answered it. A rule for something
+    // else in the same turn, as for a command that failed, is no answer.
+    let id = state.patterns[pattern].id.clone();
+    let about = specific(&tokenize(&state.last_prompt.text, 40));
     let answered = state.rules.iter().any(|r| {
-        live_status(r.status)
-            && (r.created_turn == turn && !r.proven && !r.plain && words_of(&r.text).is_none()
-                || r.reinstructed_turn == Some(turn) && r.pending_revision.is_some())
+        let written = r.created_turn == turn && !r.proven && !r.plain && words_of(&r.text).is_none();
+        let mine = r.pattern_id.as_deref() == Some(id.as_str())
+            || r.from_quote
+            || overlap(&about, &specific(&tokenize(&r.text, 60))).shared > 0;
+        live_status(r.status) && (written && mine || r.reinstructed_turn == Some(turn) && r.pending_revision.is_some())
     });
     if answered {
         // Nothing more to ask for.
@@ -993,16 +998,25 @@ pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option
     }
     let text = said_rule(&words);
     let like = |other: &str| words_of(other).is_some_and(|old| said_again(old, &words));
-    // Said twice, so it is meant for good: it becomes the newest, and is kept for the project.
+    // Said twice, so it is meant for good: it becomes the newest, and is kept for the project. A task
+    // asked twice, as "update the README", is still a task.
     if let Some(i) = state.rules.iter().position(|r| live_status(r.status) && like(&r.text)) {
         let mut rule = state.rules.remove(i);
-        rule.user_words = !crate::memory::sends_elsewhere(&words);
+        let meant =
+            crate::detect::for_good(&words) || crate::detect::ordered(&words) && !crate::detect::asks_now(&words);
+        let held = rule.status == RuleStatus::Proposed;
+        rule.user_words |= meant && !crate::memory::sends_elsewhere(&words);
         rule.created_turn = turn;
-        let note = format!("{} heard again, so it is kept for this project", rule.id);
-        let kept = rule.user_words && rule.memory_id.is_none() && cfg.memory != MemoryMode::Off;
+        let r = rule.id.clone();
+        let note = if held {
+            Some(format!("{r} still waits for /reflector approve {r}"))
+        } else {
+            let kept = rule.user_words && rule.memory_id.is_none() && cfg.memory != MemoryMode::Off;
+            kept.then(|| format!("{r} heard again, so it is kept for this project"))
+        };
         state.rules.push(rule);
         settle(state, pattern);
-        return kept.then_some(note);
+        return note;
     }
     let gone = removed.iter().chain(&state.undone).any(|t| like(t))
         || state
@@ -1013,11 +1027,17 @@ pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option
         settle(state, pattern);
         return Some("you removed this rule before; /reflector add brings it back".to_owned());
     }
-    // The same instruction with a detail changed takes the place of the old one.
-    let older = state
-        .rules
-        .iter()
-        .position(|r| live_status(r.status) && words_of(&r.text).is_some_and(|old| reworded(old, &words)));
+    let lasts = crate::detect::for_good(&words);
+    // The same instruction with a detail changed takes the place of the old one. What is kept for the
+    // project gives way only to words meant to last, or that correct it: "use spaces here" is about
+    // the place in hand.
+    let corrects = crate::detect::corrects(message) && !crate::detect::asks_now(&words);
+    let older = state.rules.iter().position(|r| {
+        live_status(r.status)
+            && words_of(&r.text).is_some_and(|old| reworded(old, &words))
+            && (lasts || corrects || !(r.user_words || r.memory_id.is_some()))
+    });
+    let replaces_kept = older.is_some_and(|i| state.rules[i].user_words || state.rules[i].memory_id.is_some());
     // A pattern that has a rule keeps it: the new words stand beside it.
     let id = state.patterns[pattern].id.clone();
     let link = (state.patterns[pattern].status != PatternStatus::Ruled).then_some(id.as_str());
@@ -1044,13 +1064,13 @@ pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option
         }
     };
     // Kept for the project only when plainly meant for later tasks too.
-    let sure = crate::detect::for_good(&words) && !crate::memory::sends_elsewhere(&words);
+    let sure = (lasts || replaces_kept) && !crate::memory::sends_elsewhere(&words);
     if let Some(i) = rule_index(state, &saved.rule.id) {
         state.rules[i].user_words = sure;
     }
     let r = &saved.rule.id;
     let kept = if saved.rule.status == RuleStatus::Proposed {
-        format!("; approve with /reflector approve {r}")
+        format!(". It is not in force until you /reflector approve {r}, as following it could not be undone")
     } else if sure || cfg.memory == MemoryMode::Off {
         format!("; /reflector remove {r} undoes it")
     } else {

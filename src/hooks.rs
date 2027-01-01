@@ -11,8 +11,8 @@ use serde_json::{json, Map, Value};
 use crate::cli;
 use crate::detect::{
     asks_now, call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input,
-    instruction_part, is_typed, lasting, leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call,
-    Detection,
+    instruction_part, is_report, is_typed, lasting, leaves_unchanged, on_one_line, only_reads, ordered, start_dir,
+    summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, key_of, mark_call_failed,
@@ -309,7 +309,9 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.lasting = state.last_prompt.instruction && {
         let said = instruction_part(prompt);
         let said = said.as_deref().unwrap_or(prompt);
-        lasting(said) && !asks_now(said)
+        // A model cannot dismiss what is worded as an order for every time.
+        let plain = ordered(said) || !said.is_ascii() && lasting(said);
+        plain && !asks_now(said) && !is_report(said)
     };
     state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
