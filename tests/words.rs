@@ -255,8 +255,49 @@ fn a_rule_in_the_users_words_is_recalled_before_the_call_it_is_about() {
     let env = Env::new();
     let s = env.session("a");
     says(&s, "we use pnpm here, not npm");
-    let (_, told) = s.pre("Bash", json!({ "command": "npm install lodash" }));
+    let (_, told) = s.pre("Bash", json!({ "command": "pnpm add lodash" }));
     assert!(told.contains("Rule r1 applies"), "{told}");
+}
+
+/// What the agent is told when a call is stopped.
+fn stopped(s: &Session, command: &str) -> Option<String> {
+    let out = s.hook(
+        "pre-tool",
+        json!({ "tool_name": "Bash", "tool_input": { "command": command }, "tool_use_id": "g" }),
+    )?;
+    (out["hookSpecificOutput"]["permissionDecision"] == "deny").then(|| {
+        out["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    })
+}
+
+#[test]
+fn a_call_that_breaks_a_rule_is_stopped_once() {
+    let env = Env::new();
+    let s = env.session("a");
+    says(&s, "never push directly to main");
+    let reason = stopped(&s, "git push origin main").expect("the push to main is stopped");
+    assert!(reason.contains("r1") && reason.contains("pushes to `main`"), "{reason}");
+    // Made again, as after asking the user, it goes through with a warning.
+    let (_, told) = s.pre("Bash", json!({ "command": "git push origin main" }));
+    assert!(told.contains("breaks rule r1"), "{told}");
+    assert_eq!(stopped(&s, "git push origin fix-login"), None);
+}
+
+#[test]
+fn a_rule_holds_in_a_later_session_and_can_be_made_to_warn_only() {
+    let env = Env::new();
+    says(&env.session("a"), "we use pnpm here, not npm");
+    let later = env.session("b");
+    later.start("startup");
+    assert!(stopped(&later, "cd web && npm install lodash").is_some());
+    assert_eq!(stopped(&later, "grep -rn npm package.json"), None);
+    for setting in ["warn", "off"] {
+        env.cli(&["enforce", setting]);
+        assert_eq!(stopped(&later, "npm ci"), None, "{setting}");
+    }
 }
 
 #[test]

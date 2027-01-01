@@ -32,8 +32,8 @@ use crate::engine::{
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
 use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, words_of};
 use crate::state::{
-    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, Rule, RuleStatus, Source, State,
-    Store,
+    Config, Enforce, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, Rule, RuleStatus, Source,
+    State, Store,
 };
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
@@ -468,7 +468,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
     let tool = hook.text("tool_name");
     let tool_input = hook.input.get("tool_input").unwrap_or(&Value::Null);
     let id = hook.text("tool_use_id");
-    let (text, blocked) = hook.update(|state| {
+    let (text, blocked, broke) = hook.update(|state| {
         let missed = if hook.platform == "codex" {
             settle_codex(hook, state)
         } else {
@@ -503,6 +503,7 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
         let mut parts = Vec::new();
         parts.extend((!missed.is_empty()).then_some(missed));
         let mut blocked = false;
+        let mut skipped = None;
         let guard = preflight_check(
             state,
             &hash_input(tool, tool_input),
@@ -520,6 +521,33 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             state.preflight_warned = Some(call);
             blocked = guard.block;
         }
+        // A call that breaks a rule is stopped once: made again, it goes through.
+        let mut broke = None;
+        if cfg.enforce != Enforce::Off && !blocked && cfg.mode != Mode::Off {
+            let call = crate::enforce::Call::read(tool, tool_input, Path::new(&hook.cwd));
+            let found = state
+                .rules
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.status == RuleStatus::Active)
+                .find_map(|(i, r)| Some((i, call.breaks(&r.text)?)));
+            if let Some((i, why)) = found {
+                note_applied(state, i, true);
+                let (rule, said) = (state.rules[i].id.clone(), state.rules[i].text.clone());
+                let key = format!("{rule}:{hash}");
+                if cfg.enforce == Enforce::Block && !state.stopped.contains(&key) {
+                    state.stopped.push(key);
+                    if state.stopped.len() > 50 {
+                        state.stopped.remove(0);
+                    }
+                    broke = Some((i, rule, why, said));
+                    blocked = true;
+                } else {
+                    parts.push(format!("[Reflector] This call breaks rule {rule}: \"{said}\" ({why})."));
+                    skipped = Some(i);
+                }
+            }
+        }
         if blocked {
             drop_call(state);
         } else {
@@ -533,7 +561,10 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
             }
         }
         if cfg.reminders {
-            for i in rules_for_tool_call(state, tool, tool_input, 2) {
+            for i in rules_for_tool_call(state, tool, tool_input, 2)
+                .into_iter()
+                .filter(|&i| Some(i) != skipped && broke.as_ref().is_none_or(|b| b.0 != i))
+            {
                 note_applied(state, i, true);
                 let r = &state.rules[i];
                 parts.push(format!(
@@ -544,8 +575,21 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 ));
             }
         }
-        (parts.join("\n\n"), blocked)
+        (parts.join("\n\n"), blocked, broke)
     })?;
+    if let Some((_, rule, why, said)) = broke {
+        let reason = format!(
+            "[Reflector] Stopped: {why}, which breaks rule {rule}: \"{said}\"\nDo it another way that follows the rule. If the user wants exactly this, ask them; the same call will then go through."
+        );
+        return Ok(Some(json!({
+            "systemMessage": format!("Reflector stopped a call that breaks {rule}: {why}. /reflector enforce warn only warns."),
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": cap_text(&reason),
+            }
+        })));
+    }
     if blocked {
         let reason = format!(
             "{text}\n(Blocked by Reflector preflight=block. Change the call; the user can turn this off with /reflector preflight warn.)"

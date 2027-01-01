@@ -9,6 +9,7 @@ pub mod text;
 pub mod analytics;
 pub mod cli;
 pub mod detect;
+pub mod enforce;
 pub mod engine;
 pub mod harness;
 pub mod hooks;
