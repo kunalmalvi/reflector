@@ -12,7 +12,8 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 | Stage | What happens | Who does it |
 |---|---|---|
 | Detect | Failed tool calls and failing builds or tests (`PostToolUseFailure` on Claude Code, `PostToolUse` output on Codex). Common English corrections such as "no, that's wrong", "I already told you" or "still failing" (`UserPromptSubmit`). | Hooks |
-| Listen | You record a correction or standing instruction in any language by quoting the user (below). | You |
+| Keep | A standing instruction in any language ("we use pnpm here", "never commit .env files") is found by a built-in detector and saved in the user's own words when your turn ends. | Hooks |
+| Listen | You put a correction or standing instruction better by quoting the user (below). Your rule takes the place of their words. | You |
 | Group | Tool failures match on tool, command and a normalised error fingerprint. Corrections match on shared topic words, after stemming and synonyms. "Again" or "for the third time" joins the most recent correction. | Hooks |
 | Learn | A retry that the harness reports as successful is recorded as the fix, with the calls in between. A call that reports nothing, such as a refused or background one, is not. | Hooks |
 | Warn | One occurrence before a rule is requested, you see the mistake and the last known fix. Re-running the identical failing call is flagged at once. | Hooks |
@@ -68,7 +69,7 @@ Revising rule [r2]: "When …, always … because …"
 
 ## When the user tells you how things are done
 
-Whatever language they use, if their message corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block or quotation:
+Reflector saves such a message in the user's own words by itself. A rule from you is shorter and clearer, so whatever language they use, if their message corrects how you work or says how things are to be done from now on, put this line in the final message of your turn, on its own line and not in a code block or quotation:
 
 ```
 Reflector rule from "<their words, copied exactly>": "When <situation>, always|never <action> because <reason>."

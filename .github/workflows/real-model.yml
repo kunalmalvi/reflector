@@ -10,6 +10,10 @@ on:
       - tests/e2e/real_model.py
       - src/engine/messages.rs
       - src/engine/quoted.rs
+      - src/engine/mod.rs
+      - src/detect.rs
+      - src/intent.rs
+      - src/intent.bin
       - src/hooks.rs
       - src/rules.rs
 
