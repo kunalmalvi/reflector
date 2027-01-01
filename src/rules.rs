@@ -176,8 +176,11 @@ fn lifts(a: &str, b: &str) -> bool {
     if !lifting.is_match(b) || lifting.is_match(a) {
         return false;
     }
-    let (old, new) = (tokenize(a, 40), tokenize(crate::detect::without_opener(b), 40));
-    new.iter().filter(|w| *w != "anymore" && old.contains(w)).count() >= 2
+    // Everything it lifts must be in the old instruction: "the linter" is not "the tests".
+    let (old, mut new) = (tokenize(a, 40), tokenize(crate::detect::without_opener(b), 40));
+    let general = tokenize("don't dont anymore longer stop need needed necessary", 10);
+    new.retain(|w| !general.contains(w));
+    new.len() >= 2 && new.iter().all(|w| old.contains(w))
 }
 
 /// Whether two messages choose among the same alternatives for the very same thing: then the later

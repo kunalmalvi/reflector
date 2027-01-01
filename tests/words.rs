@@ -452,6 +452,11 @@ fn an_instruction_about_something_else_stands_beside_the_first() {
             "never edit migration 0013, it is already applied",
         ),
         ("always indent with tabs", "use spaces here"),
+        ("always indent with tabs", "ok, use spaces here"),
+        (
+            "always run the tests before committing",
+            "you don't need to run the linter before committing anymore",
+        ),
     ] {
         let env = Env::new();
         let s = env.session("a");

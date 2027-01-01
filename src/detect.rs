@@ -1491,6 +1491,9 @@ pub fn is_report(prompt: &str) -> bool {
     // trouble: only what the sentence states counts, not the case it speaks of.
     let stated = re!(r"^(we [a-z]+ [^.!?;,]*?) (?:when|if|in case|unless) [^.!?;]*").replace_all(&spelled, "${1}");
     let stated = re!(r"(^|[.!?;] )(?:if|when|whenever|in case|once|unless) [^,.!?;]*,").replace_all(&stated, "${1}");
+    // "Every bug that breaks production gets a test" names which bugs.
+    let stated =
+        re!(r"(?-u:\b)(?:that|which) (?:fails|breaks|crashes|throws|failed|broke)(?-u:\b)").replace_all(&stated, "");
     let trouble = re!(concat!(
         r"(?-u:\b)(?:fails|(?:is|are|keeps?|still) failing|(?:it|build|test|tests|job|ci|deploy) failed|throws|threw",
         r"|crash(?:es|ed|ing)?|disappears?|breaks|broke|broken|flaky|segfaults?|stuck|times? out|timed out|errors? out",
@@ -1510,9 +1513,15 @@ pub fn is_report(prompt: &str) -> bool {
     !directs.is_match(&stated)
 }
 
-/// Whether a message opens by taking back what was said: "actually no, …", "sorry, …".
+/// Whether a message opens by taking back what was said: "actually no, …", "sorry, …". "No, use
+/// spaces here" corrects the place in hand, not the project.
 pub fn corrects(prompt: &str) -> bool {
-    without_opener(prompt).len() < prompt.len()
+    let takes_back = re!(
+        r"(?i)^\s*(?:(?:ok|okay|oh|hmm|so|hey|btw)\s*[,.!:;—-]*\s*)?(?:no|nope|nah|wrong|actually|wait|sorry|my bad|my mistake|i was wrong|correction|nein|non|não|нет|いや|아니)(?:\s*[,.!:;—-]+|\s+(?:wait|no)(?-u:\b))"
+    );
+    let lower = prompt.to_lowercase();
+    let here = lower.trim_end_matches(['.', '!']).ends_with(" here");
+    takes_back.is_match(prompt) && (!here || lower.contains("we "))
 }
 
 /// Whether a message is worded as an order for every time: "from now on", "we never", "don't use X".
