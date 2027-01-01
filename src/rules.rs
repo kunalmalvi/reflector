@@ -150,7 +150,7 @@ fn topic(text: &str) -> Vec<String> {
 /// `a`, not a change of it.
 fn narrower_than(b: &str, a: &str) -> bool {
     let place = re!(
-        r"(?i)(?-u:\b)(?:in|under|inside|for) (?:the |this |that )?[\w./-]+ (?:folder|directory|dir|package|module|service|file)(?-u:\b)|[\w.-]+/[\w./-]+"
+        r"(?i)(?-u:\b)(?:in|under|inside|for) (?:the |this |that )?[a-z0-9_./-]+ (?:folder|directory|dir|package|module|service|file)(?-u:\b)|[a-z0-9_.-]+/[a-z0-9_./-]+"
     );
     place
         .find(b)

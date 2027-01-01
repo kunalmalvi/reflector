@@ -1315,19 +1315,19 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
         r"|(?:please )?(?:don't|do not) ever(?-u:\b)",
         r"|(?:please )?(?:always|never) (?:format|ask|install|log)(?-u:\b)",
         r"|we (?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify|deploy|test|log|rebase|squash|merge|pin|prefix|sort|import|export)(?-u:\b)",
-        r"|we (?:don't|do not) use [\w./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
-        r"|(?:do not|don't) use [\w./-]+ in this (?:repo|project|codebase)(?-u:\b)",
+        r"|we (?:don't|do not) use [a-z0-9_./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
+        r"|(?:do not|don't) use [a-z0-9_./-]+ in this (?:repo|project|codebase)(?-u:\b)",
         r"|we use [^.?!\n]{1,40}? (?:here|in this (?:repo|project|codebase))(?-u:\b)",
         r"|(?:in|for) this (?:repo|repository|project|codebase),? we (?:use|write|name|keep|put|don't|do not|never|always|prefer)(?-u:\b)",
         r"|our (?:convention|style|standard) is(?-u:\b)",
-        r")|^\s*this (?:repo|project|codebase) uses (?:[\w./-]+ ?){1,3}[.!]*\s*$",
+        r")|^\s*this (?:repo|project|codebase) uses (?:[a-z0-9_./-]+ ?){1,3}[.!]*\s*$",
     ))
 });
 
 /// "Always", "never" and "remember to" where they open a sentence or follow "no," or "wrong,".
 static ORDERED: LazyLock<Re> = LazyLock::new(|| {
     Re::new(
-        r"(?-u:\b)(?:(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)|^(?:please )?(?:do not|don't) use [\w./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
+        r"(?-u:\b)(?:(?:do not|don't) use [a-z0-9_./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)|^(?:please )?(?:do not|don't) use [a-z0-9_./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
     )
 });
 
@@ -1388,15 +1388,15 @@ static LASTING: LazyLock<Re> = LazyLock::new(|| {
 static PLAINLY: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"^(?:please )?(?:(?:(?:use|indent with) (?:tabs|spaces|(?:2|4|two|four) spaces|single quotes|double quotes)(?: for indent(?:ation|ing))?",
-        r"|use [\w:.-]+ for (?:[\w-]+ ){1,3}(?:in|across) (?:this|our) (?:crate|repo|repository|project|codebase|package|monorepo|service))(?: please)?[.!]*$",
-        r"|never (?:log|print|commit|hardcode|hard-code|expose|store|leak) (?:[\w'-]+ ){0,4}(?:password|token|secret|credential|api key|private key|email address|card number|personal data|pii)s?(?-u:\b)",
+        r"|use [a-z0-9_:.-]+ for (?:[a-z0-9_-]+ ){1,3}(?:in|across) (?:this|our) (?:crate|repo|repository|project|codebase|package|monorepo|service))(?: please)?[.!]*$",
+        r"|never (?:log|print|commit|hardcode|hard-code|expose|store|leak) (?:[a-z0-9_'-]+ ){0,4}(?:password|token|secret|credential|api key|private key|email address|card number|personal data|pii)s?(?-u:\b)",
         r"|(?:do not|don't) (?:add (?:any )?(?:code )?comments(?: to (?:the |my )?code)?|skip (?:the |any )?tests?)[.!]*$",
-        r"|(?:set|make|keep) (?:the )?(?:max(?:imum)? )?line length (?:to |at )?\d+(?: characters| chars)? in (?:this|our) (?:project|repo|codebase)[.!]*$",
-        r"|we(?:'ve| have)? (?:now )?(?:moved|switched|migrated) (?:from [\w-]+(?:\.[\w-]+)* )?(?:over )?to [\w-]+(?:\.[\w-]+)*[.!]*$",
-        r"|(?:let's|forget what i said about [\w ]{1,30},?) (?:use |we use )?(?:tabs|spaces|pnpm|npm|yarn|bun|pip|uv|poetry|jest|vitest|single quotes|double quotes)(?: instead)?[.!]*$)",
+        r"|(?:set|make|keep) (?:the )?(?:max(?:imum)? )?line length (?:to |at )?[0-9]+(?: characters| chars)? in (?:this|our) (?:project|repo|codebase)[.!]*$",
+        r"|we(?:'ve| have)? (?:now )?(?:moved|switched|migrated) (?:from [a-z0-9_-]+(?:\.[a-z0-9_-]+)* )?(?:over )?to [a-z0-9_-]+(?:\.[a-z0-9_-]+)*[.!]*$",
+        r"|(?:let's|forget what i said about [a-z0-9_ ]{1,30},?) (?:use |we use )?(?:tabs|spaces|pnpm|npm|yarn|bun|pip|uv|poetry|jest|vitest|single quotes|double quotes)(?: instead)?[.!]*$)",
         r"|^(?:can|could|would|will) you (?:please )?(?:make sure (?:that )?(?:you )?(?:to )?)?(?:always|never) ",
         r"|^bitte (?:immer|nie|niemals) |^(?:请)?(?:永远)?(?:不要|别|禁止)提交|^(?:这个项目|本项目|这个仓库|本仓库)(?:用|使用)",
-        r"|^(?:não use|não usar|no uses|no usar) [\w.-]+ (?:neste|nesse|en este) (?:projeto|proyecto)|^(?:ahora|agora) usamos [\w.-]+",
+        r"|^(?:não use|não usar|no uses|no usar) [a-z0-9_.-]+ (?:neste|nesse|en este) (?:projeto|proyecto)|^(?:ahora|agora) usamos [a-z0-9_.-]+",
     ))
 });
 
@@ -1436,7 +1436,7 @@ pub fn for_good(prompt: &str) -> bool {
 pub fn asks_now(prompt: &str) -> bool {
     let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
     let task = re!(
-        r"^(?:(?:please|now|also|then|can you|could you|go ahead and)\s+)*(?:remove|delete|rename|add|fix|create|implement|update|change|move|refactor|write|make|run|build|install|switch|replace|convert|check|show|generate|clean|use)\s+(?:(?:the|this|that|these|those|it|them|a|an|my)(?-u:\b)|[\w./-]+\s+(?:in|to|from) (?:this|the)(?-u:\b))"
+        r"^(?:(?:please|now|also|then|can you|could you|go ahead and)\s+)*(?:remove|delete|rename|add|fix|create|implement|update|change|move|refactor|write|make|run|build|install|switch|replace|convert|check|show|generate|clean|use)\s+(?:(?:the|this|that|these|those|it|them|a|an|my)(?-u:\b)|[a-z0-9_./-]+\s+(?:in|to|from) (?:this|the)(?-u:\b))"
     );
     // "Whenever you add a feature, add a test for it" is one instruction, not a task with a remark.
     let terms = re!(
@@ -1498,7 +1498,7 @@ pub fn is_report(prompt: &str) -> bool {
         r"(?-u:\b)(?:fails|(?:is|are|keeps?|still) failing|(?:it|build|test|tests|job|ci|deploy) failed|throws|threw",
         r"|crash(?:es|ed|ing)?|disappears?|breaks|broke|broken|flaky|segfaults?|stuck|times? out|timed out|errors? out",
         r"|(?:doesn't|does not|isn't|is not|aren't|are not|won't|will not) (?:being )?(?:work(?:ing)?|applied|load(?:ing)?|saved|called|render(?:ed|ing)?|shown|updat(?:ed|ing))",
-        r"|not working|(?:never|not) [\w ]{0,40}(?:properly|correctly)|(?:re)?formats the whole",
+        r"|not working|(?:never|not) [a-z0-9_ ]{0,40}(?:properly|correctly)|(?:re)?formats the whole",
         r"|never (?:updates|loads|works|renders|fires|returns|finishes|completes|resolves|refreshes|shows|appears|runs|arrives|resets|closes|triggers|saves|gets|stops|starts|connects|responds|matches|changes|clears))(?-u:\b)",
         r"|ビルドが失敗|エラーになる|エラーが出|失敗します|失敗する|报错|出错了|失败了|не работает|падает|no funciona|ne marche pas",
         r"|funktioniert nicht|não funciona|não está funcionando",
@@ -1650,7 +1650,7 @@ fn is_list(prompt: &str) -> bool {
         first.ends_with(':')
             && re!(r"(?i)(?-u:\b)(?:rules?|conventions?|guidelines?|preferences|remember)(?-u:\b)").is_match(first)
     });
-    headed && lines.all(|line| re!(r"^(?:[-*•]|\d{1,2}[.)])\s").is_match(line))
+    headed && lines.all(|line| re!(r"^(?:[-*•]|[0-9]{1,2}[.)])\s").is_match(line))
 }
 
 /// Short enough, and not wrapped by the harness, to be the user's own words.
