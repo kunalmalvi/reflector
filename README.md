@@ -75,7 +75,7 @@ Reflector runs inside your AI coding tool (the *harness*) through hooks. It is n
       One failure is enough for a wrong folder or a missing program, once your tool confirms the retry.
     </td>
     <td width="50%" valign="top">
-      <h3><a href="#-say-it-once-in-your-own-language">🗣️ Saves what you tell it</a></h3>
+      <h3><a href="#-say-it-once-in-your-own-language">📌 Saves what you tell it</a></h3>
       Say it once, in your language. Your words are kept, whatever model you use.
     </td>
   </tr>
@@ -201,7 +201,7 @@ Reflector does not see changes you make yourself.
 
 </details>
 
-### 🗣️ Say it once, in your own language
+### 📌 Say it once, in your own language
 
 Say how things are done. Reflector notices by itself and keeps your words as a rule at the end of that turn, so it works the same with a strong model, a small local one, or one that ignores instructions:
 
