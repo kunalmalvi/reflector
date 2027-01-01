@@ -11,7 +11,7 @@ pub mod quoted;
 use self::guard::{changed_since, key_of};
 use crate::detect::{call_targets, Detection};
 use crate::rules::{
-    hard_to_undo, live, parse_rule, reworded, rule_triggers, said_again, said_rule, validate_rule, words_of,
+    hard_to_undo, live, parse_rule, reworded, rule_triggers, said_again, said_rule, same_kind, validate_rule, words_of,
 };
 use crate::state::{
     Config, EditFailure, FailedCall, MemoryMode, Mistake, MistakeType, Mode, OpenFailure, Pattern, PatternStatus,
@@ -115,10 +115,12 @@ pub fn may_reword(rule: &Rule, text: &str, turn: i64) -> bool {
         return true;
     };
     let said = specific(&tokenize(words, 40));
-    if said.is_empty() {
-        return rule.reinstructed_turn == Some(turn);
+    // Words of another language share none with an English rewrite of them.
+    if said.is_empty() || !words.is_ascii() {
+        return rule.reinstructed_turn == Some(turn) || !words.is_ascii();
     }
-    overlap(&said, &specific(&tokenize(text, 60))).shared > 0
+    // Another of the same kind, as yarn for pnpm, is the same matter.
+    same_kind(words, text) || overlap(&said, &specific(&tokenize(text, 60))).shared > 0
 }
 
 /// Words that any instruction may hold, which say nothing about what it is about.
@@ -982,8 +984,10 @@ pub fn keep_words(state: &mut State, removed: &[String], cfg: &Config) -> Option
         settle(state, pattern);
         return None;
     }
-    let words = crate::text::one_line(&state.last_prompt.text);
-    if words.contains("[redacted") {
+    // A task asked in the same message is no part of the instruction.
+    let message = &state.last_prompt.text;
+    let words = crate::text::one_line(&crate::detect::instruction_part(message).unwrap_or_else(|| message.clone()));
+    if message.contains("[redacted") {
         settle(state, pattern);
         return Some("a rule from your words was not saved: they hold a secret".to_owned());
     }
@@ -1076,9 +1080,11 @@ fn retire_overflow(state: &mut State, max_rules: i64, added: &str) -> Option<Str
         .filter(|p| p.instructed || p.source == Source::Prompt)
         .map(|p| p.id.clone())
         .collect();
-    // What Reflector caught by itself can be caught again; what the user added cannot.
-    let spoken = |r: &Rule| {
-        words_of(&r.text).is_none() && (spoken(r) || r.pattern_id.as_ref().is_some_and(|p| told.contains(p)))
+    // Words Reflector is sure of stay, as does what the user added. What it caught in passing can be
+    // caught again.
+    let spoken = |r: &Rule| match words_of(&r.text) {
+        Some(_) => r.user_words,
+        None => spoken(r) || r.pattern_id.as_ref().is_some_and(|p| told.contains(p)),
     };
     let victim = state
         .rules

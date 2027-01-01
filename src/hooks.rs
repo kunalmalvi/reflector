@@ -10,8 +10,9 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed, lasting,
-    leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call, Detection,
+    asks_now, call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input,
+    instruction_part, is_typed, lasting, leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call,
+    Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, key_of, mark_call_failed,
@@ -305,7 +306,11 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     state.last_prompt.typed = is_typed(prompt);
-    state.last_prompt.lasting = state.last_prompt.instruction && lasting(prompt);
+    state.last_prompt.lasting = state.last_prompt.instruction && {
+        let said = instruction_part(prompt);
+        let said = said.as_deref().unwrap_or(prompt);
+        lasting(said) && !asks_now(said)
+    };
     state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
         det.context = reply_before;
@@ -334,7 +339,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 {
                     let rule = &state.rules[r];
                     parts.push(format!(
-                        "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"",
+                        "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"\nIf it is something else, leave the rule and write: Reflector rule from \"<their words, copied exactly>\": \"When …, always … because …\"",
                         rule.id, rule.text, rule.id
                     ));
                 }
@@ -1149,6 +1154,11 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
             state.rules[r].text == parsed.text || state.rules[r].pending_revision.as_ref() == Some(&parsed.text)
         });
         let unrelated = rule_index(state, id).is_some_and(|r| !may_reword(&state.rules[r], text, state.clock.turn));
+        if unrelated && !same {
+            saved.push(format!(
+                "{id} kept as it was: the rewrite{from} was about something else"
+            ));
+        }
         if same || unrelated {
             continue;
         }

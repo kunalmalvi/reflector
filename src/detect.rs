@@ -1327,14 +1327,15 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
 /// "Always", "never" and "remember to" where they open a sentence or follow "no," or "wrong,".
 static ORDERED: LazyLock<Re> = LazyLock::new(|| {
     Re::new(
-        r"(?-u:\b)(?:(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)",
+        r"(?-u:\b)(?:(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)|^(?:please )?(?:do not|don't) use [\w./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
     )
 });
 
 /// "In this project", in the languages it is most often typed in.
 static HERE: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
-        r"(?:in|for) (?:this|our) (?:project|repo|repository|codebase|code base|app)(?-u:\b)",
+        r"(?:in|for) (?:this|our) (?:project|repo|repository|codebase|code base|app|crate|package|monorepo|service)(?-u:\b)",
+        r"|(?:i|we) always (?:have|keep|run|do) (?:it|that|them|this)(?-u:\b)",
         r"|(?:en|para) (?:este|esta|nuestro) (?:proyecto|repo|repositorio)|(?:neste|nesse|nosso) (?:projeto|repo|repositório)",
         r"|(?:dans|pour) (?:ce|notre) (?:projet|repo|dépôt)|(?:in|für) (?:diesem|dieses|unserem) (?:projekt|repo|repository|codebase)",
         r"|(?:in|per) (?:questo|questa) (?:progetto|repo|repository)|(?:in|voor) (?:dit|deze|ons) (?:project|repo|codebase)",
@@ -1350,7 +1351,7 @@ static HERE: LazyLock<Re> = LazyLock::new(|| {
 static FOR_NOW: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"(?-u:\b)(?:for now|for the moment|for the time being|right now|this time|today|tonight|temporarily|yet|never ?mind",
-        r"|(?:this|that) (?:pr|task|change|commit|ticket|one|command|session|file|bug|step|run)|as it is|as is",
+        r"|(?:this|that) (?:pr|task|change|commit|ticket|one|session|step|run)|as it is|as is",
         r"|for now|por ahora|de momento|por el momento|esta vez|por enquanto|por agora|desta vez|dessa vez|pour l'instant|pour le moment",
         r"|cette fois|pas encore|per ora|per adesso|stavolta|questa volta|voorlopig|deze keer|nog niet|na razie|tym razem",
         r"|erstmal|erst einmal|vorerst|diesmal|noch nicht|ainda|todav|sekarang|kali ini|dulu|abhi|filhal|is baar",
@@ -1365,7 +1366,10 @@ static FOR_NOW: LazyLock<Re> = LazyLock::new(|| {
 static LASTING: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"(?-u:\b)(?:always|never|we (?:use|don't use|do not use|write|keep|name|prefer|deploy|ship|commit|merge|squash|rebase|test|store|log)",
-        r"|convention|as a rule|house rule|our (?:rule|standard|style|policy)|our [a-z]+ (?:follow|use)s?|every time|whenever",
+        r"|convention|as a rule|house rule|our (?:rule|standard|style|policy)|our [a-z]+ (?:follow|use)s?",
+        r"|(?:every time|whenever) (?:you|we)",
+        r"|when you (?:create|add|write) (?:a|an)|(?:after|before) (?:every|each) (?:change|edit|commit|push|merge)",
+        r"|before (?:committing|pushing|merging)(?: anything)?,? (?:always|run|check|make|format|lint|ask|show|update|test)",
         r"|siempre|nunca|jamás|usamos|sempre|nunca|toujours|jamais|nous (?:n')?utilis\w+|on (?:n')?utilise",
         r"|immer|niemals|wir (?:verwenden|nutzen|benutzen)|mai|usiamo|altijd|nooit|we gebruiken|zawsze|nigdy|używamy",
         r"|selalu|jangan pernah|kita pakai|hamesha|kabhi|her zaman|asla|hiçbir zaman)(?-u:\b)",
@@ -1377,21 +1381,114 @@ static LASTING: LazyLock<Re> = LazyLock::new(|| {
     ))
 });
 
+/// Standing instructions whatever the detector makes of them: a message that only picks a code style
+/// or what the project uses, and one that says never to let secrets or personal data out.
+static PLAINLY: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"^(?:please )?(?:(?:(?:use|indent with) (?:tabs|spaces|(?:2|4|two|four) spaces|single quotes|double quotes)(?: for indent(?:ation|ing))?",
+        r"|use [\w:.-]+ for (?:[\w-]+ ){1,3}(?:in|across) (?:this|our) (?:crate|repo|repository|project|codebase|package|monorepo|service))(?: please)?[.!]*$",
+        r"|never (?:log|print|commit|hardcode|hard-code|expose|store|leak) (?:[\w'-]+ ){0,4}(?:password|token|secret|credential|api key|private key|email address|card number|personal data|pii)s?(?-u:\b))",
+    ))
+});
+
 /// Whether a message is plainly about every later time too, not only the task in hand.
 pub fn lasting(prompt: &str) -> bool {
     let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
     let spelled = spelled_out(&lower);
     FROM_NOW_ON.is_match(&spelled)
         || !FOR_NOW.is_match(&spelled)
-            && [&*LASTING, &*HERE, &*STANDING]
+            && [&*LASTING, &*HERE, &*STANDING, &*PLAINLY]
                 .iter()
                 .any(|phrase| phrase.is_match(&spelled))
 }
 
-/// Whether a standing instruction is sure enough to outlive the session: it says it is for every
-/// time, or there is next to no doubt about it.
+/// Whether a standing instruction is sure enough to outlive the session: it asks for nothing now,
+/// and it says it is for every time or there is next to no doubt about it. A remark about something
+/// in particular ("use a constant here", "page size 20") is not taken on the detector's word alone.
 pub fn for_good(prompt: &str) -> bool {
-    lasting(prompt) || crate::intent::score(prompt) > crate::intent::KEEP
+    let particular = || {
+        prompt.chars().any(|c| c.is_ascii_digit())
+            || re!(r"(?i)(?-u:\b)(?:here|this|that|these|those)(?-u:\b)").is_match(prompt)
+    };
+    // "That file" means nothing in a later session.
+    let points = re!(
+        r"(?i)(?-u:\b)(?:that|this) (?:file|command|function|folder|directory|script|method|class|line|test|module|table|branch|flag|thing)(?-u:\b)"
+    );
+    !asks_now(prompt)
+        && !points.is_match(prompt)
+        && (lasting(prompt) || crate::intent::score(prompt) > crate::intent::KEEP && !particular())
+}
+
+/// Whether a message also asks for something to be done now: "we don't use redux anymore, remove the
+/// leftover files". Read in English.
+pub fn asks_now(prompt: &str) -> bool {
+    let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    let task = re!(
+        r"^(?:(?:please|now|also|then|can you|could you|go ahead and)\s+)*(?:remove|delete|rename|add|fix|create|implement|update|change|move|refactor|write|make|run|build|install|switch|replace|convert|check|show|generate|clean|use)\s+(?:(?:the|this|that|these|those|it|them|a|an|my)(?-u:\b)|[\w./-]+\s+(?:in|to|from) (?:this|the)(?-u:\b))"
+    );
+    // "Whenever you add a feature, add a test for it" is one instruction, not a task with a remark.
+    let terms = re!(
+        r"^\s*(?:(?:please|also|and|so|ok|okay|no)[, ]+)*(?:always|never|from now on|going forward|(?:whenever|when|every time|each time) (?:you|we|a|an)|(?:before|after) (?:every|each|[a-z]+ing)|if (?:you|a|an))(?-u:\b)"
+    );
+    // "When you're done" and "if you have time" speak of the task in hand.
+    let once = re!(
+        r"^\s*(?:(?:please|also|and|so|ok|okay)[, ]+)*(?:(?:when|once|after|before) (?:you|we)(?:'re| are| finish| have)|if you (?:can|could|have|get|want|like|don't mind)|never ?mind)(?-u:\b)"
+    );
+    re!(r"[.!?;]+(?:\s+|$)|\n")
+        .split(&lower)
+        .into_iter()
+        .filter(|sentence| !terms.is_match(sentence) || once.is_match(sentence))
+        .flat_map(|sentence| re!(r"[,:]\s+|\s(?:so|and|then)\s+").split(sentence))
+        .any(|clause| {
+            task.is_match(clause)
+                && ![&*LASTING, &*HERE, &*STANDING]
+                    .iter()
+                    .any(|phrase| phrase.is_match(clause))
+        })
+}
+
+/// "I need a script that …" asks for a thing to be made; "I want a summary with every change" sets
+/// terms.
+fn asks_for_a_thing(head: &str) -> bool {
+    re!(r"^(?:(?:hey|hi|hello|ok|okay|so)[!,. ]+)*(?:i (?:need|want|would like)|i'd like|(?:can|could) you (?:make|write|build|create)) (?:a|an) ")
+        .is_match(head)
+        && !re!(r"(?-u:\b)(?:every|each|always|never|from now on|whenever)(?-u:\b)").is_match(head)
+}
+
+/// A message without the words it opens with in answer to what came before: "no, wait, …".
+pub(crate) fn without_opener(text: &str) -> &str {
+    // "no" and "wait" open a sentence of their own only with a mark after them: "no magic numbers".
+    let opener = re!(
+        r"(?i)^\s*(?:(?:(?:no wait|actually|btw|hey|so)(?:\s*[,.!:;—-]+\s*|\s+)|(?:no|nope|nah|wrong|sorry|my bad|my mistake|i was wrong|correction|wait|hmm|ok|okay|oh|nein|non|não|нет|いや|아니)\s*[,.!:;—-]+\s*))+"
+    );
+    opener.find(text).map_or(text, |found| &text[found.len()..])
+}
+
+/// The sentences of a message that say how work is to be done, if the message holds others too: a
+/// task asked in the same breath is no part of the rule.
+pub fn instruction_part(prompt: &str) -> Option<String> {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    let mut chars = prompt.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let end = at + c.len_utf8();
+        let abbreviated = || ["e.g", "i.e", "etc", "vs"].iter().any(|w| prompt[..at].ends_with(w));
+        let ends = matches!(c, '。' | '！' | '？' | '\n')
+            || matches!(c, '.' | '!' | '?' | ';')
+                && chars.peek().is_none_or(|&(_, next)| next.is_whitespace())
+                && !abbreviated();
+        if ends {
+            sentences.push(prompt[start..end].trim());
+            start = end;
+        }
+    }
+    sentences.push(prompt[start..].trim());
+    sentences.retain(|s| !s.is_empty());
+    let all = sentences.len();
+    sentences.retain(|s| {
+        !s.ends_with(['?', '？', '؟']) && (lasting(s) || crate::intent::score(without_opener(s)) > crate::intent::SAVE)
+    });
+    (!sentences.is_empty() && sentences.len() < all).then(|| sentences.join(" "))
 }
 
 /// "From now on", in the languages it is most often typed in.
@@ -1429,13 +1526,23 @@ fn is_command(prompt: &str) -> bool {
     prompt.trim_start().starts_with(['/', '$'])
 }
 
+/// A short list of rules someone typed out: a first line that says it is one, then a rule a line.
+fn is_list(prompt: &str) -> bool {
+    let mut lines = prompt.lines().map(str::trim).filter(|line| !line.is_empty());
+    let headed = lines.next().is_some_and(|first| {
+        first.ends_with(':')
+            && re!(r"(?i)(?-u:\b)(?:rules?|conventions?|guidelines?|preferences|remember)(?-u:\b)").is_match(first)
+    });
+    headed && lines.all(|line| re!(r"^(?:[-*•]|\d{1,2}[.)])\s").is_match(line))
+}
+
 /// Short enough, and not wrapped by the harness, to be the user's own words.
 pub fn is_typed(prompt: &str) -> bool {
     let p = prompt.trim();
     !p.is_empty()
         && !is_command(p)
         && p.chars().count() <= 300
-        && p.lines().count() <= 3
+        && (p.lines().count() <= 3 || p.lines().count() <= 10 && is_list(p))
         // Harnesses wrap what they send themselves; pasted material is long or fenced.
         && !p.starts_with(['<', '['])
         && !p.contains("```")
@@ -1477,7 +1584,8 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     // Whether this says how work is to be done from now on, in any language.
     let spelled = spelled_out(take_chars(&lower, 700));
     let has = |phrase: &Re| phrase.is_match(&spelled);
-    let marker = if [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has) {
+    let plainly = has(&PLAINLY);
+    let marker = if plainly || [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has) {
         Marker::Order
     } else if has(&HERE) {
         Marker::Here
@@ -1485,8 +1593,10 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         Marker::None
     };
     // "Don't commit yet" is for the task in hand.
-    let passing = has(&FOR_NOW) && !has(&FROM_NOW_ON);
-    let standing = !passing && is_typed(prompt) && crate::intent::standing(&clean, marker);
+    let passing = has(&FOR_NOW) && !has(&FROM_NOW_ON) || asks_for_a_thing(head);
+    let said = |text: &str| crate::intent::standing(text, marker);
+    let core = without_opener(&clean);
+    let standing = !passing && is_typed(prompt) && (plainly || said(&clean) || core.len() < clean.len() && said(core));
     if !standing {
         if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
             return None;

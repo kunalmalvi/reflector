@@ -115,6 +115,9 @@ fn nothing_is_saved_from_questions_tasks_or_limits_for_one_task() {
         "never mind",
         "このuseMemoは何のためにあるの？",
         "帮我给订单表加上分页",
+        "Hey! I need a script that reads the CSVs in data/raw and merges them into one parquet file.",
+        "when you're done, remove the temp files",
+        "before pushing this, rebase it",
     ] {
         assert_eq!(says(&s, message), "", "{message}");
     }
@@ -386,6 +389,14 @@ fn a_later_instruction_takes_the_place_of_the_one_it_changes() {
             "we indent with tabs, not spaces, in this repo",
             "from now on use spaces, no more tabs",
         ),
+        ("always use single quotes", "always use double quotes"),
+        (
+            "always write commit messages in English",
+            "from now on write commit messages in German",
+        ),
+        ("we use npm here", "no wait, we use pnpm here"),
+        ("use tabs for indentation", "sorry, I was wrong, we use spaces here"),
+        ("from now on always use pnpm", "stop always using pnpm"),
     ] {
         let env = Env::new();
         let s = env.session("a");
@@ -400,6 +411,73 @@ fn a_later_instruction_takes_the_place_of_the_one_it_changes() {
         let later = context(&env.session("b").start("startup"));
         assert!(!later.contains(first) && later.contains(then), "{later}");
     }
+}
+
+#[test]
+fn an_instruction_about_something_else_stands_beside_the_first() {
+    for (first, then) in [
+        (
+            "never edit the generated files in src/gen",
+            "never edit the generated files in src/api",
+        ),
+        ("we use pnpm here", "in the docs folder always use npm"),
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        says(&s, first);
+        says(&s, then);
+        let active: Vec<String> = rules(&s)
+            .into_iter()
+            .filter(|r| r.status == RuleStatus::Active)
+            .filter_map(|r| words_of(&r.text).map(str::to_owned))
+            .collect();
+        assert_eq!(active, [first, then]);
+    }
+}
+
+#[test]
+fn plain_wordings_are_kept_for_the_project_without_a_model() {
+    for message in [
+        "use tabs for indentation",
+        "indent with tabs",
+        "use thiserror for error types in this crate",
+        "never log the user's email address",
+        "whenever you add a feature, add a test for it",
+        "before committing, run the linter and fix the warnings",
+        "Ground rules for this repo:\n- always use pnpm\n- never commit directly to main\n- write tests with vitest",
+    ] {
+        let env = Env::new();
+        let s = env.session("a");
+        let said = says(&s, message);
+        assert!(said.contains("r1 saved from your words"), "{message}: {said}");
+        assert_eq!(
+            load_memory(&env.store, &env.repo.str()).rules.len(),
+            1,
+            "{message}: {said}"
+        );
+    }
+}
+
+#[test]
+fn a_task_asked_with_an_instruction_is_no_part_of_the_rule() {
+    let env = Env::new();
+    let s = env.session("a");
+    says(&s, "run the deploy script. never deploy without running tests first");
+    assert_eq!(
+        words_of(&rules(&s)[0].text),
+        Some("never deploy without running tests first")
+    );
+}
+
+#[test]
+fn a_prohibition_is_not_held_for_naming_what_it_forbids() {
+    let env = Env::new();
+    let s = env.session("a");
+    let said = says(&s, "never run that command again, it wipes the database");
+    assert!(!said.contains("approve"), "{said}");
+    assert_eq!(rules(&s)[0].status, RuleStatus::Active);
+    // "That command" means nothing in a later session.
+    assert!(load_memory(&env.store, &env.repo.str()).rules.is_empty());
 }
 
 #[test]

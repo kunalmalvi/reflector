@@ -62,50 +62,90 @@ const ALTERNATIVES: &[&[&str]] = &[
     &["pip", "uv", "poetry"],
     &["jest", "vitest", "mocha"],
     &["tabs", "spaces"],
+    &["single quotes", "double quotes"],
+    &[
+        "english",
+        "german",
+        "spanish",
+        "french",
+        "portuguese",
+        "italian",
+        "dutch",
+        "russian",
+        "japanese",
+        "chinese",
+        "korean",
+        "hindi",
+        "arabic",
+        "turkish",
+    ],
 ];
 
-/// The alternatives a message asks for, each with its group: those it does not turn down.
-fn chosen(text: &str) -> Vec<(usize, &'static str)> {
+/// Alternatives a message names, each with the group it belongs to.
+type Named = Vec<(usize, &'static str)>;
+
+/// The alternatives a message names, each with its group: those it asks for, and those it turns down.
+fn chosen(text: &str) -> (Named, Named) {
     let lower = text.to_lowercase();
     let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
-    let asked = |name: &str| {
-        lower.match_indices(name).any(|(at, _)| {
-            !lower[..at].chars().next_back().is_some_and(part)
-                && !lower[at + name.len()..].chars().next().is_some_and(part)
-                && !re!(r"(?:never|not|no|instead of|rather than|don't|do not)(?: (?:use|using|more))?[\s,]*$")
-                    .is_match(&lower[..at])
-        })
+    let (mut asked, mut refused) = (Vec::new(), Vec::new());
+    for (group, names) in ALTERNATIVES.iter().enumerate() {
+        for &name in *names {
+            for (at, _) in lower.match_indices(name) {
+                let alone = !lower[..at].chars().next_back().is_some_and(part)
+                    && !lower[at + name.len()..].chars().next().is_some_and(part);
+                if alone {
+                    let turned = re!(
+                        r"(?:never|not|no|instead of|rather than|don't|do not|stop)(?: (?:always|use|using|more))*[\s,]*$"
+                    )
+                    .is_match(&lower[..at]);
+                    let list = if turned { &mut refused } else { &mut asked };
+                    list.push((group, name));
+                }
+            }
+        }
+    }
+    asked.sort_unstable();
+    asked.dedup();
+    refused.sort_unstable();
+    refused.dedup();
+    (asked, refused)
+}
+
+/// Whether the two name one of a kind: both a package manager, say.
+pub fn same_kind(a: &str, b: &str) -> bool {
+    let groups = |text: &str| {
+        let (asked, refused) = chosen(text);
+        asked.into_iter().chain(refused).map(|c| c.0).collect::<Vec<_>>()
     };
-    ALTERNATIVES
-        .iter()
-        .enumerate()
-        .flat_map(|(group, names)| names.iter().map(move |&name| (group, name)))
-        .filter(|(_, name)| asked(name))
-        .collect()
+    let b = groups(b);
+    groups(a).iter().any(|group| b.contains(group))
 }
 
 /// What a message is about, leaving out its choice, what the choice already says ("indent" beside
 /// "tabs") and the words any instruction may have.
 fn topic(text: &str) -> Vec<String> {
     let general = tokenize(
-        "project repo repository codebase always never use using now user indent indentation install package dependencies manager",
+        "project repo repository codebase always never use using now user stop indent indentation install package dependencies manager wait sorry wrong mistake actually instead correction switched anymore",
         40,
     );
     let names = || ALTERNATIVES.iter().flat_map(|group| group.iter());
-    let mut words = tokenize(text, 40);
+    let mut words = tokenize(crate::detect::without_opener(text), 40);
     words.retain(|w| !general.contains(w) && !names().any(|name| tokenize(name, 1).first() == Some(w)));
     words.sort();
     words
 }
 
 /// Whether two messages choose among the same alternatives for the very same thing: then the later
-/// one stands, whether it chooses the same again or something else. One about something narrower,
-/// as "npm in the docs folder", is an exception and stands beside the first.
+/// one stands. One about something narrower, as "npm in the docs folder", is an exception and
+/// stands beside the first.
 fn same_choice(a: &str, b: &str) -> bool {
-    let (x, y) = (chosen(a), chosen(b));
+    let ((x, _), (y, turned)) = (chosen(a), chosen(b));
     let Some(&(group, _)) = x.first() else { return false };
-    let one_group = !y.is_empty() && x.iter().chain(&y).all(|c| c.0 == group);
-    if !one_group || !(x == y || x.iter().all(|c| !y.contains(c))) {
+    let anew =
+        !y.is_empty() && x.iter().chain(&y).all(|c| c.0 == group) && (x == y || x.iter().all(|c| !y.contains(c)));
+    let dropped = y.is_empty() && x.iter().all(|c| turned.contains(c));
+    if !(anew || dropped) {
         return false;
     }
     if a.is_ascii() && b.is_ascii() {
@@ -132,12 +172,16 @@ fn share_most(a: &str, b: &str) -> bool {
     shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
 }
 
-/// Whether `b` is the instruction `a` changed, so that the later one takes its place: a detail
-/// differs, as in "use Postgres 15" and "use Postgres 16"; it is turned round, as "always" to
-/// "never"; or it makes the choice again, as "spaces" after "tabs".
+/// Whether `b` is the instruction `a` changed, so that the later one takes its place: only a number
+/// differs, as "Postgres 15" and "Postgres 16"; it is turned round, as "always" to "never"; or it
+/// makes the choice again, as "spaces" after "tabs". Another folder or file is another instruction.
 pub fn reworded(a: &str, b: &str) -> bool {
-    let unturned = |s: &str| re!(r"(?i)(?-u:\b)(?:always|never|not|don't|do not)(?-u:\b)").replace_all(s, " ");
-    !said_again(a, b) && (share_most(&unturned(a), &unturned(b)) || same_choice(a, b))
+    let core = |s: &str| {
+        let s = s.to_lowercase();
+        let unturned = re!(r"(?-u:\b)(?:always|never|not|don't|do not)(?-u:\b)").replace_all(&s, " ");
+        bare(&unturned).chars().filter(|c| !c.is_numeric()).collect::<String>()
+    };
+    !said_again(a, b) && (core(a) == core(b) || same_choice(a, b))
 }
 
 /// What a rule asks. For the user's own words that is all of them, a "because" among them too.
@@ -390,13 +434,18 @@ fn weakens_safety(rule: &ParsedRule) -> bool {
 fn asked_for(rule: &ParsedRule) -> String {
     let guidance = guidance_of(rule).to_lowercase().replace('’', "'");
     let guidance = re!(r#"[`"*“”]"#).replace_all(&guidance, "");
-    if rule.polarity != "never" {
+    // The user's own words carry their own "never".
+    let forbids =
+        words_of(&rule.text).is_some() && re!(r"^\W*(?:please )?(?:never|don't|do not)(?-u:\b)").is_match(&guidance);
+    if rule.polarity != "never" && !forbids {
         return guidance;
     }
-    let forbidden = re!(r"[.;] |[,;] (?:but|just|simply|always|instead)(?-u:\b)| but ")
-        .split(&guidance)
-        .first()
-        .map_or(guidance.len(), |first| first.len());
+    let forbidden = re!(
+        r"[.;] |[,;] (?:but|just|simply|always|instead|force|delete|push|deploy|drop|wipe|remove|publish|reset|run|rm)(?-u:\b)| but "
+    )
+    .split(&guidance)
+    .first()
+    .map_or(guidance.len(), |first| first.len());
     guidance[forbidden..].to_owned()
 }
 
@@ -788,6 +837,15 @@ mod tests {
             ("always use pnpm, never npm", "from now on use npm, not pnpm"),
             ("we use pnpm here, not npm", "no, always use pnpm in this project"),
             ("use jest for the tests", "from now on use vitest for the tests"),
+            ("always use single quotes", "always use double quotes"),
+            (
+                "always write commit messages in English",
+                "from now on write commit messages in German",
+            ),
+            ("always use pnpm", "stop always using pnpm"),
+            ("always use uv instead of pip", "Actually, from now on use pip, not uv."),
+            ("run the tests against postgres 15", "run the tests against postgres 16"),
+            ("always squash before merging", "never squash before merging"),
             (
                 "このプロジェクトでは pnpm を使ってください",
                 "このプロジェクトでは yarn を使ってください",
@@ -801,9 +859,17 @@ mod tests {
     fn an_exception_or_another_matter_stands_beside_it() {
         for (old, new) in [
             ("we use pnpm here", "in the docs folder use npm"),
+            (
+                "never edit the generated files in src/gen",
+                "never edit the generated files in src/api",
+            ),
             ("use vitest for unit tests", "use jest for e2e tests"),
             ("run npm test before pushing", "we use pnpm here"),
             ("always use pnpm", "never use npm"),
+            (
+                "always write tests with vitest",
+                "never write tests that hit the network",
+            ),
             ("always use pnpm", "always use tabs"),
             ("we use uv here", "use pip for the legacy script"),
         ] {
