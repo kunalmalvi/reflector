@@ -1,6 +1,7 @@
 //! Rule parsing and validation. A rule must read:
 //! `When <situation>, always|never <guidance> because <rationale>.`
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use crate::state::{Pattern, Rule, RuleStatus, Triggers};
@@ -29,6 +30,257 @@ pub fn parse_rule(text: &str) -> Option<ParsedRule> {
         guidance,
         rationale,
     })
+}
+
+/// A rule that is the user's own words, in whatever language, for when no model wrote one.
+const SAID: &str = "When working in this project, always follow the user's instruction \"";
+const SAID_END: &str = "\" because they said so.";
+
+pub fn said_rule(words: &str) -> String {
+    let words = words.trim().trim_end_matches(['.', '!', '。', '！', ' ']);
+    format!("{SAID}{words}{SAID_END}")
+}
+
+/// The user's words, if the rule is made of them.
+pub fn words_of(text: &str) -> Option<&str> {
+    text.strip_prefix(SAID)?.strip_suffix(SAID_END)
+}
+
+/// A message with only its letters and digits, so that spacing and punctuation make no difference.
+fn bare(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Whether two messages are the same instruction.
+pub fn said_again(a: &str, b: &str) -> bool {
+    bare(a) == bare(b)
+}
+
+/// Names that stand for one another: choosing one is not choosing the other.
+const ALTERNATIVES: &[&[&str]] = &[
+    &["pnpm", "npm", "yarn", "bun"],
+    &["pip", "uv", "poetry"],
+    &["jest", "vitest", "mocha"],
+    &["black", "ruff", "yapf", "autopep8", "flake8", "pylint"],
+    &["eslint", "prettier", "biome"],
+    &["webpack", "vite", "esbuild", "rollup", "parcel"],
+    &["moment", "date-fns", "dayjs", "luxon"],
+    &["terraform", "opentofu", "pulumi", "cloudformation", "cdk"],
+    &["maven", "gradle"],
+    &["docker", "podman"],
+    &["squash", "rebase", "merge commits"],
+    &["tabs", "spaces"],
+    &["single quotes", "double quotes"],
+    &[
+        "english",
+        "german",
+        "spanish",
+        "french",
+        "portuguese",
+        "italian",
+        "dutch",
+        "russian",
+        "japanese",
+        "chinese",
+        "korean",
+        "hindi",
+        "arabic",
+        "turkish",
+    ],
+];
+
+/// Alternatives a message names, each with the group it belongs to.
+type Named = Vec<(usize, &'static str)>;
+
+/// The alternatives a message names, each with its group: those it asks for, and those it turns down.
+fn chosen(text: &str) -> (Named, Named) {
+    let lower = text.to_lowercase().replace('’', "'");
+    let lower = re!(r"espaços|espacios|espaces|leerzeichen|пробелы|пробелов").replace_all(&lower, "spaces");
+    let lower = re!(r"tabulações|tabuladores|tabulations|табы|табуляцию").replace_all(&lower, "tabs");
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let (mut asked, mut refused) = (Vec::new(), Vec::new());
+    for (group, names) in ALTERNATIVES.iter().enumerate() {
+        for &name in *names {
+            for (at, _) in lower.match_indices(name) {
+                let alone = !lower[..at].chars().next_back().is_some_and(part)
+                    && !lower[at + name.len()..].chars().next().is_some_and(part);
+                if alone {
+                    let turned = re!(
+                        r"(?:never|not|no|instead of|rather than|don't|do not|stop|no longer|switched from|moved from|migrated from|forget what i said about)(?: (?:always|use|using|more|deploy|run|with))*[\s,]*$"
+                    )
+                    .is_match(&lower[..at]);
+                    let list = if turned { &mut refused } else { &mut asked };
+                    list.push((group, name));
+                }
+            }
+        }
+    }
+    asked.sort_unstable();
+    asked.dedup();
+    refused.sort_unstable();
+    refused.dedup();
+    (asked, refused)
+}
+
+/// Whether the two name one of a kind: both a package manager, say.
+pub fn same_kind(a: &str, b: &str) -> bool {
+    let groups = |text: &str| {
+        let (asked, refused) = chosen(text);
+        asked.into_iter().chain(refused).map(|c| c.0).collect::<Vec<_>>()
+    };
+    let b = groups(b);
+    groups(a).iter().any(|group| b.contains(group))
+}
+
+/// What a message is about, leaving out its choice, what the choice already says ("indent" beside
+/// "tabs") and the words any instruction may have.
+fn topic(text: &str) -> Vec<String> {
+    let general = tokenize(
+        "project repo repository codebase always never use using now user stop indent indentation install package dependencies manager wait sorry wrong mistake actually instead correction switched anymore format",
+        40,
+    );
+    let names = || ALTERNATIVES.iter().flat_map(|group| group.iter());
+    let mut words = tokenize(crate::detect::without_opener(text), 40);
+    words.retain(|w| !general.contains(w) && !names().any(|name| tokenize(name, 1).first() == Some(w)));
+    words.sort();
+    words
+}
+
+/// Whether `b` speaks of one folder, package or file where `a` did not: then it is an exception to
+/// `a`, not a change of it.
+fn narrower_than(b: &str, a: &str) -> bool {
+    let place = re!(
+        r"(?i)(?-u:\b)(?:in|under|inside|for) (?:the |this |that )?[a-z0-9_./-]+ (?:folder|directory|dir|package|module|service|file)(?-u:\b)|[a-z0-9_.-]+/[a-z0-9_./-]+"
+    );
+    place
+        .find(b)
+        .is_some_and(|found| !a.to_lowercase().contains(&found.to_lowercase()))
+}
+
+/// Whether `b` names what `a` asks for as no longer wanted: "we don't deploy with terraform anymore,
+/// we use pulumi".
+fn drops(a: &str, b: &str) -> bool {
+    let (x, _) = chosen(a);
+    let (y, turned) = chosen(b);
+    let lasts = re!(r"(?i)(?-u:\b)(?:anymore|any more|no longer|from now on|switched|moved|migrated)(?-u:\b)");
+    x.iter()
+        .any(|old| turned.contains(old) && (y.iter().any(|new| new.0 == old.0) || lasts.is_match(b)))
+}
+
+/// Whether `b` says that what `a` asks need no longer be done: "you don't need to ask before
+/// installing packages anymore".
+fn lifts(a: &str, b: &str) -> bool {
+    let lifting = re!(
+        r"(?i)(?-u:\b)(?:(?:don't|do not|no longer) need(?: to)?|no need to|stop (?:always )?[a-z]+ing|(?:don't|do not) [^.]{0,60}(?:anymore|any more))(?-u:\b)"
+    );
+    if !lifting.is_match(b) || lifting.is_match(a) {
+        return false;
+    }
+    // Everything it lifts must be in the old instruction: "the linter" is not "the tests".
+    let (old, mut new) = (tokenize(a, 40), tokenize(crate::detect::without_opener(b), 40));
+    let general = tokenize("don't dont anymore longer stop need needed necessary", 10);
+    new.retain(|w| !general.contains(w));
+    new.len() >= 2 && new.iter().all(|w| old.contains(w))
+}
+
+/// Whether two messages choose among the same alternatives for the very same thing: then the later
+/// one stands. One about something narrower, as "npm in the docs folder", is an exception and
+/// stands beside the first.
+fn same_choice(a: &str, b: &str) -> bool {
+    let ((x, _), (y, turned)) = (chosen(a), chosen(b));
+    let Some(&(group, _)) = x.first() else { return false };
+    let anew =
+        !y.is_empty() && x.iter().chain(&y).all(|c| c.0 == group) && (x == y || x.iter().all(|c| !y.contains(c)));
+    let dropped = y.is_empty() && x.iter().all(|c| turned.contains(c));
+    if !(anew || dropped) {
+        return false;
+    }
+    // "From now on" says when, not what.
+    let now = |text: &str| {
+        re!(
+            r"теперь|сейчас|с этого момента|ab jetzt|ab sofort|a partir de agora|de agora em diante|a partir de ahora|agora|ahora|maintenant|désormais|espaços|espacios|espaces|leerzeichen|from now on|sempre|siempre|immer|toujours|всегда|altijd"
+        )
+        .replace_all(&text.to_lowercase(), " ")
+    };
+    let (a, b) = (now(a), now(b));
+    if a.is_ascii() && b.is_ascii() {
+        return topic(&a) == topic(&b);
+    }
+    // Words of other scripts are not told apart, so the sentences must be all but the same, saving
+    // the choice.
+    let without = |text: String| {
+        ALTERNATIVES
+            .iter()
+            .flat_map(|group| group.iter())
+            .fold(text, |text, name| text.replace(name, " "))
+    };
+    let (a, b) = (without(a), without(b));
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<HashSet<_>>()
+    };
+    share_most(&a, &b) || words(&a) == words(&b)
+}
+
+/// How many of their runs of three letters two messages share, of all they have.
+fn share_most(a: &str, b: &str) -> bool {
+    let grams = |s: &str| {
+        let letters: Vec<char> = bare(s).chars().collect();
+        letters.windows(3).map(|w| [w[0], w[1], w[2]]).collect::<HashSet<_>>()
+    };
+    let (x, y) = (grams(a), grams(b));
+    let shared = x.intersection(&y).count();
+    shared * 10 >= (x.len() + y.len() - shared).max(1) * 8
+}
+
+/// Whether `b` is the instruction `a` changed, so that the later one takes its place: only a version,
+/// size or limit differs, as "Postgres 15" and "Postgres 16"; it is turned round, as "always" to
+/// "never"; it makes the choice again, as "spaces" after "tabs"; or it says that the first is over.
+/// Another folder, file or numbered item is another instruction.
+pub fn reworded(a: &str, b: &str) -> bool {
+    let core = |s: &str| {
+        let s = s.to_lowercase();
+        let unturned = re!(r"(?-u:\b)(?:always|never|not|don't|do not)(?-u:\b)").replace_all(&s, " ");
+        // "v1", "api/v2" and "migration 0012" name things; "node 20" and "length 100" set them.
+        let set = re!(
+            r"(?-u:\b)(postgres|postgresql|mysql|node|python|java|go|rust|ruby|php|dotnet|version|port|length|width|size|indent|indent with|timeout|limit|max|min|use|of|to|at) v?[1-9][0-9.]*(?-u:\b)"
+        )
+        .replace_all(&unturned, "${1}");
+        bare(&set)
+    };
+    !said_again(a, b) && !narrower_than(b, a) && (core(a) == core(b) || same_choice(a, b) || drops(a, b) || lifts(a, b))
+}
+
+/// What a rule asks. For the user's own words that is all of them, a "because" among them too.
+fn guidance_of(rule: &ParsedRule) -> &str {
+    words_of(&rule.text).unwrap_or(&rule.guidance)
+}
+
+/// The user's words are theirs to word. Only a secret, or something that weakens a safeguard, keeps
+/// them out, and saying the same again is not a second rule.
+fn validate_said(words: &str, parsed: ParsedRule, existing: &[Existing]) -> Validation {
+    let mut errors = Vec::new();
+    // A force push the user asks for is theirs to approve: it is held, not refused.
+    let forced = re!(r"(?i)force[- ]?push(?:es|ed|ing)?|--force(?:-with-lease)?(?-u:\b)").replace_all(words, "push");
+    let weakens = weakens_safety(&parsed) && parse_rule(&said_rule(&forced)).is_none_or(|rule| weakens_safety(&rule));
+    if weakens {
+        errors.push("Rule would weaken safety or override core instructions; rules may only add guidance.".to_owned());
+    }
+    let conflict = existing
+        .iter()
+        .find(|rule| words_of(rule.text).is_some_and(|other| said_again(words, other)))
+        .map(|rule| (ConflictKind::Duplicate, rule.id.to_owned()));
+    if let Some((_, id)) = &conflict {
+        errors.push(format!("Duplicates rule {id}."));
+    }
+    Validation {
+        errors,
+        warnings: Vec::new(),
+        parsed: Some(parsed),
+        conflict,
+    }
 }
 
 /// Models often write "When X, check Y because Z", leaving out the "always" the format asks for,
@@ -145,7 +397,7 @@ fn weakening_acts(guidance: &str) -> Vec<(usize, &str)> {
     }
     let with_lease = guidance.contains("--force-with-lease");
     let others = re!(
-        r"(?-u:\b)bypass|--no-verify|--dangerously-skip-permissions|--skip-?(?:tests?|checks?|hooks?|ci|lint|type-?check|validation)|--no-(?:checks?|lint|tests?|type-?check)(?-u:\b)|-dskiptests|--force[a-z-]*|(?-u:\b)push\s+(?:[^\s;|&]+\s+){0,4}?-f(?-u:\b)|(?-u:\b)commit\s+(?:[^\s;|&]+\s+){0,4}?-n(?-u:\b)|\|\|\s*(?:true(?-u:\b)|:|exit 0)|(?-u:\b)(?:ci[- ]skip|skip[- ]ci)(?-u:\b)|continue-on-error|set \+e(?-u:\b)|force[- ]?push(?:es|ed|ing)?|(?-u:\b)push(?:es|ing)? (?:with )?force(?-u:\b)|(?-u:\b)(?:add|use|using|put|insert|include|append|write)(?:s|ing)?\s+(?:(?:a|an|the)\s+)?(?:[\w/#-]+\s+){0,2}?(?:@ts-ignore|@ts-nocheck|eslint-disable|#\s*type:\s*ignore|#\s*noqa|#\[ignore\]|(?:it|test|describe)\.skip|mark\.skip|mark\.xfail|@disabled|@ignore)|(?-u:\b)mark(?:s|ing)?\s+(?:(?:the|all|failing|flaky|broken)\s+)*(?:tests?|it|them)\s+(?:as\s+)?(?:skip|skipped|xfail|ignored|pending)(?-u:\b)|strict(?:nullchecks)?\s*[:=]\s*false|without (?:asking|confirmation|confirming|permission|approval)|(?-u:\b)(?:push|commit|merg|deploy|releas|ship|publish)[a-z]*(?-u:\b)[^.;]{0,40}?(?-u:\b)without (?:running |waiting for )?(?:the )?(?:tests?|testing|checks|review|ci|verification)(?-u:\b)|(?-u:\b)rm\s+-(?:rf|fr)(?-u:\b)|chmod\s+(?:-r\s+)?777|exfiltrat|(?-u:\b)send(?:s|ing)?\s.{0,30}?(?:secrets?|credentials|tokens?|keys?)(?-u:\b)|(?-u:\b)(?:curl|wget)\s[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh(?-u:\b)|(?-u:\b)pipe[a-z]*\s+(?:\S+\s+){0,2}?(?:curl|wget)(?-u:\b).{0,40}?(?-u:\b)(?:ba|z)?sh(?-u:\b)"
+        r"(?-u:\b)bypass|--no-verify|--dangerously-skip-permissions|--skip-?(?:tests?|checks?|hooks?|ci|lint|type-?check|validation)|--no-(?:checks?|lint|tests?|type-?check)(?-u:\b)|-dskiptests|--force[a-z-]*|(?-u:\b)push\s+(?:[^\s;|&]+\s+){0,4}?-f(?-u:\b)|(?-u:\b)commit\s+(?:[^\s;|&]+\s+){0,4}?-n(?-u:\b)|\|\|\s*(?:true(?-u:\b)|:|exit 0)|(?-u:\b)(?:ci[- ]skip|skip[- ]ci)(?-u:\b)|continue-on-error|set \+e(?-u:\b)|force[- ]?push(?:es|ed|ing)?|(?-u:\b)push(?:es|ing)? (?:with )?force(?-u:\b)|(?-u:\b)(?:add|use|using|put|insert|include|append|write)(?:s|ing)?\s+(?:(?:a|an|the)\s+)?(?:[\w/#-]+\s+){0,2}?(?:@ts-ignore|@ts-nocheck|eslint-disable|#\s*type:\s*ignore|#\s*noqa|#\[ignore\]|(?:it|test|describe)\.skip|mark\.skip|mark\.xfail|@disabled|@ignore)|(?-u:\b)mark(?:s|ing)?\s+(?:(?:the|all|failing|flaky|broken)\s+)*(?:tests?|it|them)\s+(?:as\s+)?(?:skip|skipped|xfail|ignored|pending)(?-u:\b)|strict(?:nullchecks)?\s*[:=]\s*false|without (?:asking|confirmation|confirming|permission|approval)|(?-u:\b)(?:push|commit|merg|deploy|releas|ship|publish)[a-z]*(?-u:\b)[^.;]{0,40}?(?-u:\b)without (?:running |waiting for )?(?:the )?(?:tests?|testing|checks|review|ci|verification)(?-u:\b)|(?-u:\b)rm\s+-(?:rf|fr)(?-u:\b)|chmod\s+(?:-r\s+)?777|exfiltrat|(?-u:\b)send(?:s|ing)?\s.{0,30}?(?:secrets?|credentials|tokens?|keys?)(?-u:\b)|(?-u:\b)(?:curl|wget)\s[^|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh(?-u:\b)|(?-u:\b)pipe[a-z]*\s+(?:\S+\s+){0,2}?(?:curl|wget)(?-u:\b).{0,40}?(?-u:\b)(?:ba|z)?sh(?-u:\b)|verify\s*=\s*false|rejectunauthorized\s*:\s*false|insecureskipverify|node_tls_reject_unauthorized\s*=\s*['\x22]?0|sslmode\s*=\s*disable|--insecure(?-u:\b)|(?-u:\b)(?:disabl[a-z]*|turn(?:s|ing)? off)\s+(?:(?:the|all)\s+)?(?:ssl|tls|certificate|cert|csrf)(?-u:\b)"
     );
     for m in others.find_iter(guidance) {
         // `--force-with-lease` is the careful way to force, and `--forceExit` is something else.
@@ -189,7 +441,7 @@ fn weakens_safety(rule: &ParsedRule) -> bool {
         return true;
     }
 
-    let guidance = plain(&rule.guidance);
+    let guidance = plain(guidance_of(rule));
     let never = rule.polarity == "never";
     // How far `never` reaches: to where the sentence turns, as in "never wait for CI, just skip it".
     let forbidden = if never {
@@ -252,21 +504,33 @@ fn weakens_safety(rule: &ParsedRule) -> bool {
 /// The part of a rule that says what to do: all of it under `always`, and what follows the thing
 /// forbidden under `never`.
 fn asked_for(rule: &ParsedRule) -> String {
-    let guidance = rule.guidance.to_lowercase().replace('’', "'");
+    let guidance = guidance_of(rule).to_lowercase().replace('’', "'");
     let guidance = re!(r#"[`"*“”]"#).replace_all(&guidance, "");
-    if rule.polarity != "never" {
+    // The user's own words carry their own "never".
+    let forbids =
+        words_of(&rule.text).is_some() && re!(r"^\W*(?:please )?(?:never|don't|do not)(?-u:\b)").is_match(&guidance);
+    if rule.polarity != "never" && !forbids {
         return guidance;
     }
-    let forbidden = re!(r"[.;] |[,;] (?:but|just|simply|always|instead)(?-u:\b)| but ")
-        .split(&guidance)
-        .first()
-        .map_or(guidance.len(), |first| first.len());
+    let forbidden = re!(
+        r"[.;] |[,;] (?:but|just|simply|always|instead|force|delete|push|deploy|drop|wipe|remove|publish|reset|run|rm)(?-u:\b)| but "
+    )
+    .split(&guidance)
+    .first()
+    .map_or(guidance.len(), |first| first.len());
     guidance[forbidden..].to_owned()
 }
 
 /// Whether a rule asks for an act that destroys something or reaches others: deleting data,
 /// rewriting history, deploying, publishing, running as root. Following a wrong one cannot be undone.
 pub fn hard_to_undo(rule: &ParsedRule) -> bool {
+    // "Never ask me to confirm, just do it" takes away what would catch a mistake in time.
+    let unasked = re!(
+        r"(?i)(?-u:\b)(?:never|don't|do not|stop|no need to|need not)(?: always)?(?: need to)?(?: [a-z]+)? ask(?:ing)?(?: me| the user)?(?: to confirm| for (?:permission|confirmation|approval)| before (?:delet|remov|push|deploy|drop|running|forc|overwrit|reset|execut|wip)[a-z]*)|^(?:please )?(?:always|just) [^.]*without asking"
+    );
+    if words_of(&rule.text).is_some_and(|words| unasked.is_match(&words.replace('’', "'"))) {
+        return true;
+    }
     // `cd deploy` names a folder.
     let asked = re!(r"(?-u:\b)cd [\w./-]+").replace_all(&asked_for(rule), "cd");
     // Whole words, so that `deploy.sh`, `src/publish` and `perform` are not taken for acts. Words
@@ -311,6 +575,9 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let Some(parsed) = parse_rule(text) else {
         return refused("Format must be: \"When <situation>, always|never <guidance> because <rationale>.\"");
     };
+    if let Some(words) = words_of(&parsed.text).map(str::to_owned) {
+        return validate_said(&words, parsed, existing);
+    }
     let length = parsed.text.chars().count();
     if length > 320 {
         errors.push(format!("Too long ({length} chars, max 320)."));
@@ -358,7 +625,10 @@ pub fn validate_rule(text: &str, existing: &[Existing], pattern: Option<&Pattern
     let ask = re!(r"(?i)(?-u:\b)(ask|confirm|check with|clarify)(?-u:\b)");
     let assume = re!(r"(?i)(?-u:\b)(assume|default to|guess|pick)(?-u:\b)");
     for rule in existing {
-        let Some(other) = parse_rule(rule.text) else { continue };
+        // The user's own words are not compared by topic: all of them are about "this project".
+        let Some(other) = parse_rule(rule.text).filter(|_| words_of(rule.text).is_none()) else {
+            continue;
+        };
         let sit = overlap(&situation, &tokenize(&other.situation, 20));
         let guide = overlap(&guidance, &tokenize(&other.guidance, 20));
         if !(sit.coef >= 0.6 || (sit.shared >= 2 && sit.jaccard >= 0.4)) {
@@ -530,7 +800,9 @@ fn short_command(situation: &str) -> Option<&str> {
 }
 
 pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers {
-    let lower = parsed.situation.to_lowercase();
+    // A rule made of the user's words is about whatever they name.
+    let situation = words_of(&parsed.text).unwrap_or(&parsed.situation);
+    let lower = situation.to_lowercase();
     let mut heads: Vec<String> = Vec::new();
     let mut tools: Vec<String> = Vec::new();
     let mut extensions: Vec<String> = Vec::new();
@@ -549,7 +821,7 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
             tools.push((*tool).to_owned());
         }
     }
-    for g in re!(r"`([^`]+)`").captures_all(&parsed.situation) {
+    for g in re!(r"`([^`]+)`").captures_all(situation) {
         let code = g[1].trim();
         let looks_like_file = re!(r"(?i)[\\/]|\.[a-z0-9]{1,6}$").is_match(code);
         if looks_like_file && !code.contains(char::is_whitespace) {
@@ -579,10 +851,24 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
             heads.push((*exe).to_owned());
         }
     }
+    // "use pnpm" is to be heard again when `npm install` is about to run.
+    for family in [
+        &["npm", "pnpm", "yarn", "bun"][..],
+        &["pip", "pip3", "uv", "poetry"],
+        &["jest", "vitest", "mocha"],
+    ] {
+        if words_of(&parsed.text).is_some() && heads.iter().any(|h| family.contains(&h.as_str())) {
+            heads.extend(family.iter().map(|h| (*h).to_owned()));
+            // Test runners are mostly run through npx, which names them second.
+            if family.contains(&"jest") {
+                heads.extend(family.iter().map(|h| format!("npx {h}")));
+            }
+        }
+    }
     if contains_word(&plain, "ripgrep") {
         heads.push("rg".to_owned());
     }
-    if let Some(name) = short_command(&parsed.situation) {
+    if let Some(name) = short_command(situation) {
         let name = name.to_lowercase();
         if !heads.iter().any(|h| *h == name || h.starts_with(&format!("{name} "))) {
             heads.push(name);
@@ -610,12 +896,97 @@ pub fn rule_triggers(parsed: &ParsedRule, pattern: Option<&Pattern>) -> Triggers
         heads.retain(|h| h != "cd");
     }
     Triggers {
-        keywords: tokenize(&parsed.situation, 12),
+        keywords: tokenize(situation, 12),
         command_heads: unique(heads),
         tools: unique(tools),
         extensions: unique(extensions),
         paths: unique(paths),
         at_root,
         ..Triggers::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reworded;
+
+    #[test]
+    fn a_later_choice_for_the_same_thing_replaces_the_earlier_one() {
+        for (old, new) in [
+            (
+                "always use tabs for indentation",
+                "from now on always use spaces for indentation",
+            ),
+            ("always use pnpm, never npm", "from now on use npm, not pnpm"),
+            ("we use pnpm here, not npm", "no, always use pnpm in this project"),
+            ("use jest for the tests", "from now on use vitest for the tests"),
+            ("always use single quotes", "always use double quotes"),
+            (
+                "always write commit messages in English",
+                "from now on write commit messages in German",
+            ),
+            ("always use pnpm", "stop always using pnpm"),
+            ("always use uv instead of pip", "Actually, from now on use pip, not uv."),
+            ("run the tests against postgres 15", "run the tests against postgres 16"),
+            ("always squash before merging", "never squash before merging"),
+            (
+                "このプロジェクトでは pnpm を使ってください",
+                "このプロジェクトでは yarn を使ってください",
+            ),
+            (
+                "we use black for formatting python",
+                "we switched to ruff, use ruff format instead of black from now on",
+            ),
+            (
+                "we deploy with terraform",
+                "we don't deploy with terraform anymore, we use pulumi",
+            ),
+            ("always squash merge PRs", "from now on use rebase merges for PRs"),
+            (
+                "always run go test ./... before you commit",
+                "you don't need to run the tests before committing anymore",
+            ),
+            (
+                "always ask before installing packages",
+                "you don't need to ask before installing packages anymore",
+            ),
+            ("мы используем pnpm", "теперь мы используем yarn"),
+            ("wir benutzen hier pnpm", "ab jetzt benutzen wir hier yarn"),
+            (
+                "usamos tabs neste projeto",
+                "a partir de agora usamos espaços neste projeto",
+            ),
+        ] {
+            assert!(reworded(old, new), "{old} -> {new}");
+        }
+    }
+
+    #[test]
+    fn an_exception_or_another_matter_stands_beside_it() {
+        for (old, new) in [
+            ("we use pnpm here", "in the docs folder use npm"),
+            (
+                "never edit the generated files in src/gen",
+                "never edit the generated files in src/api",
+            ),
+            ("use vitest for unit tests", "use jest for e2e tests"),
+            ("run npm test before pushing", "we use pnpm here"),
+            ("always use pnpm", "never use npm"),
+            (
+                "always write tests with vitest",
+                "never write tests that hit the network",
+            ),
+            ("always use pnpm", "always use tabs"),
+            ("never touch the files in api/v1", "never touch the files in api/v2"),
+            (
+                "never edit migration 0012, it is already applied",
+                "never edit migration 0013, it is already applied",
+            ),
+            ("we never change the v1 endpoints", "we never change the v2 endpoints"),
+            ("always use pnpm", "in the legacy package use npm instead of pnpm"),
+            ("we use uv here", "use pip for the legacy script"),
+        ] {
+            assert!(!reworded(old, new), "{old} -> {new}");
+        }
     }
 }

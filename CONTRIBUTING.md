@@ -42,6 +42,17 @@ python3 scripts/smoke.py
 - **Redact before writing.** Anything stored goes through `redact()`.
 - **Keep the user's settings.** `install` adds only its own entries, and `uninstall` removes only those.
 
+## The instruction detector
+
+A small model inside the program tells standing instructions from other messages. It learns from `data/intent/train.tsv` (`1` for an instruction or `0`, a tab, the message):
+
+```bash
+cargo run --release --example train_intent           # rewrites src/intent.bin
+cargo test --release --test intent -- --nocapture    # prints the figures
+```
+
+Add lines to `train.tsv`, never to `test.tsv` or `test-more.tsv`, which only score it. A message it gets wrong is a welcome report.
+
 ## Adding a harness
 
 [`.claude/CLAUDE.md`](.claude/CLAUDE.md) describes the architecture. In short:

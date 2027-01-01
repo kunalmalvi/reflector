@@ -13,6 +13,7 @@ pub mod engine;
 pub mod harness;
 pub mod hooks;
 pub mod install;
+pub mod intent;
 pub mod memory;
 pub mod packs;
 mod prefilter;

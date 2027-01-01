@@ -168,7 +168,7 @@ fn detects_corrections_by_type() {
             "code",
         ),
         ("Don't use npm here, use pnpm instead.", "reasoning"),
-        ("Please use vitest instead of jest for unit tests.", "reasoning"),
+        ("Please use vitest instead of jest for unit tests.", "recall"),
         ("Revert that last edit to routes.ts", "reasoning"),
         ("You broke the auth middleware!", "code"),
         ("Why are you still putting semicolons everywhere?", "recall"),

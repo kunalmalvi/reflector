@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::intent::Marker;
 use crate::state::{MistakeType, Source};
 use crate::text::{
     fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_clip,
@@ -1303,7 +1304,8 @@ static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
     all
 });
 
-/// How the user says something is to be done from now on, beyond the plain "never use X".
+/// Words that leave no doubt that something is to be done from now on. The model in `intent` reads
+/// every other way of saying it.
 static STANDING: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"(?:^|[.!;]\s+|(?:^|[.!;]\s+)(?:ok|okay|also|and)[, ]+(?:and )?)(?:",
@@ -1313,12 +1315,317 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
         r"|(?:please )?(?:don't|do not) ever(?-u:\b)",
         r"|(?:please )?(?:always|never) (?:format|ask|install|log)(?-u:\b)",
         r"|we (?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify|deploy|test|log|rebase|squash|merge|pin|prefix|sort|import|export)(?-u:\b)",
-        r"|we (?:don't|do not) use [\w./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
-        r"|(?:do not|don't) use [\w./-]+ in this (?:repo|project|codebase)(?-u:\b)",
+        r"|we (?:don't|do not) use [a-z0-9_./-]+ (?:here|in this (?:repo|project|codebase))(?-u:\b)",
+        r"|(?:do not|don't) use [a-z0-9_./-]+ in this (?:repo|project|codebase)(?-u:\b)",
         r"|we use [^.?!\n]{1,40}? (?:here|in this (?:repo|project|codebase))(?-u:\b)",
         r"|(?:in|for) this (?:repo|repository|project|codebase),? we (?:use|write|name|keep|put|don't|do not|never|always|prefer)(?-u:\b)",
         r"|our (?:convention|style|standard) is(?-u:\b)",
-        r")|^\s*this (?:repo|project|codebase) uses (?:[\w./-]+ ?){1,3}[.!]*\s*$",
+        r")|^\s*this (?:repo|project|codebase) uses (?:[a-z0-9_./-]+ ?){1,3}[.!]*\s*$",
+    ))
+});
+
+/// "Always", "never" and "remember to" where they open a sentence or follow "no," or "wrong,".
+static ORDERED: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(
+        r"(?-u:\b)(?:(?:do not|don't) use [a-z0-9_./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)|^(?:please )?(?:do not|don't) use [a-z0-9_./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
+    )
+});
+
+/// "In this project", in the languages it is most often typed in.
+static HERE: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?:in|for) (?:this|our) (?:project|repo|repository|codebase|code base|app|crate|package|monorepo|service)(?-u:\b)",
+        r"|(?:i|we) always (?:have|keep|run|do) (?:it|that|them|this)(?-u:\b)",
+        r"|(?:en|para) (?:este|esta|nuestro) (?:proyecto|repo|repositorio)|(?:neste|nesse|nosso) (?:projeto|repo|repositório)",
+        r"|(?:dans|pour) (?:ce|notre) (?:projet|repo|dépôt)|(?:in|für) (?:diesem|dieses|unserem) (?:projekt|repo|repository|codebase)",
+        r"|(?:in|per) (?:questo|questa) (?:progetto|repo|repository)|(?:in|voor) (?:dit|deze|ons) (?:project|repo|codebase)",
+        r"|w (?:tym|naszym) (?:projekcie|repo|repozytorium)|в (?:этом|нашем) (?:проекте|репозитории|репо)",
+        r"|[ув] (?:цьому|нашому) (?:проєкті|проекті|репозиторії|репо)|bu (?:projede|repoda|depoda)",
+        r"|(?:في|بهذا) (?:هذا )?(?:المشروع|المستودع|الريبو)|इस (?:प्रोजेक्ट|रिपो|कोडबेस) में|is (?:project|repo) (?:mein|me)(?-u:\b)",
+        r"|di (?:proyek|repo|project) ini|(?:trong|ở) (?:dự án|repo) này|trong repo|dự án này|ใน(?:โปรเจกต์|โปรเจค|รีโป)นี้",
+        r"|(?:这个|本)(?:项目|仓库|代码库)|このプロジェクト|このリポジトリ|이 (?:프로젝트|저장소|리포)",
+    ))
+});
+
+/// Words that tie a request to the task in hand: it says nothing about later ones.
+static FOR_NOW: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:for now|for the moment|for the time being|right now|this time|today|tonight|temporarily|yet|never ?mind",
+        r"|(?:this|that) (?:pr|task|change|commit|ticket|one|session|step|run)|as it is|as is",
+        r"|for now|por ahora|de momento|por el momento|esta vez|por enquanto|por agora|desta vez|dessa vez|pour l'instant|pour le moment",
+        r"|cette fois|pas encore|per ora|per adesso|stavolta|questa volta|voorlopig|deze keer|nog niet|na razie|tym razem",
+        r"|erstmal|erst einmal|vorerst|diesmal|noch nicht|ainda|todav|sekarang|kali ini|dulu|abhi|filhal|is baar",
+        r"|bu sefer|henüz)(?-u:\b)",
+        r"|şimdi|пока (?:что|не)|на этот раз|в этот раз|сейчас|поки що|цього разу|зараз|هذه المرة|حاليا|حالياً|الآن فقط|مؤقت",
+        r"|अभी|फिलहाल|इस बार|bây giờ|lúc này|lần này|tạm thời|ตอนนี้|ครั้งนี้|ก่อนนะ|现在|現在|暂时|暫時|这次|這次|本次|目前|先别|先不|先別",
+        r"|今回|今は|いまは|とりあえず|一旦|まだ|이번|지금|일단|아직",
+    ))
+});
+
+/// "Always" and "never", and the ways of saying that this is how things are done here.
+static LASTING: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:always|never|we (?:use|don't use|do not use|write|keep|name|prefer|deploy|ship|commit|merge|squash|rebase|test|store|log)",
+        r"|convention|as a rule|house rule|our (?:rule|standard|style|policy)|our [a-z]+ (?:follow|use)s?",
+        r"|(?:every time|whenever) (?:you|we)",
+        r"|(?:we|you) no longer|(?:we|you) (?:don't|do not) [^.?!]{0,60}(?:anymore|any more)",
+        r"|we follow|prefer [a-z0-9_-]+(?: [a-z0-9_-]+)? over |for all (?:tests|files|code|commits|components)",
+        r"|keep (?:[a-z]+ )?(?:functions|files|methods|classes|lines) (?:under|below|shorter than)",
+        r"|(?:use|name) (?:snake_case|camelcase|pascalcase|kebab-case) for|our [a-z]+ (?:names|messages) ",
+        r"|when you (?:create|add|write) (?:a|an)|(?:after|before) (?:every|each) (?:change|edit|commit|push|merge)",
+        r"|before (?:committing|pushing|merging)(?: anything)?,? (?:always|run|check|make|format|lint|ask|show|update|test)",
+        r"|siempre|nunca|jamás|usamos|sempre|nunca|toujours|jamais|nous (?:n')?utilis\w+|on (?:n')?utilise",
+        r"|immer|niemals|wir (?:verwenden|nutzen|benutzen)|mai|usiamo|altijd|nooit|we gebruiken|zawsze|nigdy|używamy",
+        r"|selalu|jangan pernah|kita pakai|hamesha|kabhi|her zaman|asla|hiçbir zaman)(?-u:\b)",
+        r"|всегда|никогда|используем|завжди|ніколи|використовуємо|دائما|دائماً|أبدا|أبداً|نستخدم|हमेशा|कभी|luôn|đừng bao giờ",
+        r"|เสมอ|ทุกครั้ง|总是|總是|一律|永远|永遠|从不|從不|都要|都用|必ず|常に|いつも|絶対|항상|절대|무조건",
+        r"|alltid|aldrig|altid|aldri|aina|koskaan|vždy|nikdy|întotdeauna|niciodată|mindig|soha|πάντα|ποτέ|תמיד|לעולם",
+        r"|همیشه|هرگز|ہمیشہ|সবসময়|কখনো|எப்போதும்|ஒருபோதும்|ఎల్లప్పుడూ|ఎప్పుడూ|नेहमी|kila wakati|daima|sentiasa|palagi|lagi",
+        r"|винаги|никога|увек|никад|uvijek|nikad|sempre",
+    ))
+});
+
+/// Standing instructions whatever the detector makes of them: a message that only picks a code style
+/// or what the project uses, one that says the project has moved to something else, one that says
+/// never to let secrets or personal data out, and a few short forms the detector is unsure of.
+static PLAINLY: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"^(?:please )?(?:(?:(?:use|indent with) (?:tabs|spaces|(?:2|4|two|four) spaces|single quotes|double quotes)(?: for indent(?:ation|ing))?",
+        r"|use [a-z0-9_:.-]+ for (?:[a-z0-9_-]+ ){1,3}(?:in|across) (?:this|our) (?:crate|repo|repository|project|codebase|package|monorepo|service))(?: please)?[.!]*$",
+        r"|never (?:log|print|commit|hardcode|hard-code|expose|store|leak) (?:[a-z0-9_'-]+ ){0,4}(?:password|token|secret|credential|api key|private key|email address|card number|personal data|pii)s?(?-u:\b)",
+        r"|(?:do not|don't) (?:add (?:any )?(?:code )?comments(?: to (?:the |my )?code)?|skip (?:the |any )?tests?)[.!]*$",
+        r"|(?:do not|don't) (?:commit|push|merge|deploy|install|delete)(?: [a-z0-9_]+)? without asking(?: me)?(?: first)?[.!]*$",
+        r"|(?:do not|don't) use [a-z0-9_.()-]+,? use (?:the |a )?[a-z0-9_.()-]+(?: instead)?[.!]*$",
+        r"|(?:set|make|keep) (?:the )?(?:max(?:imum)? )?line length (?:to |at )?[0-9]+(?: characters| chars)? in (?:this|our) (?:project|repo|codebase)[.!]*$",
+        r"|we(?:'ve| have)? (?:now )?(?:moved|switched|migrated) (?:from [a-z0-9_-]+(?:\.[a-z0-9_-]+)* )?(?:over )?to [a-z0-9_-]+(?:\.[a-z0-9_-]+)*[.!]*$",
+        r"|(?:let's|forget what i said about [a-z0-9_ ]{1,30},?) (?:use |we use )?(?:tabs|spaces|pnpm|npm|yarn|bun|pip|uv|poetry|jest|vitest|single quotes|double quotes)(?: instead)?[.!]*$)",
+        r"|^(?:can|could|would|will) you (?:please )?(?:make sure (?:that )?(?:you )?(?:to )?)?(?:always|never) ",
+        r"|^bitte (?:immer|nie|niemals) |^(?:请)?(?:永远)?(?:不要|别|禁止)提交|^(?:这个项目|本项目|这个仓库|本仓库)(?:用|使用)",
+        r"|^(?:não use|não usar|no uses|no usar) [a-z0-9_.-]+ (?:neste|nesse|en este) (?:projeto|proyecto)|^(?:ahora|agora) usamos [a-z0-9_.-]+",
+    ))
+});
+
+/// Whether a message is plainly about every later time too, not only the task in hand.
+pub fn lasting(prompt: &str) -> bool {
+    let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    let spelled = spelled_out(&lower);
+    FROM_NOW_ON.is_match(&spelled)
+        || !FOR_NOW.is_match(&spelled)
+            && [&*LASTING, &*HERE, &*STANDING, &*PLAINLY]
+                .iter()
+                .any(|phrase| phrase.is_match(&spelled))
+}
+
+/// Whether a standing instruction is sure enough to outlive the session: it asks for nothing now,
+/// and it says it is for every time or there is next to no doubt about it. A remark about something
+/// in particular ("use a constant here", "page size 20") is not taken on the detector's word alone.
+pub fn for_good(prompt: &str) -> bool {
+    if is_report(prompt) {
+        return false;
+    }
+    let particular = || {
+        prompt.chars().any(|c| c.is_ascii_digit())
+            || re!(r"(?i)(?-u:\b)(?:here|this|that|these|those)(?-u:\b)").is_match(prompt)
+    };
+    // "That file" means nothing in a later session.
+    let points = re!(
+        r"(?i)(?-u:\b)(?:that|this) (?:file|command|function|folder|directory|script|method|class|line|test|module|table|branch|flag|thing)(?-u:\b)"
+    );
+    !asks_now(prompt)
+        && !points.is_match(prompt)
+        && (lasting(prompt) || crate::intent::score(prompt) > crate::intent::KEEP && !particular())
+}
+
+/// Whether a message also asks for something to be done now: "we don't use redux anymore, remove the
+/// leftover files". Read in English.
+pub fn asks_now(prompt: &str) -> bool {
+    let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    if PLAINLY.is_match(&lower) {
+        return false;
+    }
+    let task = re!(
+        r"^(?:(?:please|now|also|then|can you|could you|go ahead and)\s+)*(?:remove|delete|rename|add|fix|create|implement|update|change|move|refactor|write|make|run|build|install|switch|replace|convert|check|show|generate|clean|use)\s+(?:(?:the|this|that|these|those|it|them|a|an|my)(?-u:\b)|[a-z0-9_./-]+\s+(?:in|to|from) (?:this|the)(?-u:\b))"
+    );
+    // "Whenever you add a feature, add a test for it" is one instruction, not a task with a remark.
+    let terms = re!(
+        r"^\s*(?:(?:please|also|and|so|ok|okay|no)[, ]+)*(?:always|never|from now on|going forward|(?:whenever|when|every time|each time) (?:you|we|a|an)|(?:before|after) (?:every|each|[a-z]+ing)|if (?:you|a|an))(?-u:\b)"
+    );
+    // "When you're done" and "if you have time" speak of the task in hand.
+    let once = re!(
+        r"^\s*(?:(?:please|also|and|so|ok|okay)[, ]+)*(?:(?:when|once|after|before) (?:you|we)(?:'re| are| finish| have)|if you (?:can|could|have|get|want|like|don't mind)|never ?mind)(?-u:\b)"
+    );
+    re!(r"[.!?;]+(?:\s+|$)|\n")
+        .split(&lower)
+        .into_iter()
+        .filter(|sentence| !terms.is_match(sentence) || once.is_match(sentence))
+        .flat_map(|sentence| re!(r"[,:]\s+|\s(?:so|and|then)\s+").split(sentence))
+        .any(|clause| {
+            task.is_match(clause)
+                && ![&*LASTING, &*HERE, &*STANDING]
+                    .iter()
+                    .any(|phrase| phrase.is_match(clause))
+        })
+}
+
+/// "I need a script that …", "add a retry to the client" and "run `npm test` until it passes" ask
+/// for something now; "I want a summary with every change" and "run the linter before committing" set
+/// terms.
+fn asks_for_a_thing(head: &str) -> bool {
+    (re!(r"^(?:(?:hey|hi|hello|ok|okay|so|now|please)[!,. ]+)*(?:(?:i (?:need|want|would like)|i'd like|(?:(?:can|could) you )?(?:make|write|build|create)) (?:a|an)|(?:(?:can|could) you )?(?:add|implement) (?:a|an|another)|(?:(?:can|could) you )?(?:run|execute|rerun|re-run|retry)) ")
+        .is_match(head)
+        || re!(r"(?-u:\b)until (?:it|they|that|the [a-z]+) (?:works?|pass(?:es)?|succeeds?|is green|are green)(?-u:\b)")
+            .is_match(head))
+        && !re!(r"(?-u:\b)(?:every|each|always|never|from now on|whenever|when|before|after)(?-u:\b)").is_match(head)
+}
+
+/// A message without the words it opens with in answer to what came before: "no, wait, …".
+pub(crate) fn without_opener(text: &str) -> &str {
+    // "no" and "wait" open a sentence of their own only with a mark after them: "no magic numbers".
+    let opener = re!(
+        r"(?i)^\s*(?:(?:(?:no wait|actually|btw|hey|so)(?:\s*[,.!:;—-]+\s*|\s+)|(?:no|nope|nah|wrong|sorry|my bad|my mistake|i was wrong|correction|wait|hmm|ok|okay|oh|nein|non|não|нет|いや|아니)\s*[,.!:;—-]+\s*))+"
+    );
+    opener.find(text).map_or(text, |found| &text[found.len()..])
+}
+
+/// Whether a message tells of something going wrong: "whenever you resize the window the chart
+/// disappears". That it says "always" or "we use" does not make it an instruction.
+pub fn is_report(prompt: &str) -> bool {
+    let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    let spelled = spelled_out(&lower);
+    if [&*FROM_NOW_ON, &*ORDERED, &*PLAINLY]
+        .iter()
+        .any(|phrase| phrase.is_match(&spelled))
+    {
+        return false;
+    }
+    // "We retry a job when it fails" and "if a test is flaky, quarantine it" say what is done about
+    // trouble: only what the sentence states counts, not the case it speaks of.
+    let stated = re!(r"^(we [a-z]+ [^.!?;,]*?) (?:when|if|in case|unless) [^.!?;]*").replace_all(&spelled, "${1}");
+    let stated = re!(r"(^|[.!?;] )(?:if|when|whenever|in case|once|unless) [^,.!?;]*,").replace_all(&stated, "${1}");
+    // "Every bug that breaks production gets a test" names which bugs.
+    let stated =
+        re!(r"(?-u:\b)(?:that|which) (?:fails|breaks|crashes|throws|failed|broke)(?-u:\b)").replace_all(&stated, "");
+    let trouble = re!(concat!(
+        r"(?-u:\b)(?:fails|(?:is|are|keeps?|still) failing|(?:it|build|test|tests|job|ci|deploy) failed|throws|threw",
+        r"|crash(?:es|ed|ing)?|disappears?|breaks|broke|broken|flaky|segfaults?|stuck|times? out|timed out|errors? out",
+        r"|(?:doesn't|does not|isn't|is not|aren't|are not|won't|will not) (?:being )?(?:work(?:ing)?|applied|load(?:ing)?|saved|called|render(?:ed|ing)?|shown|updat(?:ed|ing))",
+        r"|not working|(?:never|not) [a-z0-9_ ]{0,40}(?:properly|correctly)|(?:re)?formats the whole",
+        r"|never (?:updates|loads|works|renders|fires|returns|finishes|completes|resolves|refreshes|shows|appears|runs|arrives|resets|closes|triggers|saves|gets|stops|starts|connects|responds|matches|changes|clears))(?-u:\b)",
+        r"|ビルドが失敗|エラーになる|エラーが出|失敗します|失敗する|报错|出错了|失败了|не работает|падает|no funciona|ne marche pas",
+        r"|funktioniert nicht|não funciona|não está funcionando",
+    ));
+    if !trouble.is_match(&stated) {
+        return false;
+    }
+    // An instruction about trouble says what to do about it: "when the build fails, don't retry".
+    let directs = re!(
+        r"(?:^|[.;:,!?] *)(?:(?:please|then|also|just|and) )?(?:always|never|don't|do not|use|stop|run|add|write|update|check|ask|show|tell|explain|log|keep|make|fix|retry|open|create|skip|report)(?-u:\b)|(?-u:\b)(?:must|should|shouldn't|have to|need to|needs to|make sure|going forward|please)(?-u:\b)"
+    );
+    !directs.is_match(&stated)
+}
+
+/// Whether a message opens by taking back what was said: "actually no, …", "sorry, …". "No, use
+/// spaces here" corrects the place in hand, not the project.
+pub fn corrects(prompt: &str) -> bool {
+    let takes_back = re!(
+        r"(?i)^\s*(?:(?:ok|okay|oh|hmm|so|hey|btw)\s*[,.!:;—-]*\s*)?(?:no|nope|nah|wrong|actually|wait|sorry|my bad|my mistake|i was wrong|correction|nein|non|não|нет|いや|아니)(?:\s*[,.!:;—-]+|\s+(?:wait|no)(?-u:\b))"
+    );
+    let lower = prompt.to_lowercase();
+    let here = lower.trim_end_matches(['.', '!']).ends_with(" here");
+    takes_back.is_match(prompt) && (!here || lower.contains("we "))
+}
+
+/// Whether a message is worded as an order for every time: "from now on", "we never", "don't use X".
+pub fn ordered(prompt: &str) -> bool {
+    let spelled = spelled_out(&take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'"));
+    [&*STANDING, &*FROM_NOW_ON, &*ORDERED, &*PLAINLY]
+        .iter()
+        .any(|phrase| phrase.is_match(&spelled))
+}
+
+/// Sentences of a message. A full stop after a number opens an item of a list, and ends nothing.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let end = at + c.len_utf8();
+        let abbreviated = || {
+            let before = &text[..at];
+            ["e.g", "i.e", "etc", "vs"].iter().any(|w| before.ends_with(w))
+                || c == '.'
+                    && before
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|l| l.trim().parse::<u32>().is_ok())
+        };
+        let ends = matches!(c, '。' | '！' | '？' | '\n')
+            || matches!(c, '.' | '!' | '?' | ';')
+                && chars.peek().is_none_or(|&(_, next)| next.is_whitespace())
+                && !abbreviated();
+        if ends {
+            sentences.push(text[start..end].trim());
+            start = end;
+        }
+    }
+    sentences.push(text[start..].trim());
+    sentences.retain(|s| !s.is_empty());
+    sentences
+}
+
+/// The sentences of a message that say how work is to be done, if the message holds others too: a
+/// task, a question or a complaint in the same breath is no part of the rule. What follows an
+/// instruction to limit or finish it, as "Except for the generated clients.", stays with it.
+pub fn instruction_part(prompt: &str) -> Option<String> {
+    if is_list(prompt) {
+        return None;
+    }
+    let (kept, all) = instructions(prompt);
+    let whole = kept == all;
+    (!kept.is_empty() && !whole).then(|| kept.join(" "))
+}
+
+/// The sentences of a message that say how work is to be done, and how many sentences it has.
+fn instructions(prompt: &str) -> (Vec<&str>, Vec<&str>) {
+    let sentences = sentences(prompt);
+    let other = |s: &str| {
+        let lower = s.to_lowercase();
+        s.ends_with(['?', '？', '؟']) || asks_now(s) || asks_for_a_thing(&lower) || is_report(s)
+    };
+    let instructs = |s: &str| lasting(s) || ordered(s) || crate::intent::score(without_opener(s)) > crate::intent::SAVE;
+    let adds = |s: &str| {
+        let lower = s.to_lowercase();
+        re!(r"^(?:except|unless|but|only|instead|use|open|and|or|not|no|that (?:means|applies|includes)|this (?:applies|includes)|also (?:for|in)|for|in|otherwise|including|even)(?-u:\b)")
+            .is_match(&lower)
+            || re!(r"(?-u:\b)instead(?-u:\b)").is_match(&lower)
+    };
+    let mut kept = Vec::new();
+    let mut following = false;
+    for &sentence in &sentences {
+        following = !other(sentence) && (instructs(sentence) || following && adds(sentence));
+        if following {
+            kept.push(sentence);
+        } else if let Some(at) = re!(r"(?i),\s*(?:please|so|can you|could you)(?-u:\b)")
+            .find_iter(sentence)
+            .next()
+        {
+            // "We use vitest, please fix them" says what is used before it asks.
+            let stated = &sentence[..at.as_ptr() as usize - sentence.as_ptr() as usize];
+            if !other(stated) && instructs(stated) {
+                kept.push(stated);
+            }
+        }
+    }
+    (kept, sentences)
+}
+
+/// "From now on", in the languages it is most often typed in.
+static FROM_NOW_ON: LazyLock<Re> = LazyLock::new(|| {
+    Re::new(concat!(
+        r"(?-u:\b)(?:from now on|a partir de ahora|de ahora en adelante|a partir de agora|de agora em diante|daqui pra frente",
+        r"|ab jetzt|ab sofort|von nun an|d'ora in poi|da ora in avanti|vanaf nu|od teraz|mulai sekarang|ke depannya|bundan sonra|aage se|ab se)(?-u:\b)",
+        r"|à partir de maintenant|désormais|dorénavant|с этого момента|впредь|отныне|відтепер|надалі|من الآن|अब से|आगे से",
+        r"|từ giờ|từ nay|ต่อไปนี้|จากนี้ไป|以后|以後|从现在起|今后|今後は|これからは|앞으로는|이제부터",
     ))
 });
 
@@ -1347,13 +1654,23 @@ fn is_command(prompt: &str) -> bool {
     prompt.trim_start().starts_with(['/', '$'])
 }
 
+/// A short list of rules someone typed out: a first line that says it is one, then a rule a line.
+fn is_list(prompt: &str) -> bool {
+    let mut lines = prompt.lines().map(str::trim).filter(|line| !line.is_empty());
+    let headed = lines.next().is_some_and(|first| {
+        first.ends_with(':')
+            && re!(r"(?i)(?-u:\b)(?:rules?|conventions?|guidelines?|preferences|remember)(?-u:\b)").is_match(first)
+    });
+    headed && lines.all(|line| re!(r"^(?:[-*•]|[0-9]{1,2}[.)])\s").is_match(line))
+}
+
 /// Short enough, and not wrapped by the harness, to be the user's own words.
 pub fn is_typed(prompt: &str) -> bool {
     let p = prompt.trim();
     !p.is_empty()
         && !is_command(p)
         && p.chars().count() <= 300
-        && p.lines().count() <= 3
+        && (p.lines().count() <= 3 || p.lines().count() <= 10 && is_list(p))
         // Harnesses wrap what they send themselves; pasted material is long or fenced.
         && !p.starts_with(['<', '['])
         && !p.contains("```")
@@ -1374,6 +1691,28 @@ fn correction(prompt: &str) -> Detection {
     }
 }
 
+/// Whether the words as they stand say how work is to be done.
+fn says_how(text: &str) -> bool {
+    let lower = take_chars(&text.to_lowercase(), 700).replace(['’', '‘'], "'");
+    let spelled = spelled_out(&lower);
+    let has = |phrase: &Re| phrase.is_match(&spelled);
+    // "Don't commit yet" is for the task in hand.
+    if has(&FOR_NOW) && !has(&FROM_NOW_ON) || is_report(text) {
+        return false;
+    }
+    if has(&PLAINLY) {
+        return true;
+    }
+    let marker = if [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has) {
+        Marker::Order
+    } else if has(&HERE) {
+        Marker::Here
+    } else {
+        Marker::None
+    };
+    crate::intent::standing(text, marker)
+}
+
 /// Scores a prompt for explicit correction language.
 pub fn detect_correction(prompt: &str) -> Option<Detection> {
     if prompt.trim().is_empty() || is_command(prompt) {
@@ -1392,11 +1731,22 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         r"^\s*(?:(?:oh|ok|okay|yes|yep)[,! ]+)?(?:great|thanks|thank you|nice|perfect|awesome|excellent|amazing|brilliant|love (?:it|this)|good (?:job|work)|great (?:job|work)|lgtm|looks (?:good|great))(?-u:\b)"
     );
     let complaint = re!(r"(?-u:\b)(but|however|wrong|again|still|not|broke|broken|except)(?-u:\b)");
-    if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
-        return None;
-    }
-    if is_explanation_request(head) {
-        return None;
+    // Whether this says how work is to be done from now on, in any language: as a whole, without the
+    // words it opens with, or in a sentence of its own.
+    let standing = is_typed(prompt) && !asks_for_a_thing(head) && {
+        let core = without_opener(&clean);
+        says_how(&clean) || core.len() < clean.len() && says_how(core) || {
+            let (kept, all) = instructions(&clean);
+            all.len() > 1 && kept.iter().any(|sentence| says_how(sentence))
+        }
+    };
+    if !standing {
+        if (neutral.is_match(head) || praise.is_match(head)) && !complaint.is_match(head) {
+            return None;
+        }
+        if is_explanation_request(head) {
+            return None;
+        }
     }
 
     // Order: recall, reasoning, code.
@@ -1413,11 +1763,6 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     );
     let head = &*harmless.replace_all(head, " ");
     let head = &*spelled_out(head);
-    let asked = head.trim_end().ends_with('?');
-    // A remark about the present, or a request to mend or explain something, sets no rule.
-    let passing = re!(r"(?-u:\b)(?:for now|today|tonight|this time|right now|for the moment|temporarily|yet|why|(?:fix|explain|delete|rewrite) (?:it|them|this|that))(?-u:\b)")
-        .is_match(head);
-    let standing = !asked && !passing && STANDING.is_match(head);
     let mut matched: Vec<String> = Vec::new();
     let mut stripped = head.to_owned();
     for s in SIGNALS.iter() {
@@ -1430,7 +1775,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
 
     if standing {
         scores[0] += 2.0;
-        matched.extend(STANDING.find(head).map(|found| take_chars(found.trim(), 60).to_owned()));
+        matched.push("standing instruction".to_owned());
     }
 
     let mut ordinal = 0;
@@ -1491,10 +1836,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
         score,
         signals,
         repeat,
-        instruction: standing
-            || has(re!(
-                r"(?-u:\b)(?:from now on|(?:do not|don't) use [\w./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)"
-            )),
+        instruction: standing,
         typed: is_typed(prompt),
         ordinal,
         keywords: tokenize(&stripped, 12),
@@ -1539,4 +1881,37 @@ pub fn detect_acknowledgement(reply: &str, prompt: &str) -> Option<Detection> {
         keywords: tokenize(prompt, 12),
         ..correction(prompt)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use regex_automata::meta::Regex;
+
+    use super::*;
+    use crate::prefilter::{may_match, required};
+
+    /// A phrase pattern is compiled only for a message that holds one of its literal strings. That
+    /// must never change an answer, in any language.
+    #[test]
+    fn no_phrase_is_missed_in_any_language() {
+        let messages: Vec<String> = ["train", "dev", "test", "test-more"]
+            .iter()
+            .flat_map(|name| {
+                let file = format!("{}/data/intent/{name}.tsv", env!("CARGO_MANIFEST_DIR"));
+                let data = std::fs::read_to_string(file).unwrap();
+                let messages = data.lines().filter_map(|line| line.split('\t').nth(1));
+                messages.map(str::to_lowercase).collect::<Vec<_>>()
+            })
+            .collect();
+        for phrase in [&FOR_NOW, &LASTING, &HERE, &ORDERED, &FROM_NOW_ON, &STANDING] {
+            let literals = required(phrase.pattern()).expect("every phrase needs a literal");
+            let regex = Regex::new(phrase.pattern()).unwrap();
+            let mut matched = 0;
+            for message in messages.iter().filter(|m| regex.is_match(m.as_str())) {
+                assert!(may_match(&literals, message), "{message}: {literals:?}");
+                matched += 1;
+            }
+            assert!(matched > 50, "{matched} matches: {}", phrase.pattern());
+        }
+    }
 }

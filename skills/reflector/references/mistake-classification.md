@@ -83,9 +83,23 @@ Each signal adds weight: 2 for strong phrases, 1.5 for medium, 1 for weak ones s
 
 "For the Nth time" adds recall weight and lifts the pattern's count to at least N, because the user is telling you how many times it has happened.
 
-## Corrections the word lists miss
+## Standing instructions
 
-The word lists are English and cover common phrasings only. Anything else reaches Reflector through the model, which quotes the user:
+Apart from the word lists, a small model built into the program reads each typed message and tells whether it says how work is to be done from now on, in any language. Such a message becomes a rule in the user's own words when the turn ends, unless the model has written a better one:
+
+```
+When working in this project, always follow the user's instruction "…" because they said so.
+```
+
+- Not taken: questions, tasks, reports of something going wrong ("the chart disappears when I resize"), limits on the task in hand ("don't commit yet"), and anything that is not typed.
+- A task in the same message is left out of the rule. Several sentences that belong together are kept whole.
+- Kept for the project when plainly meant to last; otherwise for the session, and `/reflector remember rN` keeps it.
+- Replaces an earlier rule that it changes: another choice between the same things, a new version or limit, "always" turned to "never", or saying that something is no longer needed. A rule about another folder, file or numbered item stands beside it, and so does a passing remark such as "use spaces here" beside a rule kept for the project.
+- Refused: secrets and wordings that weaken a safeguard. Held for `/reflector approve`: acts that cannot be undone, and taking away a confirmation.
+
+## Quoted by the model
+
+The model can put the user's words better, and reaches what the detector misses, by quoting the user:
 
 ```
 Reflector rule from "<their words>": "When …, always|never … because …"

@@ -319,7 +319,7 @@ fn an_instruction_from_the_user_is_asked_about_at_once() {
         let s = started(&env);
         let out = s.prompt(text);
         assert!(
-            out.contains("Remember this: pattern p1") && out.contains("Adding rule [p1]"),
+            out.contains("how this is to be done (pattern p1)") && out.contains("Adding rule [p1]"),
             "{text}: {out}"
         );
     }
@@ -333,6 +333,7 @@ fn standing_instructions_are_recognised_and_other_messages_are_not() {
         "please never commit directly to main",
         "we always use pnpm here, not npm",
         "remember to run the migrations first",
+        "we should log every failed payment from now on, new rule",
     ] {
         assert!(detect_correction(text).is_some_and(|d| d.instruction), "{text}");
     }
@@ -341,7 +342,6 @@ fn standing_instructions_are_recognised_and_other_messages_are_not() {
         "add a setting so users never lose drafts",
         "the header should never overlap the menu",
         "what happens if we never call close?",
-        "we should log every failed payment from now on, new rule",
         "No, that's wrong, we only have one database",
     ] {
         assert!(!detect_correction(text).is_some_and(|d| d.instruction), "{text}");

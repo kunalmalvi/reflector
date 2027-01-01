@@ -17,10 +17,10 @@ use serde_json::Value;
 
 use crate::engine::{spoken, verdict, Verdict};
 use crate::json::Field;
-use crate::rules::{parse_rule, rule_triggers, validate_rule, ConflictKind, Existing};
+use crate::rules::{parse_rule, rule_triggers, validate_rule, words_of, ConflictKind, Existing};
 use crate::state::{
     quarantine_if_corrupt, read_if_present, replace_file, resolve, with_lock, without_bom, write_json_atomic, Config,
-    MemoryMode, Rule, RuleStatus, State, Store,
+    MemoryMode, Rule, RuleStatus, Source, State, Store,
 };
 use crate::text::{ms_from_iso, now_iso, now_ms, overlap, redact, sha256_hex, tokenize};
 
@@ -284,7 +284,10 @@ fn add_removed(removed: &mut Vec<String>, text: String) {
 /// Notes that `new` took the place of `old`, which may still stand in a project file.
 pub(crate) fn note_replaced(removed: &mut Vec<String>, old: String, new: &str) {
     removed.retain(|gone| gone != new);
-    add_removed(removed, old);
+    // The user's own words put into better ones are not something they removed.
+    if words_of(&old).is_none() {
+        add_removed(removed, old);
+    }
 }
 
 pub fn load_into_session(store: &Store, state: &mut State, cwd: &str, cfg: &Config) -> io::Result<usize> {
@@ -363,7 +366,18 @@ fn instructed(state: &State, rule: &Rule) -> bool {
 
 /// Whether the user's own typed instruction, noticed as one, asks for what this rule says.
 fn noticed(state: &State, rule: &Rule) -> bool {
-    if rule.after_paste {
+    // A rule made of the user's words is kept only when there is no doubt about them (`user_words`).
+    if rule.after_paste || words_of(&rule.text).is_some() {
+        return false;
+    }
+    // After a failure a rule the model quoted from the user may be its own lesson.
+    let failed = || {
+        state
+            .mistakes
+            .iter()
+            .any(|m| m.turn == rule.created_turn && m.source == Source::Tool)
+    };
+    if rule.from_quote && failed() {
         return false;
     }
     rule.pattern_id
@@ -382,6 +396,10 @@ fn noticed(state: &State, rule: &Rule) -> bool {
 
 /// Whether a session's rule is to be kept for the project.
 fn keeps(state: &State, rule: &Rule, mode: MemoryMode) -> bool {
+    // Too general to hand to later sessions unless the user says so.
+    if rule.plain && !rule.remember {
+        return false;
+    }
     if rule.model_revised && mode != MemoryMode::Project {
         return false;
     }

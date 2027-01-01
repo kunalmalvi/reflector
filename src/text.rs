@@ -4,6 +4,7 @@
 //! All matching uses a linear-time engine, so no input can make a hook stall.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,30 +17,56 @@ pub struct Re {
     pattern: Box<str>,
     /// Literals one of which every match holds (see `prefilter`).
     needs: Option<Vec<String>>,
-    compiled: OnceLock<Regex>,
+    /// For short texts: compiled without the engines that only pay off over long ones, which takes
+    /// a hook's process a fifth less time.
+    short: OnceLock<Regex>,
+    long: OnceLock<Regex>,
+    /// Bytes searched so far: many short lines add up to a long text.
+    searched: AtomicUsize,
 }
 
+/// Once a pattern has this much to search, it is searched with every engine.
+const LONG_TEXT: usize = 16 * 1024;
+
 impl Re {
+    #[cfg(test)]
+    pub(crate) fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
     pub fn new(pattern: &str) -> Re {
         Re {
             pattern: pattern.into(),
             needs: crate::prefilter::required(pattern),
-            compiled: OnceLock::new(),
+            short: OnceLock::new(),
+            long: OnceLock::new(),
+            searched: AtomicUsize::new(0),
         }
     }
 
     /// The compiled pattern, or `None` if it has not been needed yet and `s` cannot match it.
     fn on(&self, s: &str) -> Option<&Regex> {
-        if self.compiled.get().is_none() {
+        if let Some(compiled) = self.long.get() {
+            return Some(compiled);
+        }
+        let long = self.searched.fetch_add(s.len(), Ordering::Relaxed) + s.len() > LONG_TEXT;
+        if let Some(compiled) = self.short.get().filter(|_| !long) {
+            return Some(compiled);
+        }
+        if self.short.get().is_none() {
             if let Some(needs) = &self.needs {
                 if !crate::prefilter::may_match(needs, s) {
                     return None;
                 }
             }
         }
+        let slot = if long { &self.long } else { &self.short };
         // Patterns are literals in this crate and are exercised by the tests.
-        Some(self.compiled.get_or_init(|| {
-            Regex::new(&self.pattern).unwrap_or_else(|e| panic!("invalid pattern {}: {e}", self.pattern))
+        Some(slot.get_or_init(|| {
+            Regex::builder()
+                .configure(Regex::config().onepass(long).hybrid(long))
+                .build(&self.pattern)
+                .unwrap_or_else(|e| panic!("invalid pattern {}: {e}", self.pattern))
         }))
     }
 
@@ -565,6 +592,9 @@ fn redact_program_passwords(input: &str) -> String {
     // "the password is X", typed by a person.
     s = re!(r"(?i)(?-u:\b)((?:password|passwd|token|secret|api[_ -]?key) is:? )[^\s,;\[<$]*[0-9][^\s,;]{3,}")
         .replace_all(&s, "${1}[redacted]");
+    // A password set down at the end of a clause, as in "the password is hunter2, use it".
+    s = re!(r"(?i)(?-u:\b)((?:password|passwd|pwd) is:? +[\x22']?)[a-z]{2,}[0-9!@#$%^&*][^\s,;\x22'\[<$]*([\x22']?(?:[.,;!?)](?:\s|$)|$))")
+        .replace_all(&s, "${1}[redacted]${2}");
     // Resend and Facebook keys begin like ordinary names, so the rest has to look generated.
     let mixed = |v: &str| v.chars().any(|c| c.is_ascii_digit()) && v.chars().any(|c| c.is_ascii_lowercase());
     if s.contains("re_") {

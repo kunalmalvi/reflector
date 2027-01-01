@@ -1,0 +1,460 @@
+0	den här gången kan du hoppa över dokumentationen, bara få bygget grönt	sv
+0	byt namn på variabeln tmp2 till något vettigt	sv
+0	rör inte testerna just nu, vi tar dem efter lunch	sv
+0	lägg till en knapp för att exportera till csv på orderlistan	sv
+1	fråga mig innan du drar in nya beroenden i projektet, alltid	sv
+1	nya komponenter lägger vi under src/ui, en komponent per fil	sv
+0	lösenordet måste vara minst 12 tecken, validera det i formuläret	sv
+1	när du fixar en bugg vill jag alltid ha ett regressionstest med	sv
+0	grymt, tack!! det funkade direkt	sv
+1	ok så från och med nu kör vi pnpm i det här repot, inte npm	sv
+0	använder vi tabbar eller mellanslag i det här projektet egentligen	sv
+1	kör ruff och mypy innan du säger att du är klar, varje gång	sv
+0	varför säger alla att man ska undvika any, fattar inte riktigt	sv
+0	kan du kolla varför inloggningen ger 500 på staging?	sv
+0	asså sidan blir alltid vit när man klickar tillbaka i safari :(	sv
+1	rör aldrig något i generated/ mappen, det byggs om ändå. gäller hela projektet	sv
+1	commitmeddelanden skrivs på engelska hos oss, även om vi pratar svenska här	sv
+0	en användare får aldrig se en annan kunds fakturor, det är ett krav på sidan	sv
+1	vi använder inte default exports här, bara named	sv
+0	nej jag menade den andra filen, user_service inte user_model	sv
+1	branches hedder feature/JIRA-nr-kort-beskrivelse hos os	da
+0	prisen skal altid vises med to decimaler i kurven	da
+0	god weekend, vi ses mandag	da
+0	kan du lige finde ud af hvorfor docker containeren genstarter hele tiden	da
+1	du må ikke pushe selv, det gør jeg altid manuelt her i repoet	da
+1	vis mig altid en plan før større ændringer, sådan arbejder vi	da
+0	er det ikke dårlig stil med så lange funktioner?	da
+0	kunden skal aldrig kunne bestille mere end der er på lager	da
+1	når du tilføjer et endpoint så opdater også openapi specen, sådan er reglen her	da
+0	bare denne ene gang må du gerne slå eslint fra på den linje	da
+1	btw fremover skriver du alle kodekommentarer på engelsk	da
+0	hvilken testramme bruger vi egentlig her?	da
+0	hmm den returnerer stadig null	da
+0	nej ikke sådan, behold den gamle funktion og lav en ny ved siden af	da
+0	skriv en migration der tilføjer kolonnen deleted_at på users	da
+1	vi laver aldrig rå SQL i controllerne, det går gennem repository laget	da
+1	i det her projekt bruger vi yarn, lad være med at lave en package-lock	da
+0	appen crasher hver gang jeg uploader et billede over 5mb	da
+0	lad config filen være indtil videre, jeg kigger selv på den i dag	da
+1	husk altid at opdatere CHANGELOG.md når du ændrer noget brugerne kan se	da
+0	en bruker må aldri kunne slette en annen brukers innlegg	no
+1	vi skriver testene med vitest i dette prosjektet	no
+0	ikke installer noe akkurat nå, jeg sitter på elendig nett	no
+1	hemmeligheter hører hjemme i .env, aldri i koden. gjelder alt vi lager her	no
+1	her bruker vi early return, ikke masse nøstede if-er	no
+1	fra nå av bruker vi bun her, ikke node direkte	no
+0	får TypeError: cannot read properties of undefined på profilsida	no
+0	kan du se på hvorfor bygget feiler i CI??	no
+0	haha ok den var min feil	no
+0	flytt valideringa ut i en egen funksjon	no
+0	lag et dashboard som viser salg per måned	no
+0	nei, feil port, det skulle være 8080	no
+0	søket gir alltid tomt resultat når jeg skriver æ ø å	no
+0	hva er forskjellen på rebase og merge igjen	no
+1	all tekst brukeren ser skal gjennom i18n filene, ikke hardkod noe. gjelder alltid	no
+1	commits på norsk er greit, men bruk imperativ og hold første linje under 60 tegn framover	no
+0	har vi noen regel på hva mappene skal hete?	no
+1	aldri endre gamle migrasjoner, lag en ny. det er sånn vi gjør det	no
+0	til denne oppgaven holder det med en rask hack, vi rydder senere	no
+1	kjør make lint etter hver endring du gjør	no
+0	lisää healthcheck endpoint tohon apiin	fi
+1	tästä eteenpäin kaikki uudet tiedostot tehdään typescriptillä, ei enää js	fi
+0	voiks selvittää miks sivu latautuu 10 sekuntia	fi
+1	kun lisäät funktion, kirjoita sille docstring, joka kerta	fi
+0	asiakkaan pitää aina saada kuittaus sähköpostiin, lisää se tilausflowhun	fi
+1	virheet logataan loggerilla, ei printillä. näin meillä tehdään	fi
+0	kirjautuminen kaatuu aina jos sähköpostissa on plus-merkki	fi
+1	tiedostonimet kebab-casella täällä, muista jatkossakin	fi
+1	älä ikinä koske vendor-kansioon tässä repossa	fi
+1	tässä projektissa käytetään poetrya, älä aja pip installia suoraan	fi
+0	tällä kertaa testit voi jättää, demo on tunnin päästä	fi
+0	onks oikeesti pakko käyttää luokkaa tässä?	fi
+1	aja testit aina ennen kuin väität että homma on valmis	fi
+0	tilausta ei saa voida perua sen jälkeen kun se on lähetetty	fi
+1	meillä commit-viestit kirjoitetaan englanniksi ja conventional commits muodossa	fi
+0	miten me yleensä nimetään branchit?	fi
+0	älä nyt vielä tee committia	fi
+0	päivitä react uusimpaan versioon	fi
+0	kiitti, näyttää hyvältä	fi
+0	ei vaan se toinen nappi, se oikealla	fi
+0	teď na to nesahej, kolega to zrovna upravuje	cs
+0	máme tady nějaký pravidlo na délku řádku?	cs
+1	u nás se v typescriptu nepoužívá any, radši unknown	cs
+0	sleva musí být vždy menší než cena zboží, ošetři to v košíku	cs
+0	uživatel nesmí nikdy vidět interní ID objednávky	cs
+0	pro tuhle ukázku to klidně zadrátuj natvrdo	cs
+0	díky moc, jsi zlatej	cs
+0	build padá na missing module 'sharp'	cs
+0	mrkni prosim proc ten cron nebezi	cs
+1	v tomhle projektu jedeme na pnpm, npm nepoužívej	cs
+0	přidej stránkování do seznamu faktur	cs
+1	odteď piš komentáře v kódu jen anglicky, prosím	cs
+1	kdyz pridavas env promennou, dopln ji i do .env.example, takhle to tu delame	cs
+1	nechci dlouhý výklady, jen diff a dvě věty. a tak to bude pořád	cs
+1	před každým commitem pusť pytest, bez výjimky	cs
+0	ne to jsem nemyslel, vrať to jak to bylo	cs
+1	datumy ukládáme a počítáme vždycky v UTC, mysli na to pokaždý když něco píšeš	cs
+0	tlačítko odeslat se občas zmáčkne dvakrát a vzniknou dva záznamy	cs
+0	proč se vlastně všude píše že singleton je antipattern?	cs
+1	na main nikdy necommituj přímo, vždycky nová větev. platí pro celý repo	cs
+1	nepridávaj nové knižnice bez toho aby si sa najprv spýtal, platí to tu všeobecne	sk
+0	teraz riešime len frontend, backend nechaj tak	sk
+1	v tomto repozitári používame gradle wrapper, nikdy nie globálny gradle	sk
+0	ahoj, si tam?	sk
+0	čo si myslíš o monorepe, oplatí sa?	sk
+1	nazvy premennych a funkcii po anglicky, aj ked sa bavime po slovensky, stale	sk
+1	u nás sa PR mergujú vždy cez squash, rátaj s tým pri príprave commitov	sk
+0	zákazník musí vždy dostať faktúru do 24 hodín	sk
+1	na HTTP volania tu máme náš ApiClient, nie fetch priamo. pamätaj si to	sk
+0	píšeme tu testy v jeste alebo vo viteste?	sk
+0	nie, tú konštantu daj na 30 nie 300	sk
+1	priečinok legacy/ v tomto projekte nikdy neupravuj	sk
+0	po refreshi sa mi vždy vyprázdni košík	sk
+0	zatiaľ nič nemaž, len mi ukáž čo by si vyhodil	sk
+1	od teraz všetky SQL kľúčové slová píšeme veľkými, drž sa toho	sk
+0	super, ešte tam zarovnaj tie ikonky	sk
+0	pridaj dark mode do nastavení	sk
+0	pozri sa preco mi pada migracia na produkcnej db	sk
+0	exportované PDF nesmie mať nikdy viac ako 2 strany	sk
+1	vždy keď niečo opravíš, dopíš aj test. to je u nás pravidlo	sk
+0	poti sa vezi de ce imi da 403 la upload?	ro
+0	mai pune un spinner cât se încarcă lista	ro
+0	mersi, o zi faină	ro
+0	aplicația îngheață mereu când deschid raportul anual	ro
+0	nu, ai greșit tabelul, e orders_v2	ro
+0	de ce ai ales redux aici?	ro
+1	de acum încolo folosim doar async/await, fără .then în proiectul ăsta	ro
+1	vorbește cu mine în română dar codul și comentariile rămân în engleză, tot timpul	ro
+0	cum formatăm datele aici, avem ceva stabilit?	ro
+0	doar de data asta poți face direct pe main, e un typo	ro
+0	în pagina de profil telefonul trebuie să fie mereu mascat	ro
+0	azi nu te atinge de pipeline, avem release	ro
+1	nu modifica niciodată fișierele din proto/, le generează altcineva. regulă pt tot repo-ul	ro
+1	aici folosim tailwind, nu mai scrie css separat	ro
+0	userul nu trebuie să poată rezerva aceeași cameră de două ori	ro
+1	in proiectul asta totul ruleaza prin docker compose, nu instala chestii local	ro
+1	commit-urile la noi încep cu numărul tichetului, gen PROJ-12: ceva	ro
+0	fă un script care importă produsele din excel	ro
+1	de fiecare dată când schimbi api-ul actualizează și README-ul	ro
+1	ruleaza testele inainte sa-mi zici ca e gata, mereu	ro
+1	mielőtt bármit törölsz a projektben, mindig kérdezz rá	hu
+0	most az egyszer maradhat a TODO	hu
+0	a számlasorszámnak mindig folytonosnak kell lennie, most kimarad pár szám	hu
+1	mostantol minden uj fuggvenyhez irj tipusannotaciot, kivetel nelkul	hu
+0	a vendég soha nem láthatja az admin menüt	hu
+0	köszi, szép munka	hu
+0	hova szoktuk tenni a teszteket ebben a repóban?	hu
+0	mi a különbség a let és a const között?	hu
+0	csinálj egy endpointot ami visszaadja a havi statisztikát	hu
+1	ebben a projektben yarn van, ne használj npm-et	hu
+1	a commit üzeneteket mindig angolul, jelen időben írd	hu
+1	a generált kliens kódhoz soha ne nyúlj kézzel, ez az egész repóra áll	hu
+1	itt 4 szóköz a behúzás, jegyezd meg a továbbiakra	hu
+0	nem az a gond, a másik sorban van a hiba	hu
+1	minden változtatás után futtasd le a go vet-et	hu
+0	valami elszállt, connection refused jön a redisre	hu
+0	megneznéd miért lassú a keresés??	hu
+0	ennél a feladatnál ne foglalkozz a régi böngészőkkel	hu
+0	mobilon mindig szétcsúszik a fejléc	hu
+1	nálunk nem nyeljük le a hibákat, mindig logoljuk és továbbdobjuk	hu
+1	όποτε αλλάζεις κάτι στο schema, ενημέρωνε και το docs/db.md	el
+0	προς το παρόν μην αλλάξεις τίποτα στη βάση	el
+1	σε αυτό το project δουλεύουμε με pnpm, όχι npm	el
+1	apo dw kai pera ta sxolia sta agglika se olo to project	el
+0	γιατί προτιμάς composition από inheritance;	el
+0	όχι αυτό, το άλλο κουμπί πάνω δεξιά	el
+1	εδώ δεν γράφουμε class components, μόνο hooks	el
+0	gia twra asto xwris tests, viazomai	el
+0	τέλειο, ευχαριστώ πολύ!	el
+1	πάντα να τρέχεις τα tests πριν πεις ότι τελείωσες	el
+0	φτιάξε μια φόρμα επικοινωνίας	el
+0	ο χρήστης πρέπει πάντα να μπορεί να διαγράψει τον λογαριασμό του	el
+0	η τιμή δεν πρέπει ποτέ να βγαίνει αρνητική, βάλε έλεγχο	el
+1	κάθε νέο endpoint θέλει και validation με zod, έτσι το κάνουμε εδώ	el
+0	πάλι 404 στο /api/users ρε γμτ	el
+0	η εφαρμογή κολλάει κάθε φορά που γυρνάω την οθόνη	el
+1	μην πειράζεις ποτέ migrations που έχουν ήδη τρέξει, ισχύει για όλο το repo	el
+1	από εδώ και πέρα τα commit messages θα είναι στα αγγλικά	el
+0	τι naming έχουμε στα αρχεία εδώ;	el
+0	μπορείς να δεις γιατί σκάει το login με google;	el
+0	למה עדיף להשתמש ב-const?	he
+0	תבדוק למה הבילד נכשל	he
+0	לא, התכוונתי לפונקציה השנייה	he
+0	איך אנחנו קוראים לברנצ'ים פה?	he
+1	כל קומפוננטה חדשה הולכת תחת components/ עם קובץ טסט לידה	he
+1	בפרויקט שלנו טקסט ל-UI עובר תמיד דרך קובץ התרגומים	he
+0	הפעם אל תריץ את הטסטים, לוקח יותר מדי זמן	he
+1	מעכשיו כל הקומיטים בפרויקט הזה באנגלית	he
+1	אל תוסיף תלויות בלי לשאול אותי קודם, זה כלל קבוע כאן	he
+0	כל פעם שאני לוחץ שמור זה נתקע	he
+1	תמיד תריץ lint לפני שאתה אומר שסיימת	he
+1	אנחנו לא כותבים any ב-TS, נקודה. גם בהמשך	he
+0	אלוף, תודה	he
+0	בינתיים תשאיר את הקוד הישן בהערה	he
+0	סיסמה חייבת להכיל לפחות ספרה אחת, תוסיף ולידציה	he
+1	אצלנו עובדים עם uv ולא עם pip. תזכור את זה	he
+0	משהו נשבר בדף הבית אחרי העדכון	he
+0	תוסיף כפתור התנתקות בתפריט	he
+1	בריפו הזה לא נוגעים בקבצים שנוצרים אוטומטית, אף פעם	he
+0	משתמש לא רשום לא יכול לראות מחירים, אף פעם	he
+0	فرق interface و type چیه؟	fa
+0	دمت گرم عالی شد	fa
+0	ببین چرا سرور بالا نمیاد	fa
+0	یه صفحه برای فراموشی رمز بساز	fa
+0	هر بار عکس آپلود می‌کنم ارور 500 میده	fa
+1	تو این ریپو هیچوقت به فایل‌های پوشه dist دست نزن	fa
+0	دکمه پرداخت باید همیشه پایین صفحه بمونه	fa
+1	پیام کامیت‌ها همیشه انگلیسی باشه، اینو یادت بمونه	fa
+1	بعد هر تغییر black رو اجرا کن، کلا روال کارمون اینه	fa
+0	این حلقه رو با map بازنویسی کن	fa
+0	اینجا برای اسم برنچ‌ها قانون خاصی داریم؟	fa
+1	قبل از اضافه کردن هر پکیج جدید باید ازم بپرسی، همیشه	fa
+1	ما اینجا کامنت‌ها رو فارسی می‌نویسیم ولی اسم متغیرها انگلیسی	fa
+0	نه اشتباه فهمیدی، منظورم فایل تنظیمات بود	fa
+0	این دفعه لازم نیست داکیومنت بنویسی	fa
+0	کاربر هیچوقت نباید بتونه موجودی منفی داشته باشه	fa
+1	تو این پروژه تاریخ‌ها همه جا UTC ذخیره می‌شن، موقع کدنویسی حواست باشه	fa
+1	هر وقت تابع جدید می‌نویسی براش تست هم بنویس، قانون ما همینه	fa
+1	از این به بعد توی این پروژه فقط از yarn استفاده کن	fa
+0	فعلا به دیتابیس دست نزن	fa
+0	یہ docker آخر ہوتا کیا ہے؟	ur
+1	اس پروجیکٹ میں فنکشن چھوٹے رکھو اور ہر فائل میں ایک ہی کلاس	ur
+0	صارف کو کبھی بھی دوسرے کا ڈیٹا نظر نہیں آنا چاہیے	ur
+0	ہم یہاں ٹیسٹ کس لائبریری میں لکھتے ہیں؟	ur
+0	آرڈر کی رقم ہمیشہ روپے میں دکھانی ہے، چیک آؤٹ پیج ٹھیک کرو	ur
+0	شکریہ یار، مزہ آ گیا	ur
+1	ہم یہاں npm نہیں pnpm استعمال کرتے ہیں، یاد رکھنا	ur
+1	agay se koi bhi nayi library daalne se pehle mujh se poochna, hamesha	ur
+0	is dafa tests chor do, kal dekh lenge	ur
+1	آج سے اس پروجیکٹ میں ہر commit message انگریزی میں لکھنا	ur
+0	ایک سرچ بار لگا دو ہیڈر میں	ur
+0	port 3000 پہلے سے استعمال میں ہے والا error آ رہا ہے	ur
+0	ابھی کے لیے ڈیزائن مت چھیڑو	ur
+0	لاگ ان بٹن ہر بار دو دفعہ دبانا پڑتا ہے	ur
+1	جب بھی کوئی فیچر بناؤ تو CHANGELOG میں لائن ضرور ڈالو	ur
+0	یہ دیکھو ذرا، ایپ کھلتے ہی کریش ہو رہی ہے	ur
+0	نہیں بھائی، وہ والی فائل نہیں، دوسری	ur
+1	اس ریپو میں generated فولڈر کو کبھی ہاتھ نہیں لگانا	ur
+1	ہمارے ہاں ہر نیا API route auth middleware کے ساتھ ہی بنتا ہے	ur
+1	کوئی بھی کام مکمل کہنے سے پہلے ہمیشہ ٹیسٹ چلایا کرو	ur
+1	ভ্যারিয়েবলের নাম camelCase এ রাখবে, পুরো কোডবেসে এভাবেই চলে	bn
+1	এখন থেকে এই প্রজেক্টে সব কমেন্ট ইংরেজিতে লিখবে	bn
+0	বিল্ড দিলে memory error আসছে	bn
+1	যখনই নতুন টেবিল বানাবে সাথে created_at আর updated_at দিবে, আমাদের এটাই রীতি	bn
+0	আমরা কি এখানে prettier ব্যবহার করি?	bn
+1	আমরা এখানে yarn ব্যবহার করি, npm না। মনে রেখো	bn
+1	নতুন কোনো প্যাকেজ যোগ করার আগে সবসময় আমাকে জিজ্ঞেস করবে	bn
+0	ছবি আপলোড করলেই অ্যাপ বন্ধ হয়ে যাচ্ছে	bn
+0	ধন্যবাদ ভাই, দারুণ হয়েছে	bn
+0	আরে না, নিচের ফাংশনটার কথা বলছি	bn
+0	ekhon shudhu bug ta fix koro, refactor lagbe na	bn
+0	OTP সবসময় ৬ সংখ্যার হতে হবে, ভ্যালিডেশন বসাও	bn
+1	এই রিপোতে main ব্রাঞ্চে সরাসরি কখনো কমিট করবে না	bn
+0	গ্রাহককে যেন কখনো একই অর্ডারে দুইবার টাকা দিতে না হয়	bn
+0	একটা প্রোফাইল পেজ বানিয়ে দাও	bn
+1	amader project e sob api response {data, error} format e hobe, ekhon theke	bn
+0	আজকে আর ডাটাবেস ঘাঁটবে না	bn
+0	git stash জিনিসটা কী করে?	bn
+0	দেখো তো লগইন কেন কাজ করছে না	bn
+1	প্রতিবার কোড বদলানোর পর টেস্ট চালাবে, এটাই নিয়ম	bn
+1	நாம இங்க pnpm தான் use பண்றோம், npm வேண்டாம்	ta
+0	இங்க indentation 2 space-ஆ 4 space-ஆ?	ta
+0	சூப்பர் நண்பா, நன்றி	ta
+0	இல்ல, நான் சொன்னது header இல்ல footer	ta
+1	எப்போ code மாத்தினாலும் test ஓட்டிட்டு தான் முடிஞ்சதுன்னு சொல்லணும்	ta
+0	ஏன் server start ஆகலன்னு பாரு	ta
+0	deploy ஆனதும் white screen மட்டும் தெரியுது	ta
+0	மொத்தத் தொகை எப்பவும் GST சேர்த்து காட்டணும், cart page-ஐ சரி பண்ணு	ta
+1	inime intha project la ella function kum type hints podanum	ta
+1	இந்த repo-ல vendor folder-ஐ ஒருபோதும் தொடாதே	ta
+0	search பண்ணா எப்பவும் பழைய result தான் வருது	ta
+1	ஒவ்வொரு புது screen-க்கும் தனி folder வைக்கிறது நம்ம வழக்கம், அதையே follow பண்ணு	ta
+1	புது library சேர்க்கும் முன்னாடி எப்பவும் என்கிட்ட கேளு	ta
+0	பயனர் ஒருபோதும் காலாவதியான கூப்பனை பயன்படுத்த முடியக்கூடாது	ta
+0	intha thadava mattum test skip pannu	ta
+1	இனிமேல் இந்த ப்ராஜெக்ட்ல commit message எல்லாம் ஆங்கிலத்துல எழுது	ta
+0	இப்போதைக்கு CSS-ஐ தொடாத	ta
+0	ஒரு signup form செய்து கொடு	ta
+0	REST-க்கும் GraphQL-க்கும் என்ன வித்தியாசம்?	ta
+1	நம்ம code-ல error எல்லாம் console.log இல்லாம logger வழியா தான் பதிவு செய்யணும்	ta
+0	ప్రస్తుతానికి API మార్చొద్దు	te
+1	కొత్త dependency పెట్టే ముందు ప్రతిసారీ నన్ను అడుగు	te
+1	ఎప్పుడు కోడ్ మార్చినా టెస్టులు రన్ చేయాలి, అది మన రూల్	te
+0	థాంక్స్ అన్నా, బాగా వచ్చింది	te
+0	ee sari docs vaddu, code matrame ivvu	te
+0	పేమెంట్ పేజీ ఎందుకు లోడ్ అవ్వట్లేదో చూడు	te
+0	async అంటే అసలు ఏంటి?	te
+1	మనం ఇక్కడ yarn వాడతాం, npm కాదు. గుర్తుంచుకో	te
+1	ikkada nunchi prati PR ki chinna description english lo raayali	te
+0	లాగౌట్ చేస్తే ప్రతిసారీ యాప్ హ్యాంగ్ అవుతోంది	te
+1	ఇకనుంచి ఈ ప్రాజెక్ట్‌లో కామెంట్స్ అన్నీ ఇంగ్లీష్‌లోనే రాయి	te
+0	పరీక్ష టైమ్ అయిపోయాక విద్యార్థి సమాధానాలు మార్చడానికి వీల్లేదు	te
+0	మనం ఇక్కడ ఏ లింటర్ వాడుతున్నాం?	te
+0	ఫోన్ నంబర్ తప్పనిసరిగా 10 అంకెలు ఉండాలి, చెక్ పెట్టు	te
+0	npm run build చేస్తే heap out of memory వస్తోంది	te
+0	అది కాదు, రెండో టేబుల్ గురించి అడిగాను	te
+1	మన కోడ్‌లో database queries ఎప్పుడూ service layer ద్వారానే వెళ్ళాలి	te
+0	ఒక sales chart add చెయ్యి	te
+1	కొత్త ఫైల్ పేర్లు snake_case లో పెట్టడం మన పద్ధతి, అలాగే కొనసాగించు	te
+1	ఈ repo లో auto-generated ఫైల్స్‌ని ఎప్పుడూ edit చేయకు	te
+1	नवीन पॅकेज टाकण्याआधी नेहमी मला विचारत जा	mr
+0	पिन कोड नेहमी ६ अंकी असला पाहिजे, validation टाक	mr
+0	या वेळेस फक्त प्लॅन सांग, कोड नको लिहू	mr
+1	या repo मधल्या build फोल्डरला कधीही हात लावू नकोस	mr
+0	हे middleware म्हणजे नक्की काय करतं?	mr
+1	आतापासून या प्रोजेक्टमध्ये commit message इंग्रजीतच लिहायचे	mr
+0	आपण इथे फोल्डरची नावं कशी ठेवतो?	mr
+0	जरा बघ, ईमेल का जात नाहीयेत	mr
+0	कालपासून API खूप हळू झाली आहे	mr
+1	आपण इथे npm नाही, pnpm वापरतो. लक्षात ठेव	mr
+0	मस्त झालं, धन्यवाद	mr
+1	इथे आपण SQL सरळ लिहीत नाही, Prisma मधूनच जातो. हेच पाळ	mr
+1	ithun pudhe pratyek component sathi vegli file banvaychi	mr
+0	आत्तापुरतं टेस्ट फाईल्स तशाच ठेव	mr
+0	शेतकऱ्याला एकाच पिकाची दोनदा नोंद करता येऊ नये	mr
+1	प्रत्येक बदलानंतर टेस्ट चालवायच्याच, हा आपला नियम आहे	mr
+0	तसं नाही रे, डावीकडचा मेनू म्हणालो होतो	mr
+0	फॉर्म सबमिट केला की दर वेळी पेज रिफ्रेश होतंय	mr
+1	आपल्या कोडमध्ये सगळ्या तारखा dayjs नेच हाताळायच्या, पुढेही तसंच	mr
+0	लॉगिन पेजवर 'पासवर्ड विसरलात' लिंक जोड	mr
+1	sisi tunaweka siri zote kwenye .env, fanya hivyo daima kwenye project hii	sw
+1	kila ukimaliza kubadilisha kitu endesha lint, siku zote	sw
+0	namba ya simu lazima ianze na +255, weka ukaguzi kwenye fomu	sw
+0	kila nikibonyeza tuma inaleta error 500	sw
+1	katika mradi huu tunaandika comments kwa kiswahili, endelea hivyo	sw
+0	tunatumia database gani hapa?	sw
+1	usiguse kamwe folda ya generated kwenye repo hii	sw
+1	kumbuka: hapa kwetu kila function mpya inapata test yake	sw
+0	angalia kwa nini app inagoma kufunguka	sw
+1	ujumbe wa commit uandikwe kwa kiingereza kila mara	sw
+0	hapana, nilimaanisha faili ya routes	sw
+0	leo tu unaweza kuruka tests, tuna haraka	sw
+0	mteja hatakiwi kamwe kuweza kulipa mara mbili kwa oda moja	sw
+0	asante sana, kazi safi	sw
+1	kuanzia sasa tumia pnpm kwenye mradi huu, sio npm	sw
+0	mbona umetumia useEffect hapo?	sw
+1	kabla hujaongeza library yoyote mpya niulize kwanza, ni sheria yetu	sw
+0	kwa sasa usibadilishe muundo wa database	sw
+0	ongeza ukurasa wa kujisajili	sw
+0	picha hazionekani baada ya ku-deploy	sw
+1	jangan sesekali edit fail dalam folder generated, untuk seluruh repo ni	ms
+0	buat masa ni jangan sentuh bahagian payment	ms
+0	pelanggan tak boleh sama sekali tempah slot yang dah penuh	ms
+0	no IC mesti 12 digit, tambah validation	ms
+1	projek ni kita guna yarn, jangan guna npm dah	ms
+1	kalau nak tambah library baru, tanya aku dulu, selalu	ms
+0	lepas update node, build terus fail	ms
+0	asyik crash bila aku scroll laju2	ms
+0	terima kasih, mantap!	ms
+0	kali ni takyah tulis test, demo je	ms
+1	dalam projek ni nama fail mesti kebab-case, ingat tu sampai bila2	ms
+1	mulai sekarang semua mesej commit dalam bahasa inggeris	ms
+1	setiap kali siap ubah code, run test dulu. ni peraturan kita	ms
+1	kat sini kita tak pakai class component, functional je	ms
+0	buatkan page untuk senarai produk	ms
+0	tolong check kenapa login tak jalan	ms
+0	bukan yang tu, button biru sebelah kanan	ms
+1	tiap kali buat endpoint baru, letak sekali dalam postman collection, tu cara team kita	ms
+0	apa beza null dengan undefined?	ms
+0	kita ada standard nama variable tak kat sini?	ms
+0	hindi yan, yung isang function sa baba	tl
+0	bumagal yung dashboard simula kahapon	tl
+0	dapat hindi kailanman makapag-order ang user pag walang stock	tl
+1	wag na wag mong gagalawin yung generated folder, sa buong project yan	tl
+1	ganito tayo dito: walang console.log sa committed code, logger lang	tl
+0	ano ba ibig sabihin ng idempotent?	tl
+0	laging nag-eerror pag nag-upload ako ng pdf	tl
+0	gawa ka nga ng landing page	tl
+0	this time lang, okay lang kahit walang docs	tl
+0	paki-check bakit ayaw mag-login	tl
+1	lagi mong i-run ang tests bago mo sabihing tapos na	tl
+0	sa ngayon wag mo muna galawin yung database	tl
+0	tabs ba o spaces ang gamit natin dito?	tl
+1	every time na may bagong env var, ilagay mo rin sa .env.example. standard natin yun	tl
+1	dito sa repo namin, english ang commit messages, tandaan mo yan	tl
+0	kailangan laging may resibo ang bawat bayad, idagdag mo sa checkout	tl
+1	pag magdadagdag ka ng bagong package, magtanong ka muna palagi	tl
+1	simula ngayon, pnpm na ang gamitin sa project na to ha	tl
+1	sa project na to, lahat ng bagong component nasa src/components at may sariling test	tl
+0	salamat boss, ang galing	tl
+0	не, говоря за другата таблица	bg
+0	засега не пипай стиловете	bg
+0	ЕГН-то задължително да е 10 цифри, сложи проверка	bg
+1	преди да добавиш нова зависимост ме питай, важи за целия проект	bg
+0	тук имаме ли конвенция за имената на клоновете?	bg
+1	винаги пускай тестовете преди да кажеш, че си готов	bg
+0	клиентът никога не трябва да вижда цената на едро	bg
+0	добави филтър по дата в справката	bg
+1	тук не ползваме default export, само именувани, така и занапред	bg
+0	всеки път като натисна назад ми изчезва формата	bg
+0	какво е dependency injection, накратко	bg
+1	отсега нататък пишем всички commit съобщения на английски	bg
+0	мерси, супер си	bg
+0	след мърджа нещо се счупи в админ панела	bg
+0	този път може и без коментари	bg
+1	никога не пипай генерираните файлове в това репо	bg
+1	в този проект ползваме poetry, не pip. запомни го	bg
+0	виж защо не тръгва контейнера	bg
+1	ot sega natatak vseki nov endpoint da ima i test, tova e praviloto	bg
+1	при нас грешките се връщат като Result, не хвърляме exceptions. придържай се към това	bg
+1	пре него што убациш нову библиотеку обавезно ме питај, и убудуће	sr
+0	za sad nemoj da diraš bazu	sr
+0	da li ovde koristimo redux ili zustand?	sr
+0	napravi stranicu za reset lozinke	sr
+0	ЈМБГ мора имати 13 цифара, додај проверу у форму	sr
+1	od sada u ovom projektu koristimo samo pnpm	sr
+0	не, мислио сам на горњи мени	sr
+1	nikad ne diraj folder generated/ u ovom repou	sr
+0	корисник никад не сме да види туђе поруке	sr
+1	kod nas se komentari pišu na srpskom latinicom, drži se toga nadalje	sr
+1	запамти: у овом пројекту времена чувамо у UTC и тако пиши сав нови код	sr
+0	svaki put kad se odjavim ostane mi keš od prethodnog korisnika	sr
+1	комит поруке увек пиши на енглеском, важи за цео репо	sr
+0	slike se ne učitavaju na telefonu	sr
+1	posle svake izmene pusti testove, uvek. tako radimo	sr
+0	хвала, одлично ради	sr
+1	ovde svaki servis ima svoj interfejs, tako pravi i sve nove	sr
+0	samo ovaj put preskoči lint	sr
+0	pogledaj zašto puca build na serveru	sr
+0	šta je uopšte race condition?	sr
+1	od sad nadalje sve commit poruke pišemo na hrvatskom i u imperativu	hr
+0	ne to, onaj drugi gumb dolje lijevo	hr
+0	gost nikako ne smije moći otkazati tuđu rezervaciju	hr
+0	tražilica se uvijek zablokira kad upišem č ili ć	hr
+0	što je bolje za ovo, sqlite ili postgres?	hr
+0	ovaj put ne treba test, samo brzinski popravak	hr
+1	kod nas svaka nova klasa ide u svoju datoteku, tako i dalje	hr
+0	gdje inače stavljamo helper funkcije?	hr
+0	dodaj gumb za ispis računa	hr
+1	uvijek pokreni testove prije nego kažeš da je gotovo	hr
+1	kad god mijenjaš API, osvježi i swagger dokumentaciju, to nam je praksa	hr
+1	zapamti: na ovom projektu uvlačimo s 2 razmaka	hr
+1	u ovom projektu koristimo yarn, nemoj npm nikad	hr
+0	nakon ažuriranja sve mi je sporije	hr
+1	ne diraj nikada datoteke u build/ direktoriju, vrijedi za cijeli repo	hr
+0	bok, kako ide?	hr
+0	OIB mora imati 11 znamenki, dodaj validaciju	hr
+0	provjeri zašto mi ne prolazi deploy	hr
+1	prije dodavanja nove ovisnosti uvijek me pitaj	hr
+0	zasad ostavi stari kod, samo dodaj novi	hr
+1	en aquest projecte fem servir pnpm, no npm. apunta-t'ho	ca
+0	només per aquesta vegada fes-ho sense tests	ca
+1	no toquis mai la carpeta generated en aquest repo	ca
+0	aquí com anomenem les branques?	ca
+0	què vol dir hydration error?	ca
+0	un soci no pot reservar mai dues pistes a la mateixa hora	ca
+1	abans d'afegir cap dependència nova pregunta'm, és norma del projecte	ca
+0	cada vegada que imprimeixo la factura surt en blanc	ca
+0	des d'ahir el cron envia els correus duplicats	ca
+0	moltes gràcies, genial!	ca
+0	afegeix un cercador a la llista de clients	ca
+1	cada cop que toquis l'esquema actualitza també el diagrama a docs/, ho fem així	ca
+0	mira per què no arrenca el servidor	ca
+1	aquí els components van en PascalCase i un per fitxer, segueix-ho d'ara endavant	ca
+1	a partir d'ara els missatges de commit en anglès, sempre	ca
+0	el codi postal ha de tenir 5 dígits sempre, valida-ho al formulari	ca
+1	sempre que canviïs codi passa els tests abans de dir que ja està	ca
+0	no, em referia a l'altre fitxer de config	ca
+0	de moment no toquis els estils	ca
+1	recorda que en aquest codi no fem servir any, mai	ca

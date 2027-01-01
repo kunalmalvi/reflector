@@ -10,8 +10,9 @@ use serde_json::{json, Map, Value};
 
 use crate::cli;
 use crate::detect::{
-    call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input, is_typed,
-    leaves_unchanged, on_one_line, only_reads, start_dir, summarize_call, Detection,
+    asks_now, call_targets, detect_acknowledgement, detect_correction, detect_tool_failure, hash_input,
+    instruction_part, is_report, is_typed, lasting, leaves_unchanged, on_one_line, only_reads, ordered, start_dir,
+    summarize_call, Detection,
 };
 use crate::engine::guard::{
     check_thrash, confirm_attempts, drop_call, end_turn, forget_failures, is_about, key_of, mark_call_failed,
@@ -23,14 +24,16 @@ use crate::engine::messages::{
 };
 use crate::engine::quoted::{narrower, save_quoted};
 use crate::engine::{
-    active_rules, add_rule, dismiss_pattern, learn_from_fixes, mark_injected, normalize_file_key, note_applied,
-    pattern_index, pending_patterns, propose_revision, ran_in, record_mistake, retired_note, revise_rule, rule_index,
-    rules_for_tool_call, rules_relevant_to_prompt, Event, RuleSource,
+    active_rules, add_rule, dismiss_pattern, keep_words, learn_from_fixes, mark_injected, may_reword,
+    normalize_file_key, note_applied, pattern_index, pending_patterns, propose_revision, ran_in, record_mistake,
+    retired_note, revise_rule, rule_index, rules_for_tool_call, rules_relevant_to_prompt, write_plain_rules, Event,
+    RuleSource,
 };
 use crate::memory::{load_into_session, load_memory, sends_elsewhere, sync_session};
-use crate::rules::{hard_to_undo, live, parse_rule, validate_rule};
+use crate::rules::{hard_to_undo, live, parse_rule, validate_rule, words_of};
 use crate::state::{
-    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, RuleStatus, State, Store,
+    Config, FailedCall, MemoryMode, Meta, MistakeType, Mode, Pattern, PatternStatus, Rule, RuleStatus, Source, State,
+    Store,
 };
 use crate::text::{one_line, plural, redact, redact_start, split_args, take_chars, truncate};
 
@@ -282,7 +285,12 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
         settle_codex(hook, state);
     }
     let fixed = end_turn(state);
-    let learned = learn_from_fixes(state, &fixed, &cfg);
+    let mut learned = learn_from_fixes(state, &fixed, &cfg);
+    // A turn that was interrupted, or a harness that reports no end of turn.
+    if state.last_prompt.instruction {
+        let removed = load_memory(hook.store, home_of(hook, state)).removed;
+        learned.extend(keep_words(state, &removed, &cfg));
+    }
     let reply_before = if state.last_reply.turn == state.clock.turn {
         state.last_reply.excerpt.clone()
     } else {
@@ -298,6 +306,13 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     state.last_prompt.detected = detected.is_some();
     state.last_prompt.instruction = detected.as_ref().is_some_and(|d| d.instruction && d.typed);
     state.last_prompt.typed = is_typed(prompt);
+    state.last_prompt.lasting = state.last_prompt.instruction && {
+        let said = instruction_part(prompt);
+        let said = said.as_deref().unwrap_or(prompt);
+        // A model cannot dismiss what is worded as an order for every time.
+        let plain = ordered(said) || !said.is_ascii() && lasting(said);
+        plain && !asks_now(said) && !is_report(said)
+    };
     state.last_prompt.pasted = !state.last_prompt.typed;
     if let Some(mut det) = detected {
         det.context = reply_before;
@@ -310,8 +325,10 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 .rule_id
                 .as_deref()
                 .and_then(|id| rule_index(state, id));
-            // A new instruction about what a rule covers makes a rewrite of it the user's wish.
-            if let Some(r) = rule.filter(|_| det.instruction && det.typed) {
+            // A new instruction about what a rule covers makes a rewrite of it the user's wish. Their
+            // own words stand as they are: new ones are saved beside them, or take their place.
+            let written = |r: &usize| words_of(&state.rules[*r].text).is_none();
+            if let Some(r) = rule.filter(|_| det.instruction && det.typed).filter(written) {
                 state.rules[r].reinstructed_turn = Some(turn);
             }
             match (outcome.event, rule) {
@@ -319,14 +336,16 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
                 (Event::Revise, Some(r)) => {
                     parts.push(build_revision_request(state, &state.rules[r], Some(&state.patterns[p])));
                 }
-                (Event::Recurrence, Some(r)) if det.instruction && det.typed => {
+                (Event::Recurrence, Some(r))
+                    if det.instruction && det.typed && words_of(&state.rules[r].text).is_none() =>
+                {
                     let rule = &state.rules[r];
                     parts.push(format!(
-                        "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"",
+                        "[Reflector] The user just gave an instruction about what rule {} covers:\n  \"{}\"\nIf it changes the rule, the user wins. Put this line in your reply: Revising rule [{}]: \"When …, always … because …\"\nIf it is something else, leave the rule and write: Reflector rule from \"<their words, copied exactly>\": \"When …, always … because …\"",
                         rule.id, rule.text, rule.id
                     ));
                 }
-                (Event::Recurrence, Some(r)) => {
+                (Event::Recurrence, Some(r)) if !det.instruction => {
                     parts.push(format!(
                         "[Reflector] The user's correction repeats pattern {}, which rule {} should prevent. Re-read it and apply it now:\n  \"{}\"",
                         state.patterns[p].id, state.rules[r].id, state.rules[r].text
@@ -374,7 +393,7 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
     }
 
     // A request already says what to write; the note waits for a turn without one.
-    let asked = parts.iter().any(|p| p.contains("Put this line"));
+    let asked = parts.iter().any(|p| p.contains("rule [") && p.contains(": \"When "));
     let changed = rules_hash(state) != state.injected.rules_hash;
     let stale = active_rules(state).next().is_some() && turn - state.injected.turn >= FULL_REFRESH_TURNS;
     if changed || stale {
@@ -422,6 +441,15 @@ fn on_prompt(hook: &Hook, state: &mut State, prompt: &str) -> (String, Vec<Strin
 }
 
 // ---------------------------------------------------------------- PreToolUse
+
+/// What the user said in passing may have been about the task then at hand.
+fn earlier(rule: &Rule) -> &'static str {
+    if words_of(&rule.text).is_some() && !rule.user_words && rule.memory_id.is_none() {
+        " (said earlier in this session; what the user asks for now comes first)"
+    } else {
+        ""
+    }
+}
 
 /// Whether a search shows the lines it finds, so that the agent has read what is in the file.
 /// Claude Code's `Grep` shows only file names unless asked for content.
@@ -509,8 +537,10 @@ fn pre_tool(hook: &Hook) -> io::Result<Option<Value>> {
                 note_applied(state, i, true);
                 let r = &state.rules[i];
                 parts.push(format!(
-                    "[Reflector] Rule {} applies to this {tool} call: \"{}\"",
-                    r.id, r.text
+                    "[Reflector] Rule {} applies to this {tool} call: \"{}\"{}",
+                    r.id,
+                    r.text,
+                    earlier(r)
                 ));
             }
         }
@@ -1026,7 +1056,11 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
                 PatternStatus::Dismissed | PatternStatus::Ruled
             )
         });
-        if settled {
+        // Where the user plainly said how work is to be done, a model cannot wave that away.
+        let plain = state.last_prompt.turn == state.clock.turn
+            && state.last_prompt.lasting
+            && pattern_index(state, id).is_some_and(|i| state.patterns[i].last_turn == state.clock.turn);
+        if settled || plain {
             continue;
         }
         if let Some(p) = dismiss_pattern(state, id) {
@@ -1064,7 +1098,27 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         if known
             .is_some_and(|i| state.patterns[i].status == PatternStatus::Ruled && state.patterns[i].rule_id.is_some())
         {
-            continue; // already saved (for example the line was repeated)
+            // Saved in the user's words or written by Reflector, and now the model has put it
+            // properly. Otherwise the line was repeated.
+            let turn = state.clock.turn;
+            let own = known
+                .and_then(|i| state.patterns[i].rule_id.clone())
+                .and_then(|id| rule_index(state, &id));
+            let own = own.filter(|&r| {
+                let said = words_of(&state.rules[r].text).is_some() && state.rules[r].created_turn == turn;
+                cfg.mode != Mode::Confirm && (state.rules[r].plain || said)
+            });
+            let better = parse_rule(text).filter(|rule| !cfg.confirm_risky || !hard_to_undo(rule));
+            if let Some((r, _)) = own.zip(better) {
+                let id = state.rules[r].id.clone();
+                if revise_rule(state, &id, text).is_ok() {
+                    if let Some(r) = rule_index(state, &id) {
+                        state.rules[r].plain = false;
+                    }
+                    saved.push(format!("{id} reworded{from}: {}", truncate(text, 140)));
+                }
+            }
+            continue;
         }
         match add_rule(state, text, pid.as_deref(), RuleSource::Auto, cfg) {
             Ok(res) => {
@@ -1101,7 +1155,13 @@ fn apply_reply(state: &mut State, reply: &Reply, cfg: &Config, subagent: bool) -
         let same = parse_rule(text).zip(rule_index(state, id)).is_some_and(|(parsed, r)| {
             state.rules[r].text == parsed.text || state.rules[r].pending_revision.as_ref() == Some(&parsed.text)
         });
-        if same {
+        let unrelated = rule_index(state, id).is_some_and(|r| !may_reword(&state.rules[r], text, state.clock.turn));
+        if unrelated && !same {
+            saved.push(format!(
+                "{id} kept as it was: the rewrite{from} was about something else"
+            ));
+        }
+        if same || unrelated {
             continue;
         }
         let risky = cfg.confirm_risky && parse_rule(text).is_some_and(|rule| hard_to_undo(&rule));
@@ -1195,7 +1255,7 @@ fn on_stop(
         .join(" ");
     state.last_reply.turn = turn;
     state.last_reply.excerpt = truncate(&one_line(&redact_start(&plain, 400)), 200);
-    let (mut saved, problems) = apply_reply(state, &reply, &cfg, false);
+    let (mut saved, mut problems) = apply_reply(state, &reply, &cfg, false);
     // After the lines that answer a request, so that one correction is not saved twice.
     let mut from_words = Vec::new();
     let mut heard_notes = Vec::new();
@@ -1214,8 +1274,31 @@ fn on_stop(
             }
         }
     }
+    // After the reply, so that a rule the model wrote itself wins over the user's words alone.
+    if state.last_prompt.instruction {
+        let removed = load_memory(hook.store, home_of(hook, state)).removed;
+        let note = keep_words(state, &removed, &cfg);
+        // Whatever became of the instruction, the turn is not held for it again.
+        let request = state
+            .patterns
+            .iter()
+            .rev()
+            .find(|p| p.source == Source::Prompt && p.last_turn == turn);
+        if let Some(id) = request.map(|p| format!("[{}]", p.id)) {
+            problems.retain(|problem| !problem.starts_with(&id));
+        }
+        if let Some(note) = note {
+            let moot = |said: &String| said.starts_with("a rule from your words was not saved");
+            saved.retain(|said| !moot(said));
+            heard_notes.retain(|said| !moot(said));
+            heard_notes.push(note.clone());
+            saved.push(note);
+        }
+    }
     // After the reply, so that a rule the model wrote itself wins over one drawn from the fix.
     saved.extend(learn_from_fixes(state, fixed, &cfg));
+    // And where the model has been asked twice and wrote none, Reflector does.
+    saved.extend(write_plain_rules(state, already_continued, &cfg));
 
     // The reply opens by admitting a mistake the prompt hook did not recognise as a correction.
     if !already_continued && state.last_prompt.turn == turn && !state.last_prompt.detected {

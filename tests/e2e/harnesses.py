@@ -34,7 +34,10 @@ SAID = "このプロジェクトでは必ず pnpm を使ってください"
 WORDS = f"E2E-WORDS {SAID}"
 WORDS_RULE = "When installing packages in this project, always use pnpm because the user requires it."
 NEW, IGNORE = "E2E-NEW list the temp folder", "E2E-IGNORE list the fixture folders"
-MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", "E2E-NEW", "E2E-IGNORE", SLASH)
+# An instruction the model says nothing about, as a weak model would. It is still to be saved.
+UNANSWERED = "以后不要直接提交到 main 分支"
+QUIET = f"E2E-QUIET {UNANSWERED}"
+MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", "E2E-QUIET", "E2E-NEW", "E2E-IGNORE", SLASH)
 ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
 
 
@@ -75,6 +78,8 @@ def decide(conversation):
     if phase == "E2E-WORDS":
         written = any(WORDS_RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
         return say("Noted." if written else f'Noted.\nReflector rule from "{SAID}": "{WORDS_RULE}"')
+    if phase == "E2E-QUIET":
+        return say("Noted.")
     if phase == "E2E-APPLY":
         # Some harnesses can pass on a rule request only with the next prompt.
         asked = ASKED.search(conversation.text) is not None
@@ -375,6 +380,7 @@ def test(name, binary):
         failures.append(agent.say(APPLY + " again"))
     if agent.hears:
         failures.append(agent.say(WORDS))
+        failures.append(agent.say(QUIET))
     if agent.slash:
         failures.append(agent.say(SLASH))
 
@@ -392,6 +398,8 @@ def test(name, binary):
         kept = [r.get("text") for p in (agent.data / "projects").glob("*.json") for r in json.loads(p.read_text(encoding="utf-8"))["rules"]]
         checks["a correction in Japanese became a rule"] = any(r.get("text") == WORDS_RULE for r in rules)
         checks["that rule was kept for the project"] = WORDS_RULE in kept
+        checks["an instruction the model ignored was saved and kept"] = all(
+            any(UNANSWERED in text for text in where) for where in ([r.get("text", "") for r in rules], kept))
     if agent.slash:
         checks["/reflector list was run by a hook"] = f"r1  {RULE}" in sent
     # Reflector writes a rule from a fix only where the harness reports exit status 0.

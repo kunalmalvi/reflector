@@ -5,6 +5,7 @@ use std::hash::Hash;
 
 use super::guard::last_fix;
 use super::{active_rules, latest_mistake, mistake};
+use crate::rules::words_of;
 use crate::rules::{complete_rule, live, parse_rule, validate_rule};
 use crate::state::{Config, Fix, Mode, Pattern, PatternStatus, Rule, Source, State};
 use crate::text::{strip_quotes, truncate, unique};
@@ -364,6 +365,32 @@ fn occurrences(state: &State, pattern: &Pattern) -> String {
 pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> String {
     let confirm = cfg.mode == Mode::Confirm;
     let verb = if confirm { "Proposing rule" } else { "Adding rule" };
+    let place = if crate::harness::get(&state.platform).whole_turn {
+        "your reply"
+    } else {
+        "the final message of your turn"
+    };
+    // The user has just said how it is to be done: there is nothing to work out, only to write down.
+    if pattern.instructed && pattern.count < 2 && pattern.source == Source::Prompt {
+        let existing: Vec<String> = active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)).collect();
+        let existing = match existing.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\nExisting rules (do not contradict or duplicate):\n{}",
+                existing.join("\n")
+            ),
+        };
+        let id = &pattern.id;
+        // Where the words leave no doubt there is nothing to dismiss.
+        let sure = state.last_prompt.lasting;
+        let unless = match sure {
+            true => String::new(),
+            false => format!(" If it is only about the current task, write \"Reflector: dismiss {id}\" instead."),
+        };
+        return format!(
+            "[Reflector] The user said how this is to be done (pattern {id}). Follow it. In {place}, on its own line:\n  {verb} [{id}]: \"When <situation>, always|never <action> because <reason>.\"\nWrite it in English.{unless}{existing}"
+        );
+    }
     let heading = if pattern.count < 2 {
         format!(
             "[Reflector] Remember this: pattern {} ({}/{}). The user said how it is to be done.",
@@ -400,11 +427,6 @@ pub fn build_rule_request(state: &State, pattern: &Pattern, cfg: &Config) -> Str
         lines.push("Existing rules (do not contradict or duplicate):".to_owned());
         lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
     }
-    let place = if crate::harness::get(&state.platform).whole_turn {
-        "your reply"
-    } else {
-        "the final message of your turn"
-    };
     lines.push(format!(
         "Put this line in {place}, on its own line, so Reflector can save it when the turn ends:"
     ));
@@ -465,6 +487,12 @@ pub fn rules_block(state: &State, heading: &str) -> String {
         "[Reflector] {heading}. They were learned from earlier mistakes; follow them:"
     )];
     lines.extend(active_rules(state).map(|r| format!("  {}. {}", r.id, r.text)));
+    if active_rules(state).any(|r| words_of(&r.text).is_some()) {
+        lines.push(
+            "What the user asks for now comes before any of these, and of two that disagree, their later words win."
+                .to_owned(),
+        );
+    }
     lines.join("\n")
 }
 

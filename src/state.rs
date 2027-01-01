@@ -264,6 +264,8 @@ record!(
         after_paste: bool,
         // Written from words quoted out of the user's message.
         from_quote: bool,
+        // Written by Reflector from the kind of failure alone, because the model wrote none.
+        plain: bool,
     }
 );
 
@@ -337,6 +339,8 @@ record!(
     typed: bool,
     // Too long or too wrapped for that.
     pasted: bool,
+    // Its words are plainly about later tasks too.
+    lasting: bool,
 }
 );
 
