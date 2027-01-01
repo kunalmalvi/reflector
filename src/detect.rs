@@ -1459,11 +1459,14 @@ pub fn asks_now(prompt: &str) -> bool {
         })
 }
 
-/// "I need a script that …" and "add a retry to the client" ask for a thing to be made; "I want a
-/// summary with every change" sets terms.
+/// "I need a script that …", "add a retry to the client" and "run `npm test` until it passes" ask
+/// for something now; "I want a summary with every change" and "run the linter before committing" set
+/// terms.
 fn asks_for_a_thing(head: &str) -> bool {
-    re!(r"^(?:(?:hey|hi|hello|ok|okay|so|now|please)[!,. ]+)*(?:(?:i (?:need|want|would like)|i'd like|(?:(?:can|could) you )?(?:make|write|build|create)) (?:a|an)|(?:(?:can|could) you )?(?:add|implement) (?:a|an|another)) ")
+    (re!(r"^(?:(?:hey|hi|hello|ok|okay|so|now|please)[!,. ]+)*(?:(?:i (?:need|want|would like)|i'd like|(?:(?:can|could) you )?(?:make|write|build|create)) (?:a|an)|(?:(?:can|could) you )?(?:add|implement) (?:a|an|another)|(?:(?:can|could) you )?(?:run|execute|rerun|re-run|retry)) ")
         .is_match(head)
+        || re!(r"(?-u:\b)until (?:it|they|that|the [a-z]+) (?:works?|pass(?:es)?|succeeds?|is green|are green)(?-u:\b)")
+            .is_match(head))
         && !re!(r"(?-u:\b)(?:every|each|always|never|from now on|whenever|when|before|after)(?-u:\b)").is_match(head)
 }
 

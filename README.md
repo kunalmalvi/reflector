@@ -38,7 +38,7 @@
     <td align="center" width="25%"><h2>24</h2><sub>AI coding tools, 19 run for<br/>real with a <a href="#-what-was-tested-and-how">scripted model</a></sub></td>
     <td align="center" width="25%"><h2>1–20&nbsp;ms</h2><sub>added per step<br/>in a typical session</sub></td>
     <td align="center" width="25%"><h2>0</h2><sub>network calls while it runs,<br/>no API keys or accounts</sub></td>
-    <td align="center" width="25%"><h2>1</h2><sub>program of 3.3–4.4 MiB,<br/>nothing to compile</sub></td>
+    <td align="center" width="25%"><h2>1</h2><sub>program of 3.7–4.8 MiB,<br/>nothing to compile</sub></td>
   </tr>
 </table>
 
@@ -436,16 +436,16 @@ A rule the model wrote because something kept failing stays in its session, sinc
 
 ## ⚡ Performance
 
-Medians of 100 runs, version 1.7.0, Linux x86_64, Intel Xeon Platinum 8488C with 8 logical processors and 31 GiB of memory, including starting the program:
+Medians of 100 runs, version 1.8.0, Linux x86_64, Intel Xeon Platinum 8488C with 8 logical processors and 31 GiB of memory, including starting the program:
 
 | Step | The program | Through the plugin's launcher |
 |---|---|---|
 | Session start | 1 ms | 4 ms |
 | Your message | 3 ms | 6 ms |
-| Your message, when it is a correction | 17 ms | 20 ms |
+| Your message, when it is a correction | 15 ms | 18 ms |
 | Before a tool call | 5 ms | 8 ms |
 | After a tool call | 3 ms | 6 ms |
-| After a failure | 9 ms | 12 ms |
+| After a failure | 8 ms | 11 ms |
 | End of a turn | 6 ms | 9 ms |
 
 Claude Code and Codex start `dist/reflector`, which on Linux and macOS is a shell script that picks the binary: the last column. `reflector install` points other tools at the program itself.

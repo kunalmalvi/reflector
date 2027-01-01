@@ -126,6 +126,8 @@ fn nothing_is_saved_from_questions_tasks_or_limits_for_one_task() {
         "every time you save, prettier reformats the whole file",
         "このプロジェクトはビルドが失敗します",
         "add a retry with exponential backoff to the HTTP client",
+        "Please run `npm run test:unit` and retry until it works.",
+        "Run these one at a time: cp /missing-1 copy, then cp /missing-2 copy, then cp /missing-3 copy",
     ] {
         assert_eq!(says(&s, message), "", "{message}");
     }
