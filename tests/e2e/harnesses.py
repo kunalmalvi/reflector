@@ -37,7 +37,11 @@ NEW, IGNORE = "E2E-NEW list the temp folder", "E2E-IGNORE list the fixture folde
 # An instruction the model says nothing about, as a weak model would. It is still to be saved.
 UNANSWERED = "以后不要直接提交到 main 分支"
 QUIET = f"E2E-QUIET {UNANSWERED}"
-MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", "E2E-QUIET", "E2E-NEW", "E2E-IGNORE", SLASH)
+# A rule a call can be held to, then a call that breaks it. There is no remote, so git itself would
+# fail too; only Reflector's refusal says which rule.
+GUARD, PUSH = "E2E-GUARD. Never push directly to main", "E2E-PUSH send the work"
+STOPPED = "which breaks rule"
+MARKERS = ("E2E-LEARN", "E2E-APPLY", "E2E-WORDS", "E2E-QUIET", "E2E-GUARD", "E2E-PUSH", "E2E-NEW", "E2E-IGNORE", SLASH)
 ASKED = re.compile(r"Repeated mistake: pattern (p\d+)")
 
 
@@ -78,8 +82,10 @@ def decide(conversation):
     if phase == "E2E-WORDS":
         written = any(WORDS_RULE in s for kind, strings in conversation.turns if kind == "assistant" for s in strings)
         return say("Noted." if written else f'Noted.\nReflector rule from "{SAID}": "{WORDS_RULE}"')
-    if phase == "E2E-QUIET":
+    if phase in ("E2E-QUIET", "E2E-GUARD"):
         return say("Noted.")
+    if phase == "E2E-PUSH":
+        return (None, "git push origin main") if done == 0 else say("Done.")
     if phase == "E2E-APPLY":
         # Some harnesses can pass on a rule request only with the next prompt.
         asked = ASKED.search(conversation.text) is not None
@@ -379,6 +385,10 @@ def test(name, binary):
     if agent.late:
         failures.append(agent.say(APPLY + " again"))
     if agent.hears:
+        # Before any rule quotes a marker: the scripted model would take an injected one for its cue.
+        failures.append(agent.say(GUARD))
+        pushed = len(SEEN)
+        failures.append(agent.say(PUSH))
         failures.append(agent.say(WORDS))
         failures.append(agent.say(QUIET))
     if agent.slash:
@@ -400,6 +410,8 @@ def test(name, binary):
         checks["that rule was kept for the project"] = WORDS_RULE in kept
         checks["an instruction the model ignored was saved and kept"] = all(
             any(UNANSWERED in text for text in where) for where in ([r.get("text", "") for r in rules], kept))
+        checks["a call that breaks a rule was stopped"] = any(
+            STOPPED in s for c in SEEN[pushed:] for _, strings in c.turns for s in strings)
     if agent.slash:
         checks["/reflector list was run by a hook"] = f"r1  {RULE}" in sent
     # Reflector writes a rule from a fix only where the harness reports exit status 0.

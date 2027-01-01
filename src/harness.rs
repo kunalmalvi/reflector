@@ -1404,6 +1404,20 @@ fn event_name(hook: &str) -> &str {
     }
 }
 
+/// The reason a call is refused, for a harness that takes a refusal from the exit status and not
+/// from the answer: Kiro blocks a call when its hook fails, and shows the agent what it wrote to
+/// standard error.
+pub fn refusal(platform: &str, hook: &str, out: &str) -> Option<String> {
+    if platform != "kiro" || hook != "pre-tool" {
+        return None;
+    }
+    let out: Value = serde_json::from_str(out).ok()?;
+    let specific = out.get("hookSpecificOutput")?;
+    (specific.get("permissionDecision")?.as_str()? == "deny")
+        .then(|| specific.get("permissionDecisionReason")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
 /// The answer in the harness's own shape, ready to print.
 fn outgoing(harness: Harness, hook: &str, out: Option<Value>) -> Option<String> {
     let out = out?;

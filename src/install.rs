@@ -340,10 +340,16 @@ fn any_shell(places: &Places, binary: &Path, args: &str) -> io::Result<String> {
 }
 
 /// Kiro blocks a call or a prompt when its hook exits with anything but 0, as a missing program
-/// would. This command always succeeds.
+/// would. This command always succeeds, except that before a tool call the status Reflector gives to
+/// refuse one (2) gets through. Not on Windows, where that has not been tried.
 fn never_failing(places: &Places, binary: &Path, args: &str) -> io::Result<String> {
     if !places.windows {
-        return Ok(format!("{} || true", command(places, Shell::Posix, binary, args)?));
+        let keeps = if args.starts_with("hook pre-tool ") {
+            "[ $? -ne 2 ] || exit 2"
+        } else {
+            "true"
+        };
+        return Ok(format!("{} || {keeps}", command(places, Shell::Posix, binary, args)?));
     }
     // Which shell runs it on Windows is not documented: this starts in cmd and in PowerShell.
     let path = plain_path(binary)?.replace('/', "\\");

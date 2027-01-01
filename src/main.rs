@@ -111,7 +111,8 @@ fn event_of(raw: &str) -> Option<&'static str> {
     })
 }
 
-/// Hooks always exit 0: a Reflector bug must never block the agent.
+/// A hook exits 0 whatever goes wrong, so that a Reflector bug never blocks the agent. The one
+/// exception is a call refused on purpose on a harness that only listens to the exit status.
 fn hook(name: &str, args: &[String], raw: Option<String>) {
     let flag = args
         .iter()
@@ -141,6 +142,10 @@ fn hook(name: &str, args: &[String], raw: Option<String>) {
     }
     // Some hooks must be answered even when there was nothing to read, or something went wrong.
     let out = outcome.ok().and_then(Result::ok).flatten();
+    if let Some(reason) = out.as_deref().and_then(|out| harness::refusal(&answerer, name, out)) {
+        eprintln!("{reason}");
+        std::process::exit(2);
+    }
     if let Some(out) = out.or_else(|| harness::silence(&answerer, name).map(str::to_owned)) {
         let _ = writeln!(std::io::stdout(), "{out}");
     }
