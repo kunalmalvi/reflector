@@ -478,6 +478,8 @@ fn plain_wordings_are_kept_for_the_project_without_a_model() {
     for message in [
         "use tabs for indentation",
         "indent with tabs",
+        "don't commit without asking me",
+        "don't use console.log, use the logger",
         "use thiserror for error types in this crate",
         "never log the user's email address",
         "whenever you add a feature, add a test for it",

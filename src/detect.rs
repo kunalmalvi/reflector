@@ -1369,6 +1369,9 @@ static LASTING: LazyLock<Re> = LazyLock::new(|| {
         r"|convention|as a rule|house rule|our (?:rule|standard|style|policy)|our [a-z]+ (?:follow|use)s?",
         r"|(?:every time|whenever) (?:you|we)",
         r"|(?:we|you) no longer|(?:we|you) (?:don't|do not) [^.?!]{0,60}(?:anymore|any more)",
+        r"|we follow|prefer [a-z0-9_-]+(?: [a-z0-9_-]+)? over |for all (?:tests|files|code|commits|components)",
+        r"|keep (?:[a-z]+ )?(?:functions|files|methods|classes|lines) (?:under|below|shorter than)",
+        r"|(?:use|name) (?:snake_case|camelcase|pascalcase|kebab-case) for|our [a-z]+ (?:names|messages) ",
         r"|when you (?:create|add|write) (?:a|an)|(?:after|before) (?:every|each) (?:change|edit|commit|push|merge)",
         r"|before (?:committing|pushing|merging)(?: anything)?,? (?:always|run|check|make|format|lint|ask|show|update|test)",
         r"|siempre|nunca|jamás|usamos|sempre|nunca|toujours|jamais|nous (?:n')?utilis\w+|on (?:n')?utilise",
@@ -1391,6 +1394,8 @@ static PLAINLY: LazyLock<Re> = LazyLock::new(|| {
         r"|use [a-z0-9_:.-]+ for (?:[a-z0-9_-]+ ){1,3}(?:in|across) (?:this|our) (?:crate|repo|repository|project|codebase|package|monorepo|service))(?: please)?[.!]*$",
         r"|never (?:log|print|commit|hardcode|hard-code|expose|store|leak) (?:[a-z0-9_'-]+ ){0,4}(?:password|token|secret|credential|api key|private key|email address|card number|personal data|pii)s?(?-u:\b)",
         r"|(?:do not|don't) (?:add (?:any )?(?:code )?comments(?: to (?:the |my )?code)?|skip (?:the |any )?tests?)[.!]*$",
+        r"|(?:do not|don't) (?:commit|push|merge|deploy|install|delete)(?: [a-z0-9_]+)? without asking(?: me)?(?: first)?[.!]*$",
+        r"|(?:do not|don't) use [a-z0-9_.()-]+,? use (?:the |a )?[a-z0-9_.()-]+(?: instead)?[.!]*$",
         r"|(?:set|make|keep) (?:the )?(?:max(?:imum)? )?line length (?:to |at )?[0-9]+(?: characters| chars)? in (?:this|our) (?:project|repo|codebase)[.!]*$",
         r"|we(?:'ve| have)? (?:now )?(?:moved|switched|migrated) (?:from [a-z0-9_-]+(?:\.[a-z0-9_-]+)* )?(?:over )?to [a-z0-9_-]+(?:\.[a-z0-9_-]+)*[.!]*$",
         r"|(?:let's|forget what i said about [a-z0-9_ ]{1,30},?) (?:use |we use )?(?:tabs|spaces|pnpm|npm|yarn|bun|pip|uv|poetry|jest|vitest|single quotes|double quotes)(?: instead)?[.!]*$)",
@@ -1435,6 +1440,9 @@ pub fn for_good(prompt: &str) -> bool {
 /// leftover files". Read in English.
 pub fn asks_now(prompt: &str) -> bool {
     let lower = take_chars(&prompt.to_lowercase(), 700).replace(['’', '‘'], "'");
+    if PLAINLY.is_match(&lower) {
+        return false;
+    }
     let task = re!(
         r"^(?:(?:please|now|also|then|can you|could you|go ahead and)\s+)*(?:remove|delete|rename|add|fix|create|implement|update|change|move|refactor|write|make|run|build|install|switch|replace|convert|check|show|generate|clean|use)\s+(?:(?:the|this|that|these|those|it|them|a|an|my)(?-u:\b)|[a-z0-9_./-]+\s+(?:in|to|from) (?:this|the)(?-u:\b))"
     );
