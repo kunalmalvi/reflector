@@ -1,6 +1,6 @@
 {
   "name": "reflector",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Self-learning guardrails for AI coding agents. Reflector turns a proven fix, a standing instruction or a repeated mistake into a validated rule, and reminds the agent before it happens again. Runs locally, no API key.",
   "author": {
     "name": "Kunal Malvi",
