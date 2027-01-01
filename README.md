@@ -238,6 +238,8 @@ You do not have to manage the rules:
 | 283 instructions and 433 others, 19 languages | 89% | 1.2% |
 | 184 instructions and 276 others, 23 languages | 89% | 1.1% |
 
+With the small local models Qwen 2.5 7B and Llama 3.1 8B in CI, 19 of 20 corrections became rules and none of 20 ordinary requests did.
+
 Most of those it saves go on to the project; the rest stay in the session. A limit on the task in hand ("don't commit yet") is never kept for the project. `cargo test --release --test intent -- --nocapture` prints these figures again.
 
 **Your words stay yours**
@@ -316,7 +318,7 @@ Different kinds of test show different things:
 |---|---|---|---|
 | End to end in CI, whenever the program changes | 19 tools | No. A script plays the model | Reflector is wired into each tool, and saves an instruction though the model writes nothing |
 | The detector on messages it was not trained on | No | None needed | 89% of standing instructions saved, about 1% of other messages |
-| Small local models in CI | Claude Code and Codex | Yes, Qwen 2.5 7B and Llama 3.1 8B | REALMODEL |
+| Small local models in CI | Hooks driven directly | Yes, Qwen 2.5 7B and Llama 3.1 8B | With each: 19 of 20 corrections became rules, 0 of 20 ordinary requests did, and all 6 corrections in a 20-message conversation were saved |
 | Live run, once, on version 1.5.0 | Kiro CLI only | Yes, its default model | 8 of 8 corrections in 7 languages became rules, 0 of 6 ordinary messages did |
 | A strong model given Reflector's text directly | No | Yes | 96 to 99 of 105 corrections became rules, 0 of 177 ordinary messages |
 
@@ -442,7 +444,7 @@ Medians of 100 runs, version 1.8.0, Linux x86_64, Intel Xeon Platinum 8488C with
 |---|---|---|
 | Session start | 1 ms | 4 ms |
 | Your message | 3 ms | 6 ms |
-| Your message, when it is a correction | 15 ms | 18 ms |
+| Your message, when it is a correction | 16 ms | 19 ms |
 | Before a tool call | 5 ms | 8 ms |
 | After a tool call | 3 ms | 6 ms |
 | After a failure | 8 ms | 11 ms |

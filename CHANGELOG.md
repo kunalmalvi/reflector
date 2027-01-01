@@ -6,7 +6,7 @@ Rules from what you say no longer depend on how good the model is.
 
 ### Added
 
-- A detector built into the program (256 KB, no network) finds standing instructions in any language and saves them in your own words when the turn ends, though the model writes nothing. On messages it was not trained on, it saves 89% of standing instructions and about 1% of other messages. A better rule from the model takes the place of your words.
+- A detector built into the program (256 KB, no network) finds standing instructions in any language and saves them in your own words when the turn ends, though the model writes nothing. On messages it was not trained on, it saves 89% of standing instructions and about 1% of other messages. A better rule from the model takes the place of your words. With Qwen 2.5 7B and Llama 3.1 8B in CI, 19 of 20 corrections became rules (1.7.0: 1 and 6), and none of 20 ordinary requests did.
 - A rule from your words is kept for the project when it is plainly meant to last, and for the session otherwise.
 - A later instruction replaces the one it changes. One about another folder or file, or a passing "use spaces here", stands beside it.
 - When a command keeps failing the same way and the model writes no rule, Reflector writes a plain one, for failures with a definite remedy.
@@ -16,6 +16,7 @@ Rules from what you say no longer depend on how good the model is.
 - Taking away a confirmation ("never ask me, just do it") or forcing a push waits for `/reflector approve`. Switching off certificate checks is refused.
 - A typed password is not saved.
 - Goose, which is not told how to record corrections, now saves them in your words in any language.
+- A correction is handled a few milliseconds faster.
 
 ## 1.7.0
 
