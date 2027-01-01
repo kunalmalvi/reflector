@@ -11,7 +11,7 @@ use crate::json::Field;
 use crate::memory::{forget_rule, project_root, remember_rule, try_load_memory, Remember, Remembered};
 use crate::packs::{self, detect_repo_stack, RULE_PACKS};
 use crate::selftest::selftest;
-use crate::state::{unreadable_settings, MemoryMode, MistakeType, Mode, Preflight, Store};
+use crate::state::{unreadable_settings, Enforce, MemoryMode, MistakeType, Mode, Preflight, Store};
 use crate::sync::{audit_workspace, extract_rules, resolve_target_file, verify_workspace};
 use crate::text::{plural, redact};
 use crate::VERSION;
@@ -69,6 +69,16 @@ pub(super) fn run(cmd: &Command) -> io::Result<Option<Output>> {
                     Output::ok(format!("Preflight set to {mode} (global)."))
                 }
                 None => Output::usage("Usage: preflight <warn|block|off>"),
+            },
+        },
+        "enforce" => match cmd.arg(0) {
+            "" => Output::ok(format!("Enforce: {}", store.load_config().enforce)),
+            value => match Enforce::parse(value) {
+                Some(mode) => {
+                    store.save_config(vec![("enforce", mode.encode())])?;
+                    Output::ok(format!("Enforce set to {mode} (global)."))
+                }
+                None => Output::usage("Usage: enforce <block|warn|off>"),
             },
         },
         "smart" => match cmd.arg(0) {

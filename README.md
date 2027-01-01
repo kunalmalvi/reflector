@@ -56,6 +56,7 @@ Coding agents repeat themselves. One runs the tests from the wrong directory, wo
 | It is about to repeat a call that just failed | The same error again | A warning first, where the tool allows it |
 | You give the correction in your own language | It may be forgotten like any other | Reflector saves your own words |
 | Your model is small, or ignores instructions | Nothing is kept | Reflector still saves what you said, without asking the model |
+| The agent is about to break a rule you gave | It goes ahead | Reflector stops the call and tells it why |
 | You wonder whether a rule helped | No way to tell | `/reflector report` shows it |
 
 Every rule has one shape, so you can read it and check it:
@@ -64,7 +65,7 @@ Every rule has one shape, so you can read it and check it:
 When <situation>, always|never <action> because <reason>.
 ```
 
-Reflector runs inside your AI coding tool (the *harness*) through hooks. It is not a separate app and needs no API key. A small detector built into the program (256 KB, no network) spots standing instructions in your messages. When better wording helps, the harness's own model writes it.
+Reflector runs inside your AI coding tool (the *harness*) through hooks. It is not a separate app and needs no API key. A small detector built into the program (512 KB, no network) spots standing instructions in your messages. When better wording helps, the harness's own model writes it.
 
 ## ✨ What it does
 
@@ -235,12 +236,12 @@ You do not have to manage the rules:
 
 | Messages | Standing instructions saved | Other messages saved |
 |---|---|---|
-| 283 instructions and 433 others, 19 languages | 89% | 1.2% |
-| 184 instructions and 276 others, 23 languages | 89% | 1.1% |
+| 283 instructions and 433 others, 19 languages | 91% | 0.7% |
+| 184 instructions and 276 others, 23 languages | 89% | 1.8% |
 
 With the small local models Qwen 2.5 7B and Llama 3.1 8B in CI, 19 of 20 corrections became rules and none of 20 ordinary requests did.
 
-Most of those it saves go on to the project; the rest stay in the session. A limit on the task in hand ("don't commit yet") is never kept for the project. `cargo test --release --test intent -- --nocapture` prints these figures again.
+About three in four instructions go on to the project; the rest stay in the session. A limit on the task in hand ("don't commit yet") is never kept for the project. `cargo test --release --test intent -- --nocapture` prints these figures again.
 
 **Your words stay yours**
 
@@ -254,6 +255,32 @@ Most of those it saves go on to the project; the rest stay in the session. A lim
 If a rule names a program or option that your message did not, the notice says so. You say "don't use npm here", the model writes "always use pnpm", and you are told to check `pnpm`.
 
 The model is told how to record your corrections once, and again every 20 messages (about 140 tokens). `mode confirm` makes each rule wait for your approval; `smart off` turns all of this off.
+
+### 🚧 Stops what breaks your rules
+
+A reminder is easy for a model to pass over. Before a tool call runs, Reflector reads what it would do and holds it against your rules:
+
+```text
+You:   never push directly to main
+       … later …
+Agent: git push origin main
+[Reflector] Stopped: it pushes to `main`, which breaks rule r1: "… never push directly to main …"
+       Do it another way that follows the rule. If the user wants exactly this, ask them; the same call will then go through.
+```
+
+| Your rule | Stopped | Let through |
+|---|---|---|
+| "we use pnpm here" | `npm install lodash` | `pnpm add lodash`, `grep -rn npm .` |
+| "never push directly to main" | `git push` while on `main` | `git push origin fix/login` |
+| "never commit .env files" | `git add .env` | `git add .env.example` |
+| "never edit files in src/gen" | an edit to `src/gen/api.ts` | reading it |
+| "don't use console.log, use the logger" | an edit that adds `console.log` | one that removes it |
+| "use vitest, not jest" | `npx jest` | `npx vitest run` |
+
+- **Once only.** The same call made again goes through with a warning, so a wrong stop costs one step.
+- **Only what it fully understands.** A call is stopped when the rule is plainly worded, such as those above: programs and tools, git pushes, commits and history, files and folders, code added, packages installed. A rule with a scope, an exception or a condition ("never push unless the tests pass", "use npm in the docs folder") and one like "keep functions small" stay reminders. Stops read English.
+- **How often it is right:** on 200 pairs of a rule and a call that it had not seen, it stopped none of the 100 calls that kept the rule, and 51 of the 100 that broke it. It is built to miss before it gets in your way.
+- `/reflector enforce warn` only warns; `off` turns it off.
 
 ### 🧠 Teach one agent, and the others know it
 
@@ -317,7 +344,8 @@ Different kinds of test show different things:
 | Test | Real tool | Real AI model | What it shows |
 |---|---|---|---|
 | End to end in CI, whenever the program changes | 19 tools | No. A script plays the model | Reflector is wired into each tool, and saves an instruction though the model writes nothing |
-| The detector on messages it was not trained on | No | None needed | 89% of standing instructions saved, about 1% of other messages |
+| The detector on messages it was not trained on | No | None needed | About 90% of standing instructions saved, about 1% of other messages |
+| The guard on rule and call pairs it had not seen | No | None needed | 51 of 100 rule-breaking calls stopped, 0 of 100 others |
 | Small local models in CI | Hooks driven directly | Yes, Qwen 2.5 7B and Llama 3.1 8B | With each: 19 of 20 corrections became rules, 0 of 20 ordinary requests did, and all 6 corrections in a 20-message conversation were saved |
 | Live run, once, on version 1.5.0 | Kiro CLI only | Yes, its default model | 8 of 8 corrections in 7 languages became rules, 0 of 6 ordinary messages did |
 | A strong model given Reflector's text directly | No | Yes | 96 to 99 of 105 corrections became rules, 0 of 177 ordinary messages |
@@ -397,6 +425,7 @@ Type `/reflector <command>` in your harness, or `$reflector <command>` in Codex.
 | `threshold <N>` | Occurrences needed when the evidence is ordinary (2–20) |
 | `smart on\|off` | Learn sooner from strong evidence, or always use the threshold |
 | `confirm-risky on\|off` | Ask you before a risky rule the model wrote applies (on by default) |
+| `enforce block\|warn\|off` | Stop a call that breaks a rule once (default), only warn, or neither |
 | `preflight warn\|block\|off` | What to do before re-running a failed call |
 | `export [--proven]` · `sync-md` | Copy rules into `CLAUDE.md` or `AGENTS.md` |
 | `import <file>` · `verify` | Load rules from a file · check rules, for CI |
@@ -474,8 +503,8 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## 📏 Know the limits
 
-- **A rule is a reminder, not a lock.** The agent can still ignore it. The report tells you when it did, and `preflight block` can refuse an identical failing call.
-- **Your words are judged by a small detector, and it can be wrong.** In our tests it saved about 9 of 10 standing instructions and 1 in 100 other messages. Where your tool shows notices you are told of each save, and `/reflector list` and `/reflector remove` are always there.
+- **Only plainly worded rules are enforced.** Reflector stops a call when it understands the whole rule and can read the breach from the call. Other rules are reminders, which the agent can still ignore. A script the agent writes and then runs is not looked into.
+- **Your words are judged by a small detector, and it can be wrong.** In our tests it saved about 9 of 10 standing instructions and about 1 in 100 other messages. Where your tool shows notices you are told of each save, and `/reflector list` and `/reflector remove` are always there.
 - **A long message saves nothing by itself.** Over 300 characters or 3 lines, you get the command to save the rule.
 - **A short paste without quotation marks looks like your own typing.**
 - **Changes you make yourself are not seen.**
@@ -499,6 +528,7 @@ Defaults live in `config.json` in the state folder:
   "thresholds": {},
   "reminders": true,
   "preflight": "warn",
+  "enforce": "block",
   "stale_edit_guard": true,
   "thrash_threshold": 3,
   "max_rules": 12,

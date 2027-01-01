@@ -57,6 +57,14 @@ str_enum!(
 );
 
 str_enum!(
+    pub enum Enforce {
+        Block = "block",
+        Warn = "warn",
+        Off = "off",
+    }
+);
+
+str_enum!(
     pub enum MemoryMode {
         Off = "off",
         // Keep for the project only what a failing tool's output could not have written.
@@ -428,6 +436,8 @@ record!(
     attempts: Vec<Attempt>,
     last_reply: LastReply,
     preflight_warned: Option<String>,
+        // Calls already stopped for breaking a rule, as "rule:call": the same call again goes through.
+        stopped: Vec<String>,
     // Text waiting for an event at which the harness can show it to the model.
     deferred: Vec<String>,
     // Text already given to the model by refusing a call.
@@ -525,6 +535,8 @@ pub struct Config {
     /// Inject a matching rule right before a tool call it applies to.
     pub reminders: bool,
     pub preflight: Preflight,
+    /// What happens to a tool call that breaks a rule: stopped once, warned about, or nothing.
+    pub enforce: Enforce,
     pub stale_edit_guard: bool,
     /// Consecutive tool failures before asking for a strategy change (0 = off).
     pub thrash_threshold: i64,
@@ -547,6 +559,7 @@ impl Default for Config {
             thresholds: BTreeMap::new(),
             reminders: true,
             preflight: Preflight::Warn,
+            enforce: Enforce::Block,
             stale_edit_guard: true,
             thrash_threshold: 3,
             max_rules: 12,
@@ -578,7 +591,7 @@ impl Config {
             thrash_threshold
         );
         read!(max_rules, ttl_hours, memory, memory_max, memory_ttl_days, smart);
-        read!(confirm_risky);
+        read!(confirm_risky, enforce);
         if let Some(track) = stored.get("track").and_then(BTreeMap::<String, bool>::decode) {
             cfg.track.extend(track);
         }
@@ -600,7 +613,7 @@ impl Config {
             max_rules,
             ttl_hours, memory, memory_max, memory_ttl_days, smart
         );
-        write!(confirm_risky);
+        write!(confirm_risky, enforce);
         Value::Object(map)
     }
 

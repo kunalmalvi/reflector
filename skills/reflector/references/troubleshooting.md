@@ -30,6 +30,8 @@ Start with `/reflector doctor`. It shows the version and binary in use, and chec
 | A rule shows as proposed although mode is `auto` | It asks for something hard to undo, or seems to say the opposite of your words | `/reflector approve rN` if it is right, `/reflector reject rN` if not. `/reflector confirm-risky off` stops the check. |
 | Proposed rules or revisions pile up | Confirm mode | `/reflector approve all`, or `/reflector mode auto` |
 | "No Reflector session found for this directory" | The command changes a session and was run outside the project | Run it from the project directory, or pass `--session <id>`. |
+| A call was stopped that should not have been | The rule was read too widely | Make the same call again, which goes through. `/reflector enforce warn` only warns; `/reflector remove rN` drops the rule. |
+| A call that breaks a rule was not stopped | The rule is not plainly worded (it has a scope, an exception or a condition), is about something a call does not show, or the call hides it in a script | It stays a reminder. Word it plainly: "never push to main", "use pnpm, not npm", "never edit files in dist/". |
 | A rule keeps being violated | The rule targets the symptom, not the cause | After 2 recurrences the agent is asked to revise it. You can also run `/reflector revise rN "..."`. |
 | Too many rules | More than `max_rules` (12) | The least-applied rule that Reflector wrote by itself is retired. Rules you typed or said stay, even above the limit. Remove them with `/reflector remove rN`. |
 

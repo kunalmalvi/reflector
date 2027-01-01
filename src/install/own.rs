@@ -111,7 +111,10 @@ pub fn hook_event<'a>(command: &'a str, platform: &str) -> Option<&'a str> {
     {
         line = inner;
     }
-    let line = line.strip_suffix("|| true").unwrap_or(line);
+    let line = ["|| true", "|| [ $? -ne 2 ] || exit 2"]
+        .iter()
+        .find_map(|end| line.strip_suffix(end))
+        .unwrap_or(line);
     let (program, args) = program_and_args(line)?;
     match args.split_whitespace().collect::<Vec<_>>()[..] {
         ["hook", event, "--platform", name] if name == platform && is_program(program) => Some(event),

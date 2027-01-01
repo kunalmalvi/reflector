@@ -7,29 +7,17 @@
 use std::sync::LazyLock;
 
 /// The size of the weight table: features are hashed into it.
-pub const BUCKETS: usize = 1 << 18;
+pub const BUCKETS: usize = 1 << 19;
 /// A message scoring above this is taken as a standing instruction.
-pub const SAVE: f32 = 2.0;
+pub const SAVE: f32 = 1.2;
 /// Above this there is so little doubt that the user's own words are kept for the project, though
 /// they say nothing such as "always".
-pub const KEEP: f32 = 5.0;
+pub const KEEP: f32 = 2.6;
 /// A rule the model draws from a message scoring below this waits for the user: it reads like a
 /// request for this task only.
-pub const DOUBT: f32 = -1.0;
-/// Words such as "from now on" count for a message scoring above this.
-const ORDERED: f32 = -3.0;
-/// Words such as "in this project" count for a message scoring above this.
-const HERE: f32 = 0.5;
-
-/// What the words of a message say on their own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Marker {
-    None,
-    /// "From now on", "we never …".
-    Order,
-    /// "In this project".
-    Here,
-}
+pub const DOUBT: f32 = -3.0;
+/// A message worded as an order ("never …", "from now on …") counts above this.
+const ORDERED: f32 = -2.0;
 
 /// More of a message than this says nothing further about what kind of message it is.
 const READ: usize = 300;
@@ -127,6 +115,20 @@ pub fn features(text: &str) -> Vec<u32> {
     if let Some(last) = words.last() {
         out.push(bucket(14, &[last]));
     }
+    // Words a few apart ("never … without"), and how each sentence opens.
+    out.extend(words.windows(3).map(|w| bucket(21, &[w[0], w[2]])));
+    out.extend(words.windows(4).map(|w| bucket(22, &[w[0], w[3]])));
+    for sentence in chars.split(|c| matches!(c, '.' | '!' | ';' | ',' | '。' | '，' | '、')) {
+        let mut opening = sentence
+            .split(|c| !(c.is_alphanumeric() || *c == '\''))
+            .filter(|w| !w.is_empty());
+        if let Some(first) = opening.next() {
+            out.push(bucket(23, &[first]));
+            if let Some(second) = opening.next() {
+                out.push(bucket(24, &[first, second]));
+            }
+        }
+    }
     let end = chars.len().saturating_sub(4);
     out.push(bucket(15, &[&chars[end..]]));
     let asks = chars.iter().rev().take(3).any(|c| matches!(c, '?' | '？' | '؟'));
@@ -150,14 +152,10 @@ pub fn score(text: &str) -> f32 {
     MODEL.score(&features(text))
 }
 
-/// Whether a message is a standing instruction. A question never is one.
-pub fn standing(text: &str, marker: Marker) -> bool {
-    let bar = match marker {
-        Marker::None => SAVE,
-        Marker::Order => ORDERED,
-        Marker::Here => HERE,
-    };
-    !text.trim_end().ends_with(['?', '？', '؟']) && score(text) > bar
+/// Whether a message is a standing instruction. A question never is one. `ordered` says that it is
+/// worded as an order for every time, which lowers what the model has to be sure of.
+pub fn standing(text: &str, ordered: bool) -> bool {
+    !text.trim_end().ends_with(['?', '？', '؟']) && score(text) > if ordered { ORDERED } else { SAVE }
 }
 
 /// The score of the sentence that reads most like a standing instruction: a message can ask for a

@@ -7,7 +7,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::intent::Marker;
 use crate::state::{MistakeType, Source};
 use crate::text::{
     fingerprint_error, first_error_line, fnv1a_hex, last_chars, normalize_error, one_line, redact, redact_clip,
@@ -1327,7 +1326,7 @@ static STANDING: LazyLock<Re> = LazyLock::new(|| {
 /// "Always", "never" and "remember to" where they open a sentence or follow "no," or "wrong,".
 static ORDERED: LazyLock<Re> = LazyLock::new(|| {
     Re::new(
-        r"(?-u:\b)(?:(?:do not|don't) use [a-z0-9_./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify))(?-u:\b)|^(?:please )?(?:do not|don't) use [a-z0-9_./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
+        r"(?-u:\b)(?:(?:do not|don't) use [a-z0-9_./-]+ here)(?-u:\b)|(?:^|[.;:!?,] ?)(?:(?:ok|okay|and|also|so|no|but)[,. ]+)?(?:please )?(?:remember (?:that|to|this)|(?:(?:we|you should|you must|make sure to|i want you to) )?(?:always|never) (?:use|run|do|add|edit|change|commit|push|write|put|name|keep|ask|check|read|touch|create|delete|remove|format|start|call|install|modify|indent))(?-u:\b)|^(?:please )?before (?:committing|pushing|merging),|^(?:please )?(?:do not|don't) use [a-z0-9_./-]+[.!]*$|^(?:please )?prefer |(?-u:\b)(?:after|before) (?:every|each) [a-z]+,? (?:you )?(?:run|check|update|format|lint|test|commit|add|write|ask)(?-u:\b)",
     )
 });
 
@@ -1417,23 +1416,21 @@ pub fn lasting(prompt: &str) -> bool {
 }
 
 /// Whether a standing instruction is sure enough to outlive the session: it asks for nothing now,
-/// and it says it is for every time or there is next to no doubt about it. A remark about something
-/// in particular ("use a constant here", "page size 20") is not taken on the detector's word alone.
+/// and it says it is for every time or there is little doubt about it.
 pub fn for_good(prompt: &str) -> bool {
     if is_report(prompt) {
         return false;
     }
-    let particular = || {
-        prompt.chars().any(|c| c.is_ascii_digit())
-            || re!(r"(?i)(?-u:\b)(?:here|this|that|these|those)(?-u:\b)").is_match(prompt)
-    };
     // "That file" means nothing in a later session.
     let points = re!(
         r"(?i)(?-u:\b)(?:that|this) (?:file|command|function|folder|directory|script|method|class|line|test|module|table|branch|flag|thing)(?-u:\b)"
     );
+    // "Use spaces here" is about the place in hand.
+    let in_hand = re!(r"(?i)^(?:please )?(?:use|put|add|try) [^.!?]{0,60} here[.!]*$");
     !asks_now(prompt)
         && !points.is_match(prompt)
-        && (lasting(prompt) || crate::intent::score(prompt) > crate::intent::KEEP && !particular())
+        && (lasting(prompt)
+            || crate::intent::score(prompt) > crate::intent::KEEP && !in_hand.is_match(without_opener(prompt)))
 }
 
 /// Whether a message also asks for something to be done now: "we don't use redux anymore, remove the
@@ -1624,7 +1621,7 @@ static FROM_NOW_ON: LazyLock<Re> = LazyLock::new(|| {
     Re::new(concat!(
         r"(?-u:\b)(?:from now on|a partir de ahora|de ahora en adelante|a partir de agora|de agora em diante|daqui pra frente",
         r"|ab jetzt|ab sofort|von nun an|d'ora in poi|da ora in avanti|vanaf nu|od teraz|mulai sekarang|ke depannya|bundan sonra|aage se|ab se)(?-u:\b)",
-        r"|à partir de maintenant|désormais|dorénavant|с этого момента|впредь|отныне|відтепер|надалі|من الآن|अब से|आगे से",
+        r"|теперь мы|à partir de maintenant|désormais|dorénavant|с этого момента|впредь|отныне|відтепер|надалі|من الآن|अब से|आगे से",
         r"|từ giờ|từ nay|ต่อไปนี้|จากนี้ไป|以后|以後|从现在起|今后|今後は|これからは|앞으로는|이제부터",
     ))
 });
@@ -1703,14 +1700,8 @@ fn says_how(text: &str) -> bool {
     if has(&PLAINLY) {
         return true;
     }
-    let marker = if [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has) {
-        Marker::Order
-    } else if has(&HERE) {
-        Marker::Here
-    } else {
-        Marker::None
-    };
-    crate::intent::standing(text, marker)
+    let ordered = [&*STANDING, &*FROM_NOW_ON, &*ORDERED].into_iter().any(has);
+    crate::intent::standing(text, ordered)
 }
 
 /// Scores a prompt for explicit correction language.
@@ -1735,7 +1726,7 @@ pub fn detect_correction(prompt: &str) -> Option<Detection> {
     // words it opens with, or in a sentence of its own.
     let standing = is_typed(prompt) && !asks_for_a_thing(head) && {
         let core = without_opener(&clean);
-        says_how(&clean) || core.len() < clean.len() && says_how(core) || {
+        says_how(&clean) || core.len() < clean.len() && (lasting(core) || ordered(core)) && says_how(core) || {
             let (kept, all) = instructions(&clean);
             all.len() > 1 && kept.iter().any(|sentence| says_how(sentence))
         }

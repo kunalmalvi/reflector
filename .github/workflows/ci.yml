@@ -45,16 +45,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, targets: "x86_64-unknown-linux-musl=reflector-linux-x86_64" }
-          - { os: ubuntu-24.04-arm, targets: "aarch64-unknown-linux-musl=reflector-linux-aarch64" }
+          - { os: ubuntu-latest, targets: "x86_64-unknown-linux-gnu=reflector-linux-x86_64" }
+          - { os: ubuntu-24.04-arm, targets: "aarch64-unknown-linux-gnu=reflector-linux-aarch64" }
           # An Intel Mac links both architectures, and its runners queue far less than Apple silicon ones.
           - os: macos-15-intel
             targets: "x86_64-apple-darwin=reflector-darwin-x86_64 aarch64-apple-darwin=reflector-darwin-aarch64"
           - { os: windows-latest, targets: "x86_64-pc-windows-msvc=reflector.exe" }
     runs-on: ${{ matrix.os }}
     env:
-      # No Visual C++ runtime needed on the user's machine.
+      # No runtime library needed on the user's machine: not the Visual C++ one, nor any libc. The
+      # Linux programs are linked statically with glibc, whose allocator takes half musl's time.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C target-feature=+crt-static
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7

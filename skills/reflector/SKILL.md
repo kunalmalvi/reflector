@@ -20,6 +20,7 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 | Request | When a pattern has enough evidence, a `[Reflector] Repeated mistake: pattern pN` message lists the occurrences, what worked before, the reply the user corrected, and sometimes a draft rule. The threshold (default 3) applies to ordinary evidence; strong evidence needs fewer. | Hooks |
 | Write | You find the root cause and put the rule line in your reply. | You |
 | Save | When your turn ends, the `Stop` hook reads the line, validates it and saves it. If the rule is invalid, or you skipped the request, the turn continues once with the reason. | Hooks |
+| Enforce | A call that breaks a rule (a banned program, a push or commit, a protected file, banned code) is stopped once with the reason. The same call again goes through. | Hooks |
 | Preflight | Before a call runs, a warning is shown if the identical call already failed. Test and build reruns are flagged only when nothing changed. | Hooks |
 | Subagents | Subagents receive the active rules at start. Rule lines in their final report are saved. | Hooks |
 | Apply | Active rules are injected when they change, after compaction or resume, and every 20 turns. Up to two matching rules are injected with a tool call they cover: same command, same tool, a file type they name, or a path they name. | Hooks |
@@ -50,6 +51,10 @@ Reflector's hooks run on their own. They log mistakes, group them into patterns 
 4. Follow the rule right away, including in the current task.
 
 If the occurrences are not really the same mistake (for example, failing tests you are deliberately driving red to green), write `Reflector: dismiss pN` instead of a rule.
+
+**Stopped: this call breaks rule rN.** Do not look for a way around it. Do the work the way the rule says. If you believe the user wants exactly this call, ask them first; after they agree, make the same call again and it will go through. Never repeat it without asking.
+
+**This call breaks rule rN.** Reflector let it run. Check that the user wants it, and follow the rule next time.
 
 **Stale-edit guard.** An edit to this file failed and you have not read it since. Read it, then edit from the fresh contents.
 

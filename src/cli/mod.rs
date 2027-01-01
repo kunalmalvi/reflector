@@ -222,6 +222,7 @@ Settings (session only unless --global; those marked global always apply everywh
   track <type> <on|off>       Turn tracking of one mistake type on or off (always global)
   type-threshold <type> <N|default>
                               Per-type threshold, e.g. recall 2 (always global)
+  enforce <block|warn|off>    A tool call that breaks a rule is stopped once, warned about, or let be (global)
   preflight <warn|block|off>  Before re-running a call that already failed identically (always global)
   stale-guard <on|off>        Guard against re-editing a file after an edit failure without calling Read first (global)
   thrash <N|off>              Consecutive tool failures before firing a strategy pause circuit breaker (global)

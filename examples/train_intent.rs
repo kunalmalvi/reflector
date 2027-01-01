@@ -8,8 +8,8 @@ use std::fs;
 use reflector::intent::{features, BUCKETS};
 
 const EPOCHS: usize = 30;
-const RATE: f32 = 0.6;
-const DECAY: f32 = 2e-6;
+const RATE: f32 = 0.2;
+const DECAY: f32 = 1e-4;
 /// An ordinary message saved as a rule does more harm than a rule missed.
 const OTHER_WEIGHT: f32 = 1.3;
 

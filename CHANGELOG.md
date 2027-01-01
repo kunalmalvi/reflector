@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0
+
+Your rules are now enforced, not only recalled.
+
+### Added
+
+- A tool call that breaks a rule is stopped once, with the reason: a banned program, a push or commit to a protected branch, a change to a protected file, banned code, a new dependency, and more. The same call made again goes through. `/reflector enforce warn|off` turns this down. It acts only on a rule it fully understands, such as "never push to main" or "use pnpm, not npm"; others stay reminders. On 200 pairs of a rule and a call it had not seen, it stopped 51 of 100 rule-breaking calls and none of 100 others.
+
+### Changed
+
+- The detector learned from 14,000 more messages. On messages it was not trained on, it saves 90% of standing instructions (1.8.0: 85%), takes 0.3% of other messages (0.6%), and keeps 76% of instructions for the project, not only the session (56%).
+- Linux programs are linked statically with glibc, which makes hooks faster.
+
+### Fixed
+
+- On Kiro, a call Reflector meant to stop ran anyway, `preflight block` included.
+
 ## 1.8.0
 
 Rules from what you say no longer depend on how good the model is.
