@@ -20,6 +20,11 @@ pub struct Re {
 }
 
 impl Re {
+    #[cfg(test)]
+    pub(crate) fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
     pub fn new(pattern: &str) -> Re {
         Re {
             pattern: pattern.into(),

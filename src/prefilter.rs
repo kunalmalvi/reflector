@@ -8,7 +8,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
-/// Lower case ASCII literals of which a match contains at least one, ignoring case.
+/// Literals of which a match contains at least one, ignoring the case of ASCII letters.
 type Needs = Option<Vec<String>>;
 
 /// Longer texts are not looked through: compiling then costs little in comparison.
@@ -16,7 +16,19 @@ const LONGEST_SCANNED: usize = 16 * 1024;
 
 /// The literals one of which every match of `pattern` contains, if there are any to be found.
 pub(crate) fn required(pattern: &str) -> Needs {
-    let mut chars = pattern.chars().peekable();
+    // Ignoring case folds the letters of every script, which a search for bytes does not: in such a
+    // pattern only ASCII counts as literal.
+    let folds = pattern.match_indices("(?").any(|(at, _)| {
+        let flags = pattern[at + 2..].chars();
+        flags
+            .take_while(|c| c.is_ascii_alphabetic() || *c == '-')
+            .any(|c| c == 'i')
+    });
+    let read: String = pattern
+        .chars()
+        .map(|c| if folds && !c.is_ascii() { '.' } else { c })
+        .collect();
+    let mut chars = read.chars().peekable();
     let needs = alternation(&mut chars).ok()?;
     chars.next().is_none().then_some(needs)?
 }
@@ -46,7 +58,7 @@ struct Unread;
 enum Atom {
     Literal(char),
     Group(Needs),
-    /// A class, an assertion or a character that is not ASCII.
+    /// A class or an assertion.
     Other,
     /// `(?i)` and the like, which match nothing.
     Flags,
@@ -146,8 +158,7 @@ fn atom(chars: &mut Peekable<Chars>) -> Result<Atom, Unread> {
         }
         '.' | '^' | '$' => Atom::Other,
         '*' | '+' | '?' | '{' => return Err(Unread),
-        c if c.is_ascii() => Atom::Literal(c),
-        _ => Atom::Other,
+        c => Atom::Literal(c),
     })
 }
 
@@ -395,6 +406,14 @@ mod tests {
         // The sampler has to reach the patterns for the above to mean anything.
         assert!(filtered > 100, "{filtered} patterns filtered");
         assert!(checked > filtered * 100, "{checked} matches from {filtered} patterns");
+    }
+
+    #[test]
+    fn other_scripts_count_unless_case_is_ignored() {
+        assert_eq!(needs("всегда|必ず"), ["всегда", "必ず"]);
+        assert_eq!(required("(?i)всегда|必ず"), None);
+        assert!(may_match(&needs("siempre|必ず"), "テストを必ず書く"));
+        assert!(!may_match(&needs("siempre|必ず"), "add a settings page"));
     }
 
     #[test]

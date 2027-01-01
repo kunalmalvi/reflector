@@ -1629,3 +1629,36 @@ pub fn detect_acknowledgement(reply: &str, prompt: &str) -> Option<Detection> {
         ..correction(prompt)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use regex_automata::meta::Regex;
+
+    use super::*;
+    use crate::prefilter::{may_match, required};
+
+    /// A phrase pattern is compiled only for a message that holds one of its literal strings. That
+    /// must never change an answer, in any language.
+    #[test]
+    fn no_phrase_is_missed_in_any_language() {
+        let messages: Vec<String> = ["train", "dev", "test", "test-more"]
+            .iter()
+            .flat_map(|name| {
+                let file = format!("{}/data/intent/{name}.tsv", env!("CARGO_MANIFEST_DIR"));
+                let data = std::fs::read_to_string(file).unwrap();
+                let messages = data.lines().filter_map(|line| line.split('\t').nth(1));
+                messages.map(str::to_lowercase).collect::<Vec<_>>()
+            })
+            .collect();
+        for phrase in [&FOR_NOW, &LASTING, &HERE, &ORDERED, &FROM_NOW_ON, &STANDING] {
+            let literals = required(phrase.pattern()).expect("every phrase needs a literal");
+            let regex = Regex::new(phrase.pattern()).unwrap();
+            let mut matched = 0;
+            for message in messages.iter().filter(|m| regex.is_match(m.as_str())) {
+                assert!(may_match(&literals, message), "{message}: {literals:?}");
+                matched += 1;
+            }
+            assert!(matched > 50, "{matched} matches: {}", phrase.pattern());
+        }
+    }
+}
